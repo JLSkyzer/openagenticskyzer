@@ -164,6 +164,31 @@ test('close() during a download, then a new manager and resume() finishes it fro
   assert.equal(second.done.length, 1);
 });
 
+// The worker closes the queue before the data home moves (migrate-data-dir): once close() has resolved, nothing may
+// write the queue file or touch a .part, or the move would race it and a later write would land in the old home.
+test('after close(), add and cancel are refused and write nothing: neither the queue file nor a .part', async t => {
+  const b = await bench(t);
+  const one = randomBytes(40 * KB);
+  const two = randomBytes(10 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, one, { holdAfter: 15 * KB, redirect: 'none' });
+  b.hf.setFile(`${REPO}/b.gguf`, two, { redirect: 'none' });
+  const { manager, job } = b.open();
+  await manager.add(REPO, variantOf('a', ['a.gguf', one]), b.dir);
+  const queued = await manager.add(REPO, variantOf('b', ['b.gguf', two]), b.dir);
+  await until('the first bytes on disk', () => sizeOf(join(b.dir, 'a.gguf.part')) === 15 * KB);
+  await manager.close();
+  const stored = await readFile(b.store, 'utf8');
+  // A .part the queued job would own: cancelling it would remove it.
+  await writeFile(join(b.dir, 'b.gguf.part'), 'partial');
+
+  await assert.rejects(manager.cancel(queued.id), /fermé/);
+  await assert.rejects(manager.add(REPO, variantOf('c', ['c.gguf', two]), b.dir), /fermé/);
+  assert.equal(job(queued.id).state, 'queued');
+  assert.equal(await readFile(b.store, 'utf8'), stored, 'the queue file is unchanged');
+  assert.equal(await readFile(join(b.dir, 'b.gguf.part'), 'utf8'), 'partial', 'the .part is untouched');
+  assert.equal(sizeOf(join(b.dir, 'a.gguf.part')), 15 * KB);
+});
+
 test('a wrong hash: error, HASH_MISMATCH, no final file, no .part, onDone not called', async t => {
   const b = await bench(t);
   const bytes = randomBytes(30 * KB);

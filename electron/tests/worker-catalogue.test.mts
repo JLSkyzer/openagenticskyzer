@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -219,6 +219,18 @@ test('CatalogueInstalls: the end step replayed after a crash keeps one library e
   assert.equal((await settings.global()).active_local_model, entry.id);
 });
 
+test('CatalogueInstalls: after close(), an install is refused before its wish is written', { timeout: 60_000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'openagent-catalogue-closed-'));
+  removeAtEnd(t, home);
+  const installs = new CatalogueInstalls({ home, library: new GgufLibrary(home), settings: new SettingsService(home), baseUrl: 'http://127.0.0.1:9', freeBytes: async () => 1e15, onChange: () => {} });
+  await installs.resume();
+  await installs.close();
+  const tiny: ModelVariant = { name: 'tiny-Q4', files: [{ path: 'tiny-Q4.gguf', size: STORIES_BYTES.length, sha256: 'a'.repeat(64) }], totalBytes: STORIES_BYTES.length };
+  await assert.rejects(installs.install('owner/tiny-GGUF', tiny, join(home, 'models'), true), /fermé/);
+  assert.equal(existsSync(join(home, 'catalogue-installs.json')), false, 'no wish written');
+  assert.equal(existsSync(join(home, 'models')), false, 'no models folder created');
+});
+
 test('checkHfTestBaseUrl: only a loopback http URL with a port; anything else is refused', () => {
   assert.equal(checkHfTestBaseUrl('http://127.0.0.1:4567'), 'http://127.0.0.1:4567');
   for (const url of ['https://huggingface.co', 'http://localhost:1', 'http://127.0.0.1', 'http://127.0.0.1.evil.example:1', 42]) {
@@ -368,6 +380,52 @@ test('worker catalogue-cancel: a held download is cancelled and its job says so'
   const end = await events.until(j => j.id === job.id && END.has(j.state));
   assert.equal(end.state, 'cancelled');
   assert.equal((await callWorker(worker, 'global-settings')).active_local_model, '');
+  events.stop();
+});
+
+// R4 at the catalogue: the download queue and the .part files live in the data home. Moving it while a download writes
+// there raced the move (a .part held open, a queue write renamed under the mover's feet); after the move, a queue write
+// or an install would land in the old home. The worker stops the catalogue first, and keeps it stopped until the restart.
+test('worker migrate-data-dir: a running download stops before the data home moves, moves with it, and nothing of the catalogue is written in the old home afterwards', { timeout: 120_000 }, async t => {
+  const { hf, root, home, worker } = await setup(t);
+  // A few bytes, then silence with the connection open: the .part stays open in <home>/models.
+  hf.setFile('owner/held-GGUF/held-Q4.gguf', STORIES_BYTES, { holdAfter: 1000, redirect: 'none' });
+  const events = jobEvents(worker);
+  const job = await callWorker(worker, 'catalogue-install', { repo: 'owner/held-GGUF', variantName: 'held-Q4', activate: true });
+  const part = join(home, 'models', 'held-Q4.gguf.part');
+  const end = Date.now() + 60_000;
+  while (!(existsSync(part) && statSync(part).size === 1000)) {
+    if (Date.now() > end) throw new Error('the first bytes never reached the .part');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+
+  const newDir = join(root, 'deplace');
+  const result = await callWorker(worker, 'migrate-data-dir', { newDir });
+  assert.deepEqual(result.errors, []);
+  const stored = JSON.parse(readFileSync(join(newDir, 'model-downloads.json'), 'utf8'));
+  assert.deepEqual(stored.jobs.map((j: any) => [j.id, j.state]), [[job.id, 'downloading']], 'the line moved, still pending for the next start');
+  assert.equal(statSync(join(newDir, 'models', 'held-Q4.gguf.part')).size, 1000, 'the .part moved with the bytes received');
+
+  hf.setFile('owner/tiny-GGUF/tiny-Q4.gguf', STORIES_BYTES, { redirect: 'none' });
+  await assert.rejects(callWorker(worker, 'catalogue-install', { repo: 'owner/tiny-GGUF', variantName: 'tiny-Q4', activate: true }), /fermé/);
+  await assert.rejects(callWorker(worker, 'catalogue-cancel', { id: job.id }), /fermé/);
+  assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
+  assert.equal(events.jobs.some(j => j.id === job.id && END.has(j.state)), false, 'the job did not end: it waits for the restart');
+  events.stop();
+});
+
+test('worker migrate-data-dir refused (target not empty): the catalogue goes on in the same home', { timeout: 120_000 }, async t => {
+  const { hf, root, home, worker } = await setup(t);
+  const occupied = join(root, 'occupe');
+  await mkdir(occupied);
+  await writeFile(join(occupied, 'autre.txt'), 'x');
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir: occupied }), /contient déjà/);
+  hf.setFile('owner/tiny-GGUF/tiny-Q4.gguf', STORIES_BYTES, { redirect: 'none' });
+  const events = jobEvents(worker);
+  const job = await callWorker(worker, 'catalogue-install', { repo: 'owner/tiny-GGUF', variantName: 'tiny-Q4', activate: false });
+  const done = await events.until(j => j.id === job.id && END.has(j.state));
+  assert.equal(done.state, 'done', done.error);
+  assert.ok(existsSync(join(home, 'models', 'tiny-Q4.gguf')));
   events.stop();
 });
 

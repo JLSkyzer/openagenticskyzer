@@ -46,7 +46,7 @@ export const FILE_NOT_FOUND = 'Ce fichier est introuvable sur Hugging Face.';
 export const URL_REFUSED = 'Adresse de téléchargement refusée.';
 export const WRITE_REFUSED = "Écriture impossible dans le dossier des modèles : le fichier y est refusé ou tenu par un autre programme.";
 export const DOWNLOAD_FAILED = 'Le téléchargement a échoué.';
-const CLOSED = 'Le gestionnaire de téléchargements est fermé.';
+export const DOWNLOADS_CLOSED = 'Le gestionnaire de téléchargements est fermé.';
 const REPO_REFUSED = 'Dépôt refusé.';
 
 const MAX_REDIRECTS = 5;
@@ -190,6 +190,7 @@ export class ModelDownloads {
   private current: Run | null = null;
   private closed = false;
   private saving: Promise<unknown> = Promise.resolve();
+  private readonly calls = new Set<Promise<unknown>>();   // the adds and cancels running now: close() waits for them
 
   constructor(options: ModelDownloadsOptions) {
     this.file = join(options.home, STORE_FILE);
@@ -229,14 +230,17 @@ export class ModelDownloads {
     this.pump();
   }
 
-  async add(repo: string, variant: ModelVariant, dir: string): Promise<DownloadJob> {
-    if (this.closed) throw new Error(CLOSED);
+  add(repo: string, variant: ModelVariant, dir: string): Promise<DownloadJob> {
+    return this.call(() => this.addNow(repo, variant, dir));
+  }
+
+  private async addNow(repo: string, variant: ModelVariant, dir: string): Promise<DownloadJob> {
     checkRepo(repo);
     checkFiles(variant?.files);
     const files = variant.files.map(file => ({ ...file }));
     const folder = resolvePath(dir);
     await this.resume();
-    if (this.closed) throw new Error(CLOSED);
+    if (this.closed) throw new Error(DOWNLOADS_CLOSED);
     try { await mkdir(folder, { recursive: true }); } catch { throw new DownloadFailure(MODELS_DIR_GONE); }
 
     const same = this.jobs.find(job => isActive(job) && job.repo === repo && job.variantName === variant.name && samePath(job.dir) === samePath(folder));
@@ -262,7 +266,11 @@ export class ModelDownloads {
   }
 
   /** Ends a queued, running or failed job and removes its .part. Too late once its files are being put in place. */
-  async cancel(id: string): Promise<void> {
+  cancel(id: string): Promise<void> {
+    return this.call(() => this.cancelNow(id));
+  }
+
+  private async cancelNow(id: string): Promise<void> {
     await this.resume();
     const job = this.jobs.find(j => j.id === id);
     if (!job) return;
@@ -280,14 +288,30 @@ export class ModelDownloads {
     return this.jobs.map(clone);
   }
 
-  /** Stops the running job as it is: its .part and its line stay for the next resume(). */
+  /**
+   * Stops the running job as it is: its .part and its line stay for the next resume(). Resolves once nothing of this
+   * manager writes any more — the run, the load, every add or cancel already started and the last queue write — so the
+   * worker can move the data home (migrate-data-dir) without a write racing the move or landing in the old home after
+   * it. From the call on, add and cancel are refused.
+   */
   async close(): Promise<void> {
     this.closed = true;
     const run = this.current;
     if (run && !run.committing) run.control.abort();
     await run?.finished;
     await this.ready?.catch(() => {});
+    await Promise.allSettled([...this.calls]);
     await this.saving;
+  }
+
+  /** Runs an add or a cancel, refused once closed, and kept in `calls` until it ends so that close() waits for it. */
+  private call<T>(work: () => Promise<T>): Promise<T> {
+    if (this.closed) return Promise.reject(new Error(DOWNLOADS_CLOSED));
+    const running = work();
+    this.calls.add(running);
+    const forget = () => { this.calls.delete(running); };
+    running.then(forget, forget);
+    return running;
   }
 
   private emit(job: DownloadJob): void {

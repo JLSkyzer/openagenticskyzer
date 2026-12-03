@@ -160,16 +160,21 @@ const catalogue = new CatalogueService({
   toolSupport: template => toolChecks.check(template),
 });
 // One owner of model-downloads.json: this worker. What was pending when the app closed resumes now (each job came from
-// a click); its progress and end reach the page as 'catalogue-download' events.
-const catalogueInstalls = new CatalogueInstalls({
-  home: dataHome,
-  library: ggufLibrary,
-  settings,
-  baseUrl: hfBaseUrl,
-  token: catalogueToken,
-  onChange: job => parentPort.postMessage({ type: 'event', event: 'catalogue-download', job }),
-});
-track(catalogueInstalls.resume().catch(error => console.warn(`[catalogue] reprise des téléchargements impossible : ${error?.message ?? error}`)), 'reprise des téléchargements de modèles');
+// a click); its progress and end reach the page as 'catalogue-download' events. The queue, its .part files and the
+// default models folder live in the data home: migrate-data-dir closes the catalogue before moving it (see there).
+function openCatalogueInstalls() {
+  const installs = new CatalogueInstalls({
+    home: dataHome,
+    library: ggufLibrary,
+    settings,
+    baseUrl: hfBaseUrl,
+    token: catalogueToken,
+    onChange: job => parentPort.postMessage({ type: 'event', event: 'catalogue-download', job }),
+  });
+  track(installs.resume().catch(error => console.warn(`[catalogue] reprise des téléchargements impossible : ${error?.message ?? error}`)), 'reprise des téléchargements de modèles');
+  return installs;
+}
+let catalogueInstalls = openCatalogueInstalls();
 // index_status (semantic search): folder (resolved absolute path) -> {state, current?, total?, message?}.
 // state.index_status in the previous NiceGUI app was a single free-form string a background thread
 // updated in place; here it is a real small state machine ('idle'|'indexing'|'ready'|'error') per
@@ -1171,10 +1176,22 @@ async function handle(message) {
     // HuggingFace API — never set outside tests.
     if (op === 'test-hf-token') result = await testHfToken(payload.token, process.env.OPENAGENT_HF_ENDPOINT ? { baseUrl: process.env.OPENAGENT_HF_ENDPOINT } : undefined);
     if (op === 'migrate-data-dir') {
-      result = await migrateDataDir(dataHome, defaultHome, payload.newDir);
-      // The data home moved: a turn line now would recreate logs/turns in the old one. Nothing more until the restart.
-      // Pointed at the folder it already is, nothing moved, and the log goes on (M-g).
-      if (!samePath(String(payload.newDir), dataHome)) turnLog.suspend();
+      // Pointed at the folder it already is, nothing moves: the catalogue and the log go on (M-g).
+      const moving = !samePath(String(payload.newDir), dataHome);
+      // The catalogue writes in the data home on its own (the queue resumed at startup, a download's .part and queue
+      // lines, a wish): it stops first, its last write done, so nothing races the move — a running download keeps its
+      // .part and its line, which move with the data and resume at the next start, in the new home.
+      if (moving) await catalogueInstalls.close();
+      try {
+        result = await migrateDataDir(dataHome, defaultHome, payload.newDir);
+      } catch (error) {
+        // Refused (a relative path, a target that holds data…): the data home stays where it is, and so does the queue.
+        if (moving) catalogueInstalls = openCatalogueInstalls();
+        throw error;
+      }
+      // The data home moved: a turn line or a catalogue write now would land in the old one. Nothing more until the
+      // restart: the log is suspended and the catalogue stays closed (an install or a cancel is refused).
+      if (moving) turnLog.suspend();
     }
     if (op === 'init-project') result = await initializeProject(payload.folder, Boolean(payload.overwrite));
     if (op === 'plugin-list') {

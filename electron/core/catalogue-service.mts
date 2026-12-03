@@ -8,7 +8,7 @@ import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { HfError, isRepoId, modelVariants, searchModels, type CatalogueModel, type CatalogueSort, type ModelVariant } from './hf-catalogue.mts';
 import { chooseVariant, codeQualityOf, fitOf, recommend, scoreModel, type Fit, type Recommendation, type RecommendationInput } from './model-score.mts';
-import { ModelDownloads, type DownloadJob, type ModelDownloadsOptions } from './model-download.mts';
+import { ModelDownloads, DOWNLOADS_CLOSED, type DownloadJob, type ModelDownloadsOptions } from './model-download.mts';
 import { JsonStore } from './json-store.mts';
 import type { HardwareInfo } from './hardware.mts';
 import type { ToolSupport } from './model-capabilities.mts';
@@ -359,6 +359,8 @@ export class CatalogueInstalls {
   private readonly library: GgufLibrary;
   private readonly settings: SettingsService;
   private readonly downloads: ModelDownloads;
+  private closed = false;
+  private readonly writes = new Set<Promise<unknown>>();   // the installs and wish writes running now: close() waits
 
   constructor(options: CatalogueInstallsOptions) {
     this.file = join(options.home, INTENTS_FILE);
@@ -381,7 +383,12 @@ export class CatalogueInstalls {
     return this.downloads.resume();
   }
 
-  async install(repo: string, variant: ModelVariant, dir: string, activate: boolean): Promise<DownloadJob> {
+  install(repo: string, variant: ModelVariant, dir: string, activate: boolean): Promise<DownloadJob> {
+    if (this.closed) return Promise.reject(new Error(DOWNLOADS_CLOSED));
+    return this.tracked(this.installNow(repo, variant, dir, activate));
+  }
+
+  private async installNow(repo: string, variant: ModelVariant, dir: string, activate: boolean): Promise<DownloadJob> {
     const key = intentKey(repo, variant.name, dir);
     if (activate) await this.mark(key, true);
     try {
@@ -401,8 +408,22 @@ export class CatalogueInstalls {
     return this.downloads.list();
   }
 
-  close(): Promise<void> {
-    return this.downloads.close();
+  /**
+   * Resolves once nothing of the catalogue writes any more: the downloads closed (core/model-download.mts), then every
+   * install and wish write already started — a job that ended during the close forgets its wish then. The worker
+   * calls it before the data home moves; from the call on, install is refused.
+   */
+  async close(): Promise<void> {
+    this.closed = true;
+    await this.downloads.close();
+    await Promise.allSettled([...this.writes]);
+  }
+
+  private tracked<T>(work: Promise<T>): Promise<T> {
+    this.writes.add(work);
+    const forget = () => { this.writes.delete(work); };
+    work.then(forget, forget);
+    return work;
   }
 
   private async finish(job: DownloadJob): Promise<void> {
@@ -420,11 +441,11 @@ export class CatalogueInstalls {
   }
 
   private mark(key: string, on: boolean): Promise<unknown> {
-    return this.store.update<{ activate?: unknown }>(this.file, {}, saved => {
+    return this.tracked(this.store.update<{ activate?: unknown }>(this.file, {}, saved => {
       const keys = new Set(Array.isArray(saved?.activate) ? saved.activate.filter((k): k is string => typeof k === 'string') : []);
       if (on) keys.add(key); else keys.delete(key);
       return { activate: [...keys] };
-    }, { backup: false });
+    }, { backup: false }));
   }
 
   private forget(key: string): Promise<void> {

@@ -4,10 +4,11 @@
 // move, is left as it is. Every home is a mkdtemp folder.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { migrateDataDir } from '../core/data-dir.mts';
+import { basename, join } from 'node:path';
+import { migrateDataDir, resolveDataHome } from '../core/data-dir.mts';
+import { copyThenRemove, moveEntry } from '../core/safe-move.mts';
 import { removeAtEnd } from './teardown.mts';
 
 const SHA = 'a'.repeat(64);
@@ -103,6 +104,54 @@ test('R5: a new home nested in the old one (not inside a moving entry): the path
   assert.deepEqual((await migrateDataDir(home, home, newDir)).errors, []);
   const library = await readJson(join(newDir, 'gguf-library.json'));
   assert.equal(library[0].path, join(newDir, 'models', 'b-Q4.gguf'));
+});
+
+// R5 fix round 1 (review Important 1): across drives, models/ is copied, checked, then removed; a removal that stops
+// partway (a loaded model held open) leaves the complete copy in the new home: the paths follow the copy. Only a
+// source that was not removed at all keeps its paths.
+async function moveWithStubbedRemoval(root: string, home: string, removal: 'partway' | 'none') {
+  await savedPaths(root, home);
+  await writeFile(join(home, 'models', 'b-Q4.gguf'), 'b');
+  await writeFile(join(home, 'models', 'held.gguf'), 'h');
+  const remove = async (path: string) => {
+    if (removal === 'partway') await rm(join(path, 'b-Q4.gguf'));
+    throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+  };
+  const move = (src: string, dst: string) => (basename(src) === 'models' ? copyThenRemove(src, dst, { remove }) : moveEntry(src, dst));
+  const newDir = join(root, 'nouveau');
+  return { newDir, result: await migrateDataDir(home, home, newDir, { move }) };
+}
+
+test('R5: models/ copied whole but its source only partly removed: the saved paths follow the copy, and the entry is reported', async t => {
+  const { root, home } = await fixture(t);
+  const { newDir, result } = await moveWithStubbedRemoval(root, home, 'partway');
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /^models : copie complète dans .*source partiellement supprimée/);
+  const library = await readJson(join(newDir, 'gguf-library.json'));
+  assert.equal(library[0].path, join(newDir, 'models', 'b-Q4.gguf'));
+  const queue = await readJson(join(newDir, 'model-downloads.json'));
+  assert.equal(queue.jobs[0].dir, join(newDir, 'models'));
+  assert.equal((await readJson(join(newDir, 'config.json'))).models_dir, join(newDir, 'models', 'perso'));
+});
+
+test('R5: models/ copied whole but its source not removed at all: the saved paths keep the old home', async t => {
+  const { root, home } = await fixture(t);
+  const { newDir, result } = await moveWithStubbedRemoval(root, home, 'none');
+  assert.match(result.errors[0], /^models : copie complète dans .*source non supprimée/);
+  const library = await readJson(join(newDir, 'gguf-library.json'));
+  assert.equal(library[0].path, join(home, 'models', 'b-Q4.gguf'));
+  assert.equal((await readJson(join(newDir, 'model-downloads.json'))).jobs[0].dir, join(home, 'models'));
+});
+
+// R5 fix round 1 (review minor 1): once data has moved, the redirect is written whatever the rewrite throws.
+test('R5: a rewrite that throws is listed in errors, and the redirect still points at the new home', async t => {
+  const { root, home } = await fixture(t);
+  await savedPaths(root, home);
+  const newDir = join(root, 'nouveau');
+  const rebase = async () => { throw new Error('panne simulée'); };
+  const result = await migrateDataDir(home, home, newDir, { rebase });
+  assert.deepEqual(result.errors, ['chemins enregistrés : panne simulée']);
+  assert.equal(await resolveDataHome(home), newDir);
 });
 
 test('R5: a JSON file that cannot be read is reported and kept as it is; the other files are still rewritten', async t => {

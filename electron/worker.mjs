@@ -9,7 +9,8 @@ import { Conversations } from './core/conversations.mts';
 import { FoldersService } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
-import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits } from './core/local-engine.mts';
+import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine } from './core/local-engine.mts';
+import { copyThenRemove } from './core/safe-move.mts';
 import { TurnLog, pruneTurnLogs, mcpSecretValues } from './core/turn-log.mts';
 import { perfLevers, SHIPPED_LEVERS } from './core/perf-levers.mts';
 import { isSensitiveFile, protectedPathMatcher } from './core/file-filter.mts';
@@ -179,6 +180,10 @@ let catalogueInstalls = openCatalogueInstalls();
 let migrating = false;
 let dataHomeMoved = false;
 const MIGRATION_RUNNING = 'Un déplacement du dossier de données est déjà en cours : attends qu’il se termine.';
+const MIGRATION_BUSY = 'Un message ou une compaction est en cours : attends la fin (ou arrête-le) avant de déplacer le dossier de données.';
+// TEST SEAM: workerData.testCrossDriveMove (never passed by main.cjs, tests/test-seam.test.mts): every entry moves as
+// across drives (copy, check, remove the source), on the tests' one drive.
+const testCrossDriveMove = workerData?.testCrossDriveMove === true;
 const DATA_HOME_MOVED = 'Le dossier de données a déjà été déplacé : redémarre openagent avant de le déplacer à nouveau.';
 // index_status (semantic search): folder (resolved absolute path) -> {state, current?, total?, message?}.
 // state.index_status in the previous NiceGUI app was a single free-form string a background thread
@@ -1113,7 +1118,7 @@ function postReplacing(model, replacing) {
   } catch { /* the page keeps its last status */ }
 }
 async function maybeReplace(model) {
-  if (!model || active.size > 0 || pendingSends > 0 || replacement || shuttingDown) return;
+  if (!model || active.size > 0 || pendingSends > 0 || replacement || shuttingDown || migrating) return;
   let decision;
   try {
     decision = await replacementCheck(model.path);
@@ -1125,7 +1130,8 @@ async function maybeReplace(model) {
   if (testReplacement?.force) decision = { ...decision, replace: true, reason: `forcée par le test (${decision.reason})` };
   // Test seam: holds the decision, standing for a VRAM read that ends while a send is between its checks and its run.
   if (testReplacement?.checkDelayMs > 0) await new Promise(resolve => setTimeout(resolve, testReplacement.checkDelayMs));
-  if (!decision.replace || active.size > 0 || pendingSends > 0 || replacement || shuttingDown) return;
+  // `migrating`: the data home move has unloaded the engine (migrate-data-dir); a reload now would reopen the file.
+  if (!decision.replace || active.size > 0 || pendingSends > 0 || replacement || shuttingDown || migrating) return;
   const controller = new AbortController();
   const job = { controller };
   replacement = job;
@@ -1270,16 +1276,25 @@ async function handle(message) {
       // restart, so a second move would work on it (and a refused one would reopen the catalogue there).
       if (dataHomeMoved) throw new Error(DATA_HOME_MOVED);
       if (migrating) throw new Error(MIGRATION_RUNNING);
+      // Pointed at the folder it already is, nothing moves: the catalogue, the log and the engine go on (M-g).
+      const moving = !samePath(String(payload.newDir), dataHome);
+      // A turn or a compaction (or a send past its checks) holds the engine, whose .gguf may lie in the data home, and
+      // writes there: refused before anything moves, synchronously with the reservation below.
+      if (moving && (active.size > 0 || pendingSends > 0)) throw new Error(MIGRATION_BUSY);
       migrating = true;
       try {
-        // Pointed at the folder it already is, nothing moves: the catalogue and the log go on (M-g).
-        const moving = !samePath(String(payload.newDir), dataHome);
+        // The model left loaded by the last turn holds its file open: across drives, removing models/ would stop
+        // partway. A re-placement gives way first (it would reload it), then the engine frees the model.
+        if (moving) {
+          cancelReplacement();
+          await disposeEngine();
+        }
         // The catalogue writes in the data home on its own (the queue resumed at startup, a download's .part and queue
         // lines, a wish): it stops first, its last write done, so nothing races the move — a running download keeps
         // its .part and its line, which move with the data and resume at the next start, in the new home.
         if (moving) await catalogueInstalls.close();
         try {
-          result = await migrateDataDir(dataHome, defaultHome, payload.newDir);
+          result = await migrateDataDir(dataHome, defaultHome, payload.newDir, testCrossDriveMove ? { move: copyThenRemove } : {});
         } catch (error) {
           // Refused before anything moved (a relative path, a target that holds data…) in the usual case: this
           // request closed the catalogue, so it alone reopens it on the same home — never while the app closes.

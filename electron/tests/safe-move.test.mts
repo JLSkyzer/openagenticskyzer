@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -122,4 +122,38 @@ test('copyThenRemove: when removing the source fails PARTWAY, the error says the
   assert.deepEqual(await snapshot(dst), before, 'the copy holds every byte');
   await assert.rejects(stat(join(src, 'a.json')), /ENOENT/, 'the source really is partially removed');
   assert.ok((await stat(join(src, 'busy'))).isDirectory(), 'what could not be removed is still there');
+});
+
+// R5 fix round 1: the caller (core/data-dir.mts) must know, not parse, that a complete copy is at the destination.
+test('copyThenRemove: a removal that stops partway (stubbed) throws a CompleteCopyError saying the source is not intact', async t => {
+  const root = await fixture(t);
+  const src = join(root, 'src');
+  await mkdir(src);
+  await writeFile(join(src, 'a.gguf'), 'a');
+  await writeFile(join(src, 'b.gguf'), 'b');
+  const dst = join(root, 'dst');
+  const { CompleteCopyError } = await import('../core/safe-move.mts');
+  const partway = async (path: string) => {
+    await rm(join(path, 'a.gguf'));
+    throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+  };
+  const error = await copyThenRemove(src, dst, { remove: partway }).then(() => null, (e: Error) => e);
+  assert.ok(error instanceof CompleteCopyError, String(error));
+  assert.equal(error.sourceIntact, false);
+  assert.ok(error.message.startsWith(`copie complète dans ${dst}, source partiellement supprimée`), error.message);
+  assert.deepEqual((await readdir(dst)).sort(), ['a.gguf', 'b.gguf']);
+});
+
+test('copyThenRemove: a removal that deletes nothing (stubbed) throws a CompleteCopyError saying the source is intact', async t => {
+  const root = await fixture(t);
+  const src = join(root, 'src');
+  await mkdir(src);
+  await writeFile(join(src, 'a.gguf'), 'a');
+  const dst = join(root, 'dst');
+  const { CompleteCopyError } = await import('../core/safe-move.mts');
+  const refuse = async () => { throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }); };
+  const error = await copyThenRemove(src, dst, { remove: refuse }).then(() => null, (e: Error) => e);
+  assert.ok(error instanceof CompleteCopyError, String(error));
+  assert.equal(error.sourceIntact, true);
+  assert.match(error.message, /source non supprimée/);
 });

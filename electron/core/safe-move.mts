@@ -36,9 +36,22 @@ export async function sameContent(original: string, copy: string): Promise<boole
   return true;
 }
 
+/** A complete, checked copy is at the destination, but removing the source failed: `sourceIntact` says whether the
+ * source is still whole (« source non supprimée ») or was partly removed (« source partiellement supprimée »). */
+export class CompleteCopyError extends Error {
+  readonly sourceIntact: boolean;
+  constructor(message: string, sourceIntact: boolean) {
+    super(message);
+    this.name = 'CompleteCopyError';
+    this.sourceIntact = sourceIntact;
+  }
+}
+
 /** The half of a move that crosses drives: copy, check every byte, then remove the source. A copy that fails or
- * differs is removed and the source kept — nothing is ever lost. Exported so a test can drive it on one drive. */
-export async function copyThenRemove(src: string, dst: string): Promise<void> {
+ * differs is removed and the source kept — nothing is ever lost. Exported so a test can drive it on one drive;
+ * `remove` is a seam for the tests (a removal that stops partway). */
+export async function copyThenRemove(src: string, dst: string, options: { remove?: (path: string) => Promise<void> } = {}): Promise<void> {
+  const remove = options.remove ?? ((path: string) => rm(path, { recursive: true }));
   if (await exists(dst)) throw new Error('la destination existe déjà');
   const info = await lstat(src);
   try {
@@ -53,7 +66,7 @@ export async function copyThenRemove(src: string, dst: string): Promise<void> {
   // Only now, the whole copy checked, is anything removed. A removal can still stop partway (a file or folder held
   // by another program): the error then says exactly what is where — never that the source is intact when it is not.
   try {
-    await rm(src, { recursive: true });
+    await remove(src);
   } catch (error: any) {
     const reason = error instanceof Error ? error.message : String(error);
     let left: boolean;
@@ -61,14 +74,14 @@ export async function copyThenRemove(src: string, dst: string): Promise<void> {
     if (!left) return; // gone after all: the move is complete
     let untouched: boolean;
     try { untouched = await sameContent(src, dst); } catch { untouched = false; }
-    throw new Error(`copie complète dans ${dst}, ${untouched ? 'source non supprimée (les deux sont conservés)' : 'source partiellement supprimée'} : ${reason}`);
+    throw new CompleteCopyError(`copie complète dans ${dst}, ${untouched ? 'source non supprimée (les deux sont conservés)' : 'source partiellement supprimée'} : ${reason}`, untouched);
   }
 }
 
 /** Moves a file or a whole directory, never over something already at `dst` (fs.rename would replace a file under
  * Windows). Same drive: one rename. Another drive (EXDEV): copyThenRemove. When it throws, either `src` is still in
- * place, or — only when removing the source of a complete, checked copy failed — the message says so precisely
- * (« copie complète dans <dst>, source … »). */
+ * place, or — only when removing the source of a complete, checked copy failed — a CompleteCopyError says so
+ * precisely (« copie complète dans <dst>, source … »). */
 export async function moveEntry(src: string, dst: string): Promise<void> {
   if (await exists(dst)) throw new Error('la destination existe déjà');
   try {

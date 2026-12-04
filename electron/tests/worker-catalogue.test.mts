@@ -23,6 +23,7 @@ import { HfError, type CatalogueModel, type ModelVariant } from '../core/hf-cata
 import { HASH_MISMATCH, type DownloadJob } from '../core/model-download.mts';
 import type { HardwareInfo } from '../core/hardware.mts';
 import { startFakeHf } from './support/fake-hf.mts';
+import { TEST_PROVIDER_MODULE } from './support/test-model-provider.mts';
 import { callWorker, recordAgentEvents } from './support/worker-events.mts';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 
@@ -45,7 +46,7 @@ function hfEntry(id: string, template: string | null = TOOLS_YES, extra: Record<
   };
 }
 
-async function setup(t: T, options: { hfBaseUrl?: string } = {}) {
+async function setup(t: T, options: { hfBaseUrl?: string; workerData?: Record<string, unknown> } = {}) {
   const hf = await startFakeHf();
   t.after(() => hf.close());
   const root = await mkdtemp(join(tmpdir(), 'openagent-worker-catalogue-'));
@@ -53,7 +54,7 @@ async function setup(t: T, options: { hfBaseUrl?: string } = {}) {
   const home = join(root, 'home');
   const folder = join(root, 'projet');
   await Promise.all([mkdir(home), mkdir(folder)]);
-  const worker = new Worker(WORKER, { env: { ...process.env, OPENAGENT_HOME: home }, workerData: { hfBaseUrl: options.hfBaseUrl ?? hf.baseUrl } });
+  const worker = new Worker(WORKER, { env: { ...process.env, OPENAGENT_HOME: home }, workerData: { hfBaseUrl: options.hfBaseUrl ?? hf.baseUrl, ...options.workerData } });
   terminateAtEnd(t, worker);
   return { hf, root, home, folder, worker };
 }
@@ -518,6 +519,76 @@ test('worker migrate-data-dir then restart: a finished model keeps its id at its
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
   after.stop();
+});
+
+// R5 fix round 1: a model left loaded after a turn holds its .gguf under <home>/models; across drives (copy, then
+// remove the source: the seam makes every move take that path) the removal would stop on it. The move unloads it first.
+test('worker migrate-data-dir: the model loaded by the last turn is unloaded first, so models/ moves whole across drives', { timeout: 300_000, skip: process.platform !== 'win32' && 'an open .gguf blocks its removal only under Windows' }, async t => {
+  const { root, home, folder, worker } = await setup(t, { workerData: { testCrossDriveMove: true } });
+  await mkdir(join(home, 'models'));
+  const toy = join(home, 'models', 'toy.gguf');
+  await copyFile(STORIES, toy);
+  const entry = await callWorker(worker, 'gguf-add', { path: toy });
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: entry.id } });
+  const rec = recordAgentEvents(worker);
+  const { runId } = await callWorker(worker, 'send', { folder, branchId: 'main', text: 'Once upon a time' });
+  const turn = await rec.until(runId, { timeoutMs: 240_000 });
+  rec.stop();
+  assert.equal(turn.at(-1).kind, 'done', JSON.stringify(turn.find(e => e.kind === 'error')));
+  assert.equal((await callWorker(worker, 'model-status')).loaded, true, 'the engine stays loaded after the turn');
+
+  // Observed through a move refused by migrateDataDir itself (the target holds data): the data stays where model-status
+  // reads it, and the engine was already unloaded on the way.
+  const occupied = join(root, 'occupe');
+  await mkdir(occupied);
+  await writeFile(join(occupied, 'autre.txt'), 'x');
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir: occupied }), /contient déjà/);
+  assert.equal((await callWorker(worker, 'model-status')).loaded, false, 'the model was unloaded before the move');
+
+  const newDir = join(root, 'deplace');
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+  assert.ok(existsSync(join(newDir, 'models', 'toy.gguf')));
+  assert.equal(existsSync(join(home, 'models')), false);
+});
+
+// R5 fix round 1: a turn, a compaction or a send past its checks holds the engine and writes into the data home; the
+// move is refused while one runs, before anything moves.
+test('worker migrate-data-dir: refused while a send is reserved or a turn runs, nothing moved; accepted once it ended', { timeout: 120_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-worker-catalogue-'));
+  removeAtEnd(t, root);
+  const home = join(root, 'home');
+  const folder = join(root, 'projet');
+  await Promise.all([mkdir(home), mkdir(folder)]);
+  // A model server that never answers: the turn stays running until it is stopped.
+  const held = new Set<import('node:http').ServerResponse>();
+  const server = createServer((request, response) => { request.resume(); held.add(response); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => { for (const response of held) response.destroy(); server.closeAllConnections(); server.close(() => resolve()); }));
+  const testModel = { base_url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` };
+  const worker = new Worker(WORKER, {
+    env: { ...process.env, OPENAGENT_HOME: home },
+    workerData: { testProviderModule: TEST_PROVIDER_MODULE, testReplacement: { sendDelayMs: 1500 } },
+  });
+  terminateAtEnd(t, worker);
+  await callWorker(worker, 'save-global-settings', { patch: { theme: 'light' } });
+  const before = readdirSync(home).sort();
+  const newDir = join(root, 'deplace');
+
+  const rec = recordAgentEvents(worker);
+  const sending = callWorker(worker, 'send', { folder, branchId: 'main', text: 'Bonjour', testModel });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir }), /en cours/, 'refused while the send is reserved');
+  const { runId } = await sending;
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir }), /en cours/, 'refused while the turn runs');
+  assert.deepEqual(readdirSync(home).sort(), before, 'nothing moved');
+  assert.equal(existsSync(newDir), false, 'the target is not even created');
+
+  await callWorker(worker, 'stop', { runId });
+  await rec.until(runId, { timeoutMs: 60_000 });
+  rec.stop();
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+  assert.deepEqual(readdirSync(home), ['redirect.json']);
 });
 
 // Review Focus 3: the turn keeps the model it started with; the new one answers from the next send.

@@ -82,7 +82,12 @@ export class PerceptionRuntime {
   private readonly seam: boolean;
   private readonly free: (dir: string) => Promise<number>;
   private readonly idleTimeoutMs: number;
-  private busy = false;
+  /**
+   * The one operation that may change the runtime folder now: an install, an uninstall or the start-up cleanup. Taken
+   * before the first await and held to the end, so a removal never runs beside an install (it could delete its
+   * staging folder, its .part, or the program it just installed).
+   */
+  private task: 'install' | 'uninstall' | 'cleanup' | null = null;
 
   constructor(options: { dataHome: string; asset?: RuntimeAsset; baseUrl?: string; freeBytes?: (dir: string) => Promise<number>; idleTimeoutMs?: number }) {
     this.dataHome = options.dataHome;
@@ -101,7 +106,7 @@ export class PerceptionRuntime {
     this.idleTimeoutMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   }
 
-  get installing(): boolean { return this.busy; }
+  get installing(): boolean { return this.task === 'install'; }
 
   private get perceptionDir(): string { return join(this.dataHome, 'perception'); }
   private get base(): string { return join(this.perceptionDir, 'runtime'); }
@@ -165,12 +170,12 @@ export class PerceptionRuntime {
   }
 
   async install(options: { signal?: AbortSignal; onProgress?(received: number, total: number): void } = {}): Promise<RuntimeStatus> {
-    if (this.busy) throw new Error(RUNTIME_BUSY);
-    this.busy = true;                                   // reserved before the first await
+    if (this.task !== null) throw new Error(RUNTIME_BUSY);
+    this.task = 'install';                              // reserved before the first await
     try {
       await this.installOnce(options);
     } finally {
-      this.busy = false;
+      this.task = null;
     }
     return this.status();
   }
@@ -344,12 +349,17 @@ export class PerceptionRuntime {
     }
   }
 
-  /** Removes the program and any kept download. Refused while an install runs. */
+  /** Removes the program and any kept download. Refused while an install, another uninstall or the cleanup runs. */
   async uninstall(): Promise<RuntimeStatus> {
-    if (this.busy) throw new Error(RUNTIME_BUSY);
-    if ((await this.checkDirs(false)) === 'ok') {
-      await this.removeCurrent();
-      await rm(this.downloadDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    if (this.task !== null) throw new Error(RUNTIME_BUSY);
+    this.task = 'uninstall';                            // reserved before the first await
+    try {
+      if ((await this.checkDirs(false)) === 'ok') {
+        await this.removeCurrent();
+        await rm(this.downloadDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      }
+    } finally {
+      this.task = null;
     }
     return this.status();
   }
@@ -357,21 +367,27 @@ export class PerceptionRuntime {
   /**
    * Called at worker start: removes every `.remove-pending-*`, every `.staging-*` and a `current` without its marker.
    * Best effort, never throws: what is still held waits for the next start. A kept .part is left for a resume.
+   * Skipped when another operation runs; while it runs, an install or uninstall is refused (RUNTIME_BUSY).
    */
   async finishPendingRemoval(): Promise<void> {
-    if (this.busy) return;
+    if (this.task !== null) return;
+    this.task = 'cleanup';                              // reserved before the first await
     try {
-      if ((await this.checkDirs(false)) !== 'ok') return;
-    } catch (error) {
-      console.warn(`[perception-runtime] ${(error as Error).message}`);
-      return;
-    }
-    let names: string[];
-    try { names = await readdir(this.base); } catch { return; }
-    for (const name of names) {
-      const stale = name.startsWith('.remove-pending-') || name.startsWith('.staging-')
-        || (name === 'current' && !(await exists(join(this.current, MARKER))));
-      if (stale) await rm(join(this.base, name), { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      try {
+        if ((await this.checkDirs(false)) !== 'ok') return;
+      } catch (error) {
+        console.warn(`[perception-runtime] ${(error as Error).message}`);
+        return;
+      }
+      let names: string[];
+      try { names = await readdir(this.base); } catch { return; }
+      for (const name of names) {
+        const stale = name.startsWith('.remove-pending-') || name.startsWith('.staging-')
+          || (name === 'current' && !(await exists(join(this.current, MARKER))));
+        if (stale) await rm(join(this.base, name), { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      }
+    } finally {
+      this.task = null;
     }
   }
 }

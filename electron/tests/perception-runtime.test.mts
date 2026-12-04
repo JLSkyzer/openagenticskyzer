@@ -280,6 +280,53 @@ test('uninstall removes current; a held file is renamed aside and finishPendingR
   }
 });
 
+test('an install asked while the start-up cleanup runs is refused, and the cleanup never touches an install', async t => {
+  const f = await fixture(t);
+  const server = await serve(t, f.serveDir, { range: true });
+  const runtime = new PerceptionRuntime({ dataHome: f.home, asset: f.asset, baseUrl: server.url });
+  const base = runtimeDir(f.home);
+  await mkdir(join(base, '.staging-y'), { recursive: true });
+  await writeFile(join(base, '.staging-y', 'leftover.dll'), 'x');
+
+  const cleanup = runtime.finishPendingRemoval();
+  const during = await runtime.install().then(() => 'resolved', (error: Error) => error.message);
+  await cleanup;
+  assert.equal(during, RUNTIME_BUSY, 'no install while a removal runs');
+  assert.equal(runtime.installing, false, 'a cleanup is not an install');
+  assert.equal(server.requests.length, 0);
+  assert.deepEqual(await runtimeEntries(f.home), []);
+
+  // Once the cleanup is over, the install goes through and a later cleanup leaves it whole.
+  assert.equal((await runtime.install()).state, 'installed');
+  await runtime.finishPendingRemoval();
+  assert.equal((await runtime.status()).state, 'installed');
+});
+
+test('an install asked while an uninstall runs is refused, and the uninstall cannot remove a new install or its .part', async t => {
+  const f = await fixture(t);
+  const server = await serve(t, f.serveDir, { range: true });
+  const runtime = new PerceptionRuntime({ dataHome: f.home, asset: f.asset, baseUrl: server.url });
+  await runtime.install();
+  const requestsBefore = server.requests.length;
+
+  const removing = runtime.uninstall();
+  const during = await runtime.install().then(() => 'resolved', (error: Error) => error.message);
+  const twice = await runtime.uninstall().then(() => 'resolved', (error: Error) => error.message);
+  assert.equal((await removing).state, 'absent');
+  assert.equal(during, RUNTIME_BUSY, 'no install while a removal runs');
+  assert.equal(twice, RUNTIME_BUSY, 'one removal at a time');
+  assert.equal(runtime.installing, false, 'an uninstall is not an install');
+  assert.equal(server.requests.length, requestsBefore, 'the refused install sent nothing');
+  assert.deepEqual(await runtimeEntries(f.home), []);
+
+  // And the other way: no uninstall or cleanup while an install runs.
+  const installing = runtime.install();
+  assert.equal(await runtime.uninstall().then(() => 'resolved', (error: Error) => error.message), RUNTIME_BUSY);
+  await runtime.finishPendingRemoval();               // skipped, never concurrent
+  assert.equal((await installing).state, 'installed');
+  assert.deepEqual(await runtimeEntries(f.home), ['current']);
+});
+
 test('cancel (abort) leaves the .part for a later resume and no staging folder', async t => {
   const f = await fixture(t);
   const slow = await serve(t, f.serveDir, { bytesPerTick: 8192 });

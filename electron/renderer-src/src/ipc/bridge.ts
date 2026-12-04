@@ -22,7 +22,12 @@ import type {
   IndexState,
   LoadAttempt,
   ModelStatus,
+  PerceptionEvent,
+  PerceptionRuntimeView,
+  PerceptionStatusView,
   Placement,
+  ProjectPerceptionMode,
+  ProjectPerceptionView,
   ProjectSettings,
   PromptEntry,
   UpdateStatus,
@@ -414,6 +419,52 @@ export function onCatalogueDownload(listener: (job: DownloadJob) => void): () =>
   return window.openagent.onCatalogueDownloadEvent(event => listener(event.job));
 }
 
+// Perception (Réglages › Perception, worker.mjs perception-*). With `folder`, the status carries that project's choice
+// and readiness. The program install answers its id at once; its progress and end arrive through onPerceptionEvent, as
+// do a model download's. Uninstalling the program or removing a model is refused while a message runs.
+export function perceptionStatus(folder?: string | null): Promise<PerceptionStatusView> {
+  return request('perception-status', { folder: folder ?? null });
+}
+
+export function installPerceptionRuntime(): Promise<{ installId: string }> {
+  return request('perception-runtime-install');
+}
+
+export function cancelPerceptionRuntime(installId: string): Promise<{ cancelled: boolean }> {
+  return request('perception-runtime-cancel', { installId });
+}
+
+export function uninstallPerceptionRuntime(): Promise<PerceptionRuntimeView> {
+  return request('perception-runtime-uninstall');
+}
+
+export function downloadPerceptionModel(modelId: string): Promise<DownloadJob> {
+  return request('perception-model-download', { modelId });
+}
+
+export function cancelPerceptionDownload(id: string): Promise<DownloadJob[]> {
+  return request('perception-model-cancel', { id });
+}
+
+/** Answers the status again; without `folder`, its project part is null. */
+export function removePerceptionModel(modelId: string, folder: string | null = null): Promise<PerceptionStatusView> {
+  return request('perception-model-remove', { modelId, folder });
+}
+
+export function setProjectPerception(folder: string, mode: ProjectPerceptionMode, modelId: string | null): Promise<ProjectPerceptionView> {
+  return request('perception-project-set', { folder, mode, modelId });
+}
+
+export function onPerceptionEvent(listener: (event: PerceptionEvent) => void): () => void {
+  return window.openagent.onPerceptionEvent(({ type: _type, ...rest }) => listener(rest as PerceptionEvent));
+}
+
+// Opens the settings dialog on a tab from anywhere in the page (App.tsx listens), e.g. « Ouvrir Perception ».
+export const OPEN_SETTINGS_EVENT = 'openagent:open-settings';
+export function openSettings(tab: string): void {
+  window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab } }));
+}
+
 // The model of a project: null is « Par défaut » (the global model), else a library model id. Kept in the user's data,
 // never in the project; read at the next send. A turn whose model is gone runs on the default one, and its 'model'
 // event says so (ModelStatus.fallback / notice).
@@ -479,7 +530,17 @@ export type {
   ModelScore,
   ModelStatus,
   ModelVariant,
+  PerceptionEvent,
+  PerceptionLevel,
+  PerceptionModelView,
+  PerceptionNotReadyReason,
+  PerceptionRuntimeProgress,
+  PerceptionRuntimeState,
+  PerceptionRuntimeView,
+  PerceptionStatusView,
   Placement,
+  ProjectPerceptionMode,
+  ProjectPerceptionView,
   ProjectSettings,
   PromptEntry,
   Recommendation,

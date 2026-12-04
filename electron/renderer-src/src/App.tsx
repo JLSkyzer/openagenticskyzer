@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
-import { SettingsDialog } from './components/settings/SettingsDialog';
+import { asTabId, SettingsDialog, type TabId } from './components/settings/SettingsDialog';
 import { Sidebar } from './components/Sidebar';
 import { ArtifactPanel } from './components/ArtifactPanel';
 import { ChatView } from './components/ChatView';
@@ -9,7 +9,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { InputBar } from './components/InputBar';
 import { Onboarding } from './components/Onboarding';
 import { ChatProvider } from './state/ChatProvider';
-import type { ChatMessage } from './ipc/bridge';
+import { OPEN_SETTINGS_EVENT, type ChatMessage } from './ipc/bridge';
 
 // Layout copied from main.py: a full-width top bar (38px) above everything, then a row
 // (sidebar 230px + flexible chat column) filling the rest of the window.
@@ -20,7 +20,22 @@ export default function App() {
   const [branch, setBranch] = useState<{ id: string; label: string }>({ id: 'main', label: '🌿 Main' });
   const [initialMessages, setInitialMessages] = useState<ChatMessage[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The tab the dialog opens on: « Général » from ⚙️ and the palette, another one when the page asks for it
+  // (bridge.ts openSettings, e.g. « Ouvrir Perception »). `request` changes with each ask, even for the same tab.
+  const [settingsTab, setSettingsTab] = useState<{ tab: TabId; request: number }>({ tab: 'general', request: 0 });
+  const openSettingsOn = useCallback((tab: TabId) => {
+    setSettingsTab(current => ({ tab, request: current.request + 1 }));
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const tab = asTabId((event as CustomEvent<{ tab?: unknown }>).detail?.tab);
+      if (tab) openSettingsOn(tab);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen);
+  }, [openSettingsOn]);
   // Bumped to remount the chat (dropping its in-memory messages) and to make the sidebar
   // re-read the folder history after the settings' danger zone changed them on disk.
   const [chatEpoch, setChatEpoch] = useState(0);
@@ -38,10 +53,12 @@ export default function App() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%', background: 'var(--bg)' }}>
-      <TopBar activeFolder={activeFolder} branch={branch} onOpenSettings={() => setSettingsOpen(true)} />
+      <TopBar activeFolder={activeFolder} branch={branch} onOpenSettings={() => openSettingsOn('general')} />
       {settingsOpen && (
         <SettingsDialog
           activeFolder={activeFolder}
+          initialTab={settingsTab.tab}
+          tabRequest={settingsTab.request}
           onClose={closeSettings}
           onHistoryCleared={historyCleared}
           onFolderRemoved={folderRemoved}
@@ -60,7 +77,7 @@ export default function App() {
           }}
         />
         <ChatProvider key={chatEpoch} activeFolder={activeFolder} initialMessages={initialMessages} onBranchChange={setBranch}>
-          <CommandPalette onOpenSettings={() => setSettingsOpen(true)} onHistoryCleared={historyCleared} />
+          <CommandPalette onOpenSettings={() => openSettingsOn('general')}onHistoryCleared={historyCleared} />
           <div style={{ display: 'flex', flex: 1, flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
             <ChatView />
             <ContextBar />

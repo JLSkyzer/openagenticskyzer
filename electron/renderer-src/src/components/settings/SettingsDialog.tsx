@@ -6,29 +6,40 @@ import { DangerTab } from './DangerTab';
 import { FolderTab } from './FolderTab';
 import { GeneralTab } from './GeneralTab';
 import { HardwareTab } from './HardwareTab';
+import { PerceptionTab } from './PerceptionTab';
 import { PermissionsTab } from './PermissionsTab';
 import { ToolsTab } from './ToolsTab';
 import { Section } from './parts';
 import { useSettingsDraft } from './useSettingsDraft';
 
-type TabId = 'general' | 'appearance' | 'context' | 'hardware' | 'permissions' | 'tools' | 'folder' | 'danger';
+export type TabId = 'general' | 'appearance' | 'context' | 'hardware' | 'perception' | 'permissions' | 'tools' | 'folder' | 'danger';
+const TAB_IDS: readonly TabId[] = ['general', 'appearance', 'context', 'hardware', 'perception', 'permissions', 'tools', 'folder', 'danger'];
+/** A tab named by a page event (bridge.ts openSettings), or null when it names none. */
+export function asTabId(value: unknown): TabId | null {
+  return TAB_IDS.includes(value as TabId) ? (value as TabId) : null;
+}
 
 function basename(path: string): string {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 }
 
 // Layout copied from settings.py: maximized dialog, 200px left rail (#111) with a
-// "Paramètres" header and 8 vertical tabs (« Matériel » added after Contexte & Mémoire), scrollable content on the right with the
-// Enregistrer / Fermer footer at its end.
+// "Paramètres" header and 9 vertical tabs (« Matériel » added after Contexte & Mémoire, « Perception » after Matériel),
+// scrollable content on the right with the Enregistrer / Fermer footer at its end.
 interface SettingsDialogProps {
   activeFolder: string | null;
+  /** The tab shown when the dialog opens (« Ouvrir Perception »); « Général » by default. */
+  initialTab?: TabId;
+  /** Changed by each new request for a tab: asked again while open, the dialog goes back to initialTab. */
+  tabRequest?: number;
   onClose(): void;
   onHistoryCleared(): void;
   onFolderRemoved(): void;
 }
 
-export function SettingsDialog({ activeFolder, onClose, onHistoryCleared, onFolderRemoved }: SettingsDialogProps) {
-  const [tab, setTab] = useState<TabId>('general');
+export function SettingsDialog({ activeFolder, initialTab = 'general', tabRequest = 0, onClose, onHistoryCleared, onFolderRemoved }: SettingsDialogProps) {
+  const [tab, setTab] = useState<TabId>(initialTab);
+  useEffect(() => { setTab(initialTab); }, [initialTab, tabRequest]);
   const draft = useSettingsDraft();
   const theme = useTheme();
   // After a global reset the live theme and the open form must show the defaults again.
@@ -50,6 +61,7 @@ export function SettingsDialog({ activeFolder, onClose, onHistoryCleared, onFold
     { id: 'appearance', label: '🎨 Apparence' },
     { id: 'context', label: '🧠 Contexte & Mémoire' },
     { id: 'hardware', label: '🖥️ Matériel' },
+    { id: 'perception', label: '👁️ Perception' },
     { id: 'permissions', label: '🔒 Permissions' },
     { id: 'tools', label: '🧩 Outils' },
     { id: 'folder', label: `📁 ${activeFolder ? basename(activeFolder) : 'Dossier'}` },
@@ -61,6 +73,7 @@ export function SettingsDialog({ activeFolder, onClose, onHistoryCleared, onFold
     appearance: <AppearanceTab />,
     context: <ContextTab draft={draft} activeFolder={activeFolder} />,
     hardware: <HardwareTab draft={draft} />,
+    perception: <PerceptionTab activeFolder={activeFolder} />,
     permissions: <PermissionsTab draft={draft} />,
     tools: <ToolsTab activeFolder={activeFolder} />,
     folder: <FolderTab activeFolder={activeFolder} />,

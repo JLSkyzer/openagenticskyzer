@@ -169,7 +169,11 @@ export interface CatalogueVariant extends ModelVariant { fit: ModelFit; hashed: 
 export type DownloadState = 'queued' | 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
 export interface DownloadJob {
   id: string;
+  /** What the job fetches: a chat model (the catalogue) or a perception model (Réglages › Perception). */
+  kind: 'chat' | 'perception';
   repo: string;
+  /** The repository revision the files are fetched at: 'main', or a pinned commit. */
+  revision: string;
   variantName: string;
   dir: string;
   files: ModelVariant['files'];
@@ -187,6 +191,73 @@ export interface DownloadJob {
   activate: boolean;
 }
 export interface CatalogueDownloadEvent { type: 'event'; event: 'catalogue-download'; job: DownloadJob }
+
+// Perception (Réglages › Perception). Mirrors what worker.mjs answers: perceptionStatus (op perception-status), the
+// program's view (core/perception-runtime.mts::RuntimeStatus plus the running install), the catalogue's models
+// (core/perception-catalogue.mts) with their memory estimate, fit and download, and a project's choice
+// (core/perception-store.mts). The models' texts come from the app's pinned list; a job's error may come from a
+// repository: everything is rendered as text only.
+export type PerceptionRuntimeState = 'absent' | 'installed' | 'outdated';
+export interface PerceptionRuntimeView {
+  state: PerceptionRuntimeState;
+  installedBuild: string | null;
+  expectedBuild: string;
+  downloadBytes: number;
+  /** The full text of the llama.cpp licence (MIT). */
+  licence: string;
+  /** The running install (its id and last progress), so a view opened mid-install can follow and cancel it; else null. */
+  install: { installId: string; receivedBytes: number; totalBytes: number } | null;
+}
+export type PerceptionLevel = 'light' | 'medium' | 'strong' | 'very-strong';
+export interface PerceptionFileView { path: string; size: number; sha256: string }
+export interface PerceptionModelView {
+  id: string;
+  name: string;
+  level: PerceptionLevel;
+  repo: string;
+  revision: string;
+  model: PerceptionFileView;
+  mmproj: PerceptionFileView;
+  /** A short label (« Apache 2.0 »); the licence itself is on the repository page, licenceUrl. */
+  licence: string;
+  licenceUrl: string;
+  tried: boolean;
+  imageTokens: number;
+  strengths: string;
+  weaknesses: string;
+  /** Never measured: the files' size, and what the card and the RAM would hold, estimated. */
+  memory: { downloadBytes: number; vramBytes: number; ramBytes: number; estimated: true };
+  /** How it would run on this machine; null while the engine still starts. */
+  fit: ModelFit | null;
+  installed: boolean;
+  /** Its last download of this run (or resumed), if any. */
+  download: DownloadJob | null;
+}
+export type ProjectPerceptionMode = 'inherit' | 'on' | 'off';
+export interface ProjectPerceptionView { mode: ProjectPerceptionMode; modelId: string | null }
+export interface PerceptionStatusView {
+  runtime: PerceptionRuntimeView;
+  /** The global switch, perception_enabled. */
+  enabled: boolean;
+  /** The global model, perception_model: '' when none is chosen. */
+  globalModel: string;
+  models: PerceptionModelView[];
+  /** The model recommended for this machine; null while the engine still starts (or when none runs here). */
+  recommended: string | null;
+  /** The asked folder's choice; null without a folder. */
+  project: ProjectPerceptionView | null;
+  readiness: { ready: true } | { ready: false; reason: PerceptionNotReadyReason; text: string };
+}
+// The program install's progress and end (worker.mjs, op perception-runtime-install).
+export type PerceptionRuntimeProgress = { installId: string } & (
+  | { state: 'progress'; receivedBytes: number; totalBytes: number }
+  | { state: 'done' }
+  | { state: 'cancelled' }
+  | { state: 'error'; message: string }
+);
+export type PerceptionEvent =
+  | ({ event: 'perception-runtime' } & PerceptionRuntimeProgress)
+  | { event: 'perception-download'; job: DownloadJob };
 
 // The end of a background offload estimate (worker.mjs, op estimate-model).
 export interface EstimateEvent {
@@ -332,6 +403,7 @@ export interface OpenAgentBridge {
   onEstimateEvent(callback: (event: EstimateEvent) => void): () => void;
   onCudaPackEvent(callback: (event: CudaPackEvent) => void): () => void;
   onCatalogueDownloadEvent(callback: (event: CatalogueDownloadEvent) => void): () => void;
+  onPerceptionEvent(callback: (event: { type: 'event' } & PerceptionEvent) => void): () => void;
   onEngineEvent(callback: (event: EngineEvent) => void): () => void;
   onUpdateStatus(callback: (status: UpdateStatus) => void): () => void;
 }

@@ -15,7 +15,7 @@ const score = (stars: number, extra: Partial<ModelScore> = {}): ModelScore => ({
 
 function job(extra: Partial<DownloadJob> = {}): DownloadJob {
   return {
-    id: 'j', repo: 'owner/model-GGUF', variantName: 'model-Q4_K_M', dir: '/models', files: [], state: 'downloading',
+    id: 'j', kind: 'chat', repo: 'owner/model-GGUF', revision: 'main', variantName: 'model-Q4_K_M', dir: '/models', files: [], state: 'downloading',
     receivedBytes: 0, totalBytes: 1000, bytesPerSecond: 100, error: null, finalPath: null, activate: false, ...extra,
   };
 }

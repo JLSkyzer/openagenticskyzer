@@ -114,6 +114,7 @@ import './llama-runtime.test.mts';
 import './worker-estimate.test.mts';
 import './placement-format.test.mts';
 import './hardware-view.test.mts';
+import './perception-view.test.mts';
 import './local-context.test.mts';
 import './cuda-pack-format.test.mts';
 import './cuda-pack-install.test.mts';

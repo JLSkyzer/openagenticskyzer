@@ -6,7 +6,8 @@
 // can prove that the wrapper masks the key in what it logs.
 //   GET  /health                401 without `Authorization: Bearer <key>`, 503 for FAKE_LLAMA_LOAD_MS, then 200
 //   POST /v1/chat/completions   401 without the key; else replies FAKE_LLAMA_REPLY (default "fake reply")
-// FAKE_LLAMA_RECORD (optional) is a JSON-lines file: one line per event, each with this process's pid —
+// FAKE_LLAMA_RECORD (optional) is a JSON-lines file: one line per event, each with this process's pid and its
+// creation time (createdAt, epoch ms) —
 //   { kind: 'start', pid, host, port, model, mmproj, argv, keyIsHex64 }
 //   { kind: 'request', pid, body }   the body received, every `url` string replaced by { length, head } (16 chars)
 //   { kind: 'bind-error', pid, port }
@@ -35,7 +36,8 @@ const slowMs = Number(process.env.FAKE_LLAMA_SLOW_MS ?? 60_000);
 const reply = process.env.FAKE_LLAMA_REPLY ?? 'fake reply';
 
 function record(entry) {
-  if (recordFile) appendFileSync(recordFile, `${JSON.stringify({ ...entry, pid: process.pid })}\n`);
+  // createdAt: when this process started, so a test can tell this fake from a later process that reused its pid.
+  if (recordFile) appendFileSync(recordFile, `${JSON.stringify({ ...entry, pid: process.pid, createdAt: Math.round(Date.now() - process.uptime() * 1000) })}\n`);
 }
 
 function recorded() {

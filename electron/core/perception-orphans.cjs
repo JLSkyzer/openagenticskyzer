@@ -69,30 +69,43 @@ function parseCreationDate(value) {
 function describeProcess(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve(null);
   if (process.platform !== 'win32') return describeElsewhere(pid);
-  // pid is a checked integer: nothing else is interpolated into the command.
-  const command = `Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' | Select-Object ExecutablePath,CreationDate | ConvertTo-Json`;
+  // pid is a checked integer: nothing else is interpolated into the command. The JSON leaves PowerShell as base64
+  // of its UTF-8 bytes: Windows PowerShell 5.1 writes redirected output in the console's OEM code page (850 on a
+  // French Windows), which would garble an accented path (C:\Users\Hélène\…) and make our own server never match.
+  // Base64 is ASCII, the same bytes in every code page, and needs no console (a packaged app has none).
+  const command = `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' | Select-Object ExecutablePath,CreationDate; `
+    + 'if ($p) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($p | ConvertTo-Json -Compress))) }';
   return new Promise(resolve => {
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', command],
-      { timeout: DESCRIBE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 },
+      { timeout: DESCRIBE_TIMEOUT_MS, windowsHide: true, encoding: 'latin1', maxBuffer: 64 * 1024 },
       (error, stdout, stderr) => {
-        const unknown = { path: null, createdAt: null };
         // A failed or timed-out query says nothing: the process may exist, so it is never reported gone.
-        if (error || String(stderr).trim()) { resolve(unknown); return; }
-        const text = String(stdout).trim();
-        if (!text) { resolve(null); return; } // the query ran and found no such process
-        try {
-          const value = JSON.parse(text);
-          const item = Array.isArray(value) ? value[0] : value;
-          if (!item || typeof item !== 'object') { resolve(unknown); return; }
-          resolve({
-            path: typeof item.ExecutablePath === 'string' && item.ExecutablePath ? item.ExecutablePath : null,
-            createdAt: parseCreationDate(item.CreationDate),
-          });
-        } catch {
-          resolve(unknown);
-        }
+        if (error || String(stderr).trim()) { resolve({ path: null, createdAt: null }); return; }
+        resolve(parseDescribeOutput(String(stdout)));
       });
   });
+}
+
+/**
+ * The query's output: empty → null (it ran and found no such process); base64 of the UTF-8 JSON → path and creation
+ * time; anything else (not strict base64, not JSON) → both unknown, never "gone".
+ */
+function parseDescribeOutput(stdout) {
+  const unknown = { path: null, createdAt: null };
+  const text = stdout.trim();
+  if (!text) return null;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text) || text.length % 4 !== 0) return unknown;
+  try {
+    const value = JSON.parse(Buffer.from(text, 'base64').toString('utf8'));
+    const item = Array.isArray(value) ? value[0] : value;
+    if (!item || typeof item !== 'object') return unknown;
+    return {
+      path: typeof item.ExecutablePath === 'string' && item.ExecutablePath ? item.ExecutablePath : null,
+      createdAt: parseCreationDate(item.CreationDate),
+    };
+  } catch {
+    return unknown;
+  }
 }
 
 /** Not Windows: whether the process exists, and its path when readable; never a creation time, so never ours. */
@@ -147,4 +160,6 @@ async function killRecordedServer(file, options = {}) {
   }
 }
 
-module.exports = { recordServer, clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, START_TOLERANCE_MS };
+module.exports = {
+  recordServer, clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, parseDescribeOutput, START_TOLERANCE_MS,
+};

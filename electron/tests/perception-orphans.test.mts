@@ -5,14 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, recordServer,
+  clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, parseDescribeOutput, recordServer,
 } from '../core/perception-orphans.cjs';
-import { removeAtEnd } from './teardown.mts';
+import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 
 type T = { after(fn: () => unknown): void; diagnostic?(m: string): void };
 
@@ -68,6 +68,44 @@ test('parseCreationDate reads both PowerShell forms and nothing else', () => {
   assert.equal(parseCreationDate('2026-12-04T10:00:00.000Z'), Date.parse('2026-12-04T10:00:00.000Z'));
   assert.equal(parseCreationDate('later'), null);
   assert.equal(parseCreationDate(null), null);
+});
+
+test('an accented path survives a non-UTF-8 console code page (the query output is base64 of UTF-8)', () => {
+  const path = 'C:\\Users\\Hélène\\AppData\\Local\\llama-server.exe';
+  const json = JSON.stringify({ ExecutablePath: path, CreationDate: '/Date(1796411081325)/' });
+  // What the old plain-JSON output became on a French Windows: PowerShell 5.1 writes code page 850 (é = 0x82,
+  // è = 0x8A), and reading those bytes as UTF-8 garbles the path, so our own server never matched.
+  const cp850 = Buffer.from(json.replace(/é/g, '\u0082').replace(/è/g, '\u008a'), 'latin1');
+  assert.notEqual(JSON.parse(cp850.toString('utf8')).ExecutablePath, path);
+  // The new output is ASCII: the same bytes in code page 850, 1252 or 65001.
+  const output = `${Buffer.from(json, 'utf8').toString('base64')}\r\n`;
+  assert.match(output, /^[\x20-\x7e\r\n]+$/);
+  assert.deepEqual(parseDescribeOutput(Buffer.from(output, 'ascii').toString('latin1')), { path, createdAt: 1796411081325 });
+  // Empty output is "no such process"; the old plain JSON or junk is "unknown", never a garbled path.
+  assert.equal(parseDescribeOutput('\r\n'), null);
+  assert.deepEqual(parseDescribeOutput(json), { path: null, createdAt: null });
+  assert.deepEqual(parseDescribeOutput(cp850.toString('latin1')), { path: null, createdAt: null });
+  assert.deepEqual(parseDescribeOutput('bm90IGpzb24='), { path: null, createdAt: null });
+});
+
+test('a real process run from a folder with an accented name is described and killed', { skip: process.platform !== 'win32' && 'Windows query' }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'oa-orphans-Hélène-ü-'));
+  removeAtEnd(t, dir);
+  const exe = join(dir, 'llama-server.exe');
+  await copyFile(process.execPath, exe); // a node.exe under an accented path, standing in for llama-server
+  const child = spawn(exe, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000); setTimeout(() => process.exit(4), 60000)'],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  // Through terminateAtEnd: the child ends before the folder holding its executable is removed.
+  terminateAtEnd(t, { terminate: async () => { if (running(child)) { child.kill(); await once(child, 'exit'); } } });
+  await once(child.stdout!, 'data');
+  const found = await describeProcess(child.pid!);
+  assert.equal(found?.path, exe);
+  const file = join(dir, 'server.json');
+  await recordServer(file, { pid: child.pid!, exe, startedAt: Date.now() });
+  const exited = once(child, 'exit');
+  assert.equal(await killRecordedServer(file), 'killed');
+  await exited;
+  assert.equal(existsSync(file), false);
 });
 
 test('killRecordedServer kills a live process whose path and start time match, then clears the record', async t => {

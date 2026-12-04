@@ -8,7 +8,7 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeProcess } from '../core/perception-orphans.cjs';
+import { START_TOLERANCE_MS, describeProcess } from '../core/perception-orphans.cjs';
 import {
   ANSWER_FAILED, ANSWER_TOO_LONG, LOAD_TOO_LONG, PerceptionServer, SERVER_EXITED, serverArgs, serverEnv,
   stopAllPerceptionServers, type StartOptions,
@@ -34,7 +34,7 @@ async function goneWithin(pid: number, ms = 5000): Promise<boolean> {
   return !alive(pid);
 }
 
-interface Rec { kind: string; pid: number; host?: string; port?: number; argv?: string[]; keyIsHex64?: boolean; body?: unknown }
+interface Rec { kind: string; pid: number; createdAt?: number; host?: string; port?: number; argv?: string[]; keyIsHex64?: boolean; body?: unknown }
 async function records(file: string): Promise<Rec[]> {
   try { return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)); }
   catch { return []; }
@@ -44,7 +44,7 @@ interface Setup { dir: string; recordFile: string; fakeRecord: string; logs: str
 
 /**
  * A temp dir, the fake's variables set for this test only, and a teardown that stops every server and then kills
- * any fake the record names that is still alive — after checking it runs process.execPath (never another program).
+ * any fake the record names that is still alive — after checking its path and creation time (never another program).
  */
 async function setup(t: T, vars: Record<string, string> = {}): Promise<Setup> {
   const dir = await mkdtemp(join(tmpdir(), 'oa-perception-server-'));
@@ -54,13 +54,19 @@ async function setup(t: T, vars: Record<string, string> = {}): Promise<Setup> {
   Object.assign(process.env, { FAKE_LLAMA_RECORD: fakeRecord, FAKE_LLAMA_MAX_LIFE_MS: '60000' }, vars);
   t.after(async () => {
     await stopAllPerceptionServers();
-    for (const pid of new Set((await records(fakeRecord)).map(entry => entry.pid))) {
+    // The same identity rule as killRecordedServer: a pid is a fake of this test only when the process now holding
+    // it runs process.execPath AND was created when that fake was (its own createdAt in the record). A fake that
+    // exited by itself may have had its pid reused by any other node.exe on this machine; that one is left alone.
+    const fakes = new Map((await records(fakeRecord)).map(entry => [entry.pid, entry.createdAt]));
+    for (const [pid, createdAt] of fakes) {
       if (!alive(pid)) continue;
       const found = await describeProcess(pid);
-      if (found?.path && found.path.toLowerCase() === process.execPath.toLowerCase()) {
-        process.kill(pid);
-        if (t.diagnostic) t.diagnostic(`a fake server outlived its test and was killed: ${pid}`);
-      }
+      const ours = typeof found?.path === 'string' && found.path.toLowerCase() === process.execPath.toLowerCase()
+        && typeof found.createdAt === 'number' && typeof createdAt === 'number'
+        && Math.abs(found.createdAt - createdAt) <= START_TOLERANCE_MS;
+      if (!ours) continue;
+      process.kill(pid);
+      if (t.diagnostic) t.diagnostic(`a fake server outlived its test and was killed: ${pid}`);
     }
     for (const name of FAKE_VARS) {
       if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
@@ -106,6 +112,11 @@ test('start waits for health, binds 127.0.0.1 only, and ask returns the reply wi
   assert.ok(s.logs.includes(`listening on 127.0.0.1:${start.port}`), s.logs.join('\n'));
   assert.deepEqual(start.argv!.slice(start.argv!.indexOf('--host'), start.argv!.indexOf('--host') + 2), ['--host', '127.0.0.1']);
   assert.equal(start.keyIsHex64, true, 'LLAMA_API_KEY is 32 random bytes in hex');
+  // The teardown's identity rule can recognise a live fake: the system's creation time matches the fake's own.
+  if (process.platform === 'win32') {
+    const found = await describeProcess(server.pid);
+    assert.ok(found?.createdAt != null && Math.abs(found.createdAt - start.createdAt!) <= 2000, `${found?.createdAt} vs ${start.createdAt}`);
+  }
 
   // The key is required: without it the server answers 401.
   const anonymous = await fetch(`http://127.0.0.1:${start.port}/health`);

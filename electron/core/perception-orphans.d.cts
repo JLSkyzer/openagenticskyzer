@@ -7,6 +7,7 @@ export const START_TOLERANCE_MS: number;
 export function recordServer(file: string, record: ServerRecord): Promise<void>;
 export function clearServerRecord(file: string, pid: number): Promise<void>;
 export function parseCreationDate(value: unknown): number | null;
+export function parseDescribeOutput(stdout: string): { path: string | null; createdAt: number | null } | null;
 export function describeProcess(pid: number): Promise<{ path: string | null; createdAt: number | null } | null>;
 export function killRecordedServer(
   file: string,

@@ -8,7 +8,8 @@ import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { HfError, isRepoId, modelVariants, searchModels, type CatalogueModel, type CatalogueSort, type ModelVariant } from './hf-catalogue.mts';
 import { chooseVariant, codeQualityOf, fitOf, recommend, scoreModel, type Fit, type Recommendation, type RecommendationInput } from './model-score.mts';
-import { ModelDownloads, DOWNLOADS_CLOSED, type DownloadJob, type ModelDownloadsOptions } from './model-download.mts';
+import { ModelDownloads, DOWNLOADS_CLOSED, type DownloadJob, type DownloadKind, type ModelDownloadsOptions } from './model-download.mts';
+import { perceptionVariant, type PerceptionModelInfo } from './perception-catalogue.mts';
 import { JsonStore } from './json-store.mts';
 import type { HardwareInfo } from './hardware.mts';
 import type { ToolSupport } from './model-capabilities.mts';
@@ -67,6 +68,12 @@ export function checkRepoId(repo: unknown): string {
 export function modelsDirOf(config: Record<string, unknown>, home: string): string {
   const dir = config.models_dir;
   return typeof dir === 'string' && dir !== '' && isAbsolute(dir) ? dir : join(home, 'models');
+}
+
+/** Where a perception model's files go: `<modelsDir>/perception/<owner>/<name>`. One folder per repository, so two
+ * repositories publishing the same file name never meet, and nothing of it lies among the chat models. */
+export function perceptionModelsDir(modelsDir: string, repo: string): string {
+  return join(modelsDir, 'perception', ...checkRepoId(repo).split('/'));
 }
 
 /** The context a catalogue model is judged for: `local_context`, or MAX_CONTEXT_TARGET for 'max'. */
@@ -351,7 +358,10 @@ export interface CatalogueInstallsOptions {
   settings: SettingsService;
   baseUrl?: string;
   token?: () => Promise<string | undefined>;
+  /** Every job of both kinds: the caller tells them apart by `job.kind`. */
   onChange(job: DownloadJob): void;
+  /** A perception model's files are downloaded and verified. Must be idempotent (replayed after a crash). */
+  onPerceptionDone?(job: DownloadJob): Promise<void>;
   freeBytes?: ModelDownloadsOptions['freeBytes'];
 }
 
@@ -362,6 +372,9 @@ export interface CatalogueInstallsOptions {
  * after a crash between it and the `done` line (Task 4): it reuses the library entry of the same path and sets the
  * same id, so running it twice changes nothing. The active model is read at each send (core/active-model.mts), so a
  * turn that is running keeps the model it started with.
+ *
+ * Perception models go through the same queue (installPerception) but are never chat models: no library entry, no wish,
+ * no activation; their end is `onPerceptionDone`.
  */
 export class CatalogueInstalls {
   private readonly file: string;
@@ -369,6 +382,7 @@ export class CatalogueInstalls {
   private readonly library: GgufLibrary;
   private readonly settings: SettingsService;
   private readonly downloads: ModelDownloads;
+  private readonly onPerceptionDone: CatalogueInstallsOptions['onPerceptionDone'];
   private closed = false;
   private readonly writes = new Set<Promise<unknown>>();   // the installs and wish writes running now: close() waits
 
@@ -376,13 +390,14 @@ export class CatalogueInstalls {
     this.file = join(options.home, INTENTS_FILE);
     this.library = options.library;
     this.settings = options.settings;
+    this.onPerceptionDone = options.onPerceptionDone;
     this.downloads = new ModelDownloads({
       home: options.home,
       baseUrl: options.baseUrl,
       token: options.token,
       freeBytes: options.freeBytes,
       onChange: job => {
-        if (job.state === 'done' || job.state === 'cancelled' || job.state === 'error') void this.forget(intentKey(job.repo, job.variantName, job.dir));
+        if (job.kind === 'chat' && (job.state === 'done' || job.state === 'cancelled' || job.state === 'error')) void this.forget(intentKey(job.repo, job.variantName, job.dir));
         options.onChange(job);
       },
       onDone: job => this.finish(job),
@@ -410,12 +425,24 @@ export class CatalogueInstalls {
     }
   }
 
+  /** Downloads the pinned model and its projector, at the pinned revision, into this repository's folder under
+   * `<dir>/perception` (`dir`: the models folder). */
+  installPerception(model: PerceptionModelInfo, dir: string): Promise<DownloadJob> {
+    if (this.closed) return Promise.reject(new Error(DOWNLOADS_CLOSED));
+    return this.tracked((async () => this.downloads.add(
+      model.repo, perceptionVariant(model), perceptionModelsDir(dir, model.repo), false,
+      { kind: 'perception', revision: model.revision },
+    ))());
+  }
+
+  /** Cancels a job of either kind. */
   cancel(id: string): Promise<void> {
     return this.downloads.cancel(id);
   }
 
-  list(): DownloadJob[] {
-    return this.downloads.list();
+  /** The jobs of one kind; the chat catalogue's when not said, so that it never shows a perception model. */
+  list(kind: DownloadKind = 'chat'): DownloadJob[] {
+    return this.downloads.list().filter(job => job.kind === kind);
   }
 
   /**
@@ -437,6 +464,10 @@ export class CatalogueInstalls {
   }
 
   private async finish(job: DownloadJob): Promise<void> {
+    if (job.kind === 'perception') {
+      await this.onPerceptionDone?.(job);
+      return;
+    }
     const path = job.finalPath;
     if (!path) throw new Error('fichier final inconnu');
     const known = (await this.library.list()).find(entry => samePath(entry.path) === samePath(path));

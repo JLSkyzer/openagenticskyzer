@@ -16,9 +16,15 @@ import { JsonStore } from './json-store.mts';
 
 export type DownloadState = 'queued' | 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
 
+/** What a job fetches, which decides what follows it (core/catalogue-service.mts): a chat model or a perception model. */
+export type DownloadKind = 'chat' | 'perception';
+
 export interface DownloadJob {
   id: string;
+  kind: DownloadKind;
   repo: string;
+  /** The repository revision the files are fetched at: 'main', or a pinned commit (40 hex digits). */
+  revision: string;
   variantName: string;
   dir: string;
   files: ModelVariant['files'];
@@ -57,6 +63,7 @@ export const WRITE_REFUSED = "Écriture impossible dans le dossier des modèles 
 export const DOWNLOAD_FAILED = 'Le téléchargement a échoué.';
 export const DOWNLOADS_CLOSED = 'Le gestionnaire de téléchargements est fermé.';
 const REPO_REFUSED = 'Dépôt refusé.';
+const REVISION_REFUSED = 'Révision refusée.';
 
 const MAX_REDIRECTS = 5;
 const PROGRESS_INTERVAL_MS = 250;
@@ -106,6 +113,13 @@ const totalOf = (files: DownloadJob['files']) => files.reduce((sum, file) => sum
 function checkRepo(repo: unknown): void {
   if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some(s => s === '.' || s === '..')) {
     throw new DownloadFailure(REPO_REFUSED);
+  }
+}
+
+/** The revision goes into the URL: nothing but 'main' or a commit id. */
+function checkRevision(revision: unknown): void {
+  if (typeof revision !== 'string' || (revision !== 'main' && !/^[0-9a-f]{40}$/i.test(revision))) {
+    throw new DownloadFailure(REVISION_REFUSED);
   }
 }
 
@@ -237,6 +251,10 @@ export class ModelDownloads {
     this.parts = stored.parts && typeof stored.parts === 'object' ? stored.parts : {};
     for (const job of this.jobs) {
       job.activate = job.activate === true;     // a line written before the field existed: not said, so false
+      // Lines written before these fields existed were all chat models taken from main. A revision that is there is
+      // kept as it is: prepare() refuses a bad one.
+      job.kind = job.kind === 'perception' ? 'perception' : 'chat';
+      job.revision ??= 'main';
       if (!isActive(job)) continue;
       job.bytesPerSecond = null;
       if (await isDirectory(job.dir)) {
@@ -251,13 +269,19 @@ export class ModelDownloads {
     this.pump();
   }
 
-  /** `activate`: the job is marked as asked with « Installer et utiliser » (DownloadJob.activate). */
-  add(repo: string, variant: ModelVariant, dir: string, activate = false): Promise<DownloadJob> {
-    return this.call(() => this.addNow(repo, variant, dir, activate === true));
+  /**
+   * `activate`: the job is marked as asked with « Installer et utiliser » (DownloadJob.activate). `options`: what the
+   * job fetches ('chat' when not said) and at which revision ('main' when not said). Both kinds share the queue.
+   */
+  add(repo: string, variant: ModelVariant, dir: string, activate = false, options: { kind?: DownloadKind; revision?: string } = {}): Promise<DownloadJob> {
+    const kind: DownloadKind = options.kind === 'perception' ? 'perception' : 'chat';
+    const revision = options.revision ?? 'main';
+    return this.call(() => this.addNow(repo, variant, dir, activate === true, kind, revision));
   }
 
-  private async addNow(repo: string, variant: ModelVariant, dir: string, activate: boolean): Promise<DownloadJob> {
+  private async addNow(repo: string, variant: ModelVariant, dir: string, activate: boolean, kind: DownloadKind, revision: string): Promise<DownloadJob> {
     checkRepo(repo);
+    checkRevision(revision);
     checkFiles(variant?.files);
     const files = variant.files.map(file => ({ ...file }));
     const folder = resolvePath(dir);
@@ -265,7 +289,8 @@ export class ModelDownloads {
     if (this.closed) throw new Error(DOWNLOADS_CLOSED);
     try { await mkdir(folder, { recursive: true }); } catch { throw new DownloadFailure(MODELS_DIR_GONE); }
 
-    const same = this.jobs.find(job => isActive(job) && job.repo === repo && job.variantName === variant.name && samePath(job.dir) === samePath(folder));
+    const same = this.jobs.find(job => isActive(job) && job.kind === kind && job.repo === repo && job.revision === revision
+      && job.variantName === variant.name && samePath(job.dir) === samePath(folder));
     if (same) {
       // Asked again, now with « Installer et utiliser »: the running line says so from now on.
       if (activate && !same.activate) {
@@ -284,7 +309,7 @@ export class ModelDownloads {
     // A finished or failed line for the same file is replaced: its .part now belongs to this job.
     this.jobs = this.jobs.filter(job => isActive(job) || !overlaps(job));
     const job: DownloadJob = {
-      id: randomUUID(), repo, variantName: variant.name, dir: folder, files, state: 'queued',
+      id: randomUUID(), kind, repo, revision, variantName: variant.name, dir: folder, files, state: 'queued',
       receivedBytes: 0, totalBytes: totalOf(files), bytesPerSecond: null, error: null, finalPath: null, activate,
     };
     this.jobs.push(job);
@@ -425,6 +450,7 @@ export class ModelDownloads {
     this.emit(job);
 
     checkRepo(job.repo);
+    checkRevision(job.revision);
     checkFiles(job.files);
     if (!(await isDirectory(job.dir))) throw new DownloadFailure(MODELS_DIR_GONE);
 
@@ -434,7 +460,7 @@ export class ModelDownloads {
       run.control.signal.throwIfAborted();
       const final = join(job.dir, safeModelFileName(file.path));
       const part = final + '.part';
-      const target: Target = { url: this.urlOf(job.repo, file.path), size: file.size, sha256: file.sha256.toLowerCase(), final, part, alreadyFinal: false };
+      const target: Target = { url: this.urlOf(job, file.path), size: file.size, sha256: file.sha256.toLowerCase(), final, part, alreadyFinal: false };
       targets.push(target);
       const existing = await stat(final).catch(() => null);
       if (existing) {
@@ -467,9 +493,10 @@ export class ModelDownloads {
     return targets;
   }
 
-  private urlOf(repo: string, path: string): URL {
+  /** Both `repo` and `revision` have been checked (prepare). */
+  private urlOf({ repo, revision }: DownloadJob, path: string): URL {
     const encoded = path.split('/').map(encodeURIComponent).join('/');
-    return this.checkedUrl(`${this.baseUrl}/${repo}/resolve/main/${encoded}`);
+    return this.checkedUrl(`${this.baseUrl}/${repo}/resolve/${revision}/${encoded}`);
   }
 
   /** https only; plain http only to the loopback of the tests' base URL. */

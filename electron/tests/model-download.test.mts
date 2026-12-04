@@ -700,6 +700,74 @@ test('a stored line without the wish field reads as not asked', async t => {
   assert.equal(manager.list()[0].activate, false);
 });
 
+const REVISION = '0123456789abcdef0123456789abcdef01234567';
+
+test('a job asked with revision <sha> fetches /resolve/<sha>/ and keeps it across close and resume', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(120 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { holdAfter: 40 * KB, redirect: 'none' });
+  const first = b.open();
+  const added = await first.manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir, false, { revision: REVISION });
+  assert.deepEqual([added.kind, added.revision], ['chat', REVISION]);
+  await until('the first bytes on disk', () => sizeOf(join(b.dir, 'a.gguf.part')) === 40 * KB);
+  await first.manager.close();
+  const saved = JSON.parse(await readFile(b.store, 'utf8'));
+  assert.equal(saved.jobs[0].revision, REVISION);
+
+  const second = b.open();
+  await second.manager.resume();
+  const job = await second.settled(added.id);
+  assert.equal(job.state, 'done', job.error ?? '');
+  assert.equal(job.revision, REVISION);
+  assert.deepEqual(b.resolveHits().map(h => [h.revision, h.range]), [[REVISION, undefined], [REVISION, `bytes=${40 * KB}-`]]);
+  assert.match(b.resolveHits()[0].path, new RegExp(`^/${REPO}/resolve/${REVISION}/a\\.gguf$`));
+});
+
+test('a stored job without kind or revision is read as chat on main', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(10 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { redirect: 'none' });
+  const old = {
+    id: 'old', repo: REPO, variantName: 'a', dir: b.dir, files: variantOf('a', ['a.gguf', bytes]).files, state: 'queued',
+    receivedBytes: 0, totalBytes: bytes.length, bytesPerSecond: null, error: null, finalPath: null, activate: false,
+  };
+  await writeFile(b.store, JSON.stringify({ jobs: [old], parts: {} }));
+  const { manager, done, settled } = b.open();
+  await manager.resume();
+  const job = await settled('old');
+  assert.equal(job.state, 'done', job.error ?? '');
+  assert.deepEqual([job.kind, job.revision], ['chat', 'main']);
+  assert.deepEqual([done[0].kind, done[0].revision], ['chat', 'main']);
+  assert.deepEqual(b.resolveHits().map(h => h.revision), ['main']);
+});
+
+test('a revision that is not main nor 40 hex is refused', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(2 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes);
+  const { manager } = b.open();
+  const variant = variantOf('a', ['a.gguf', bytes]);
+  for (const revision of ['', 'master', 'v1.0', REVISION.slice(1), `${REVISION}0`, `${REVISION.slice(1)}g`, 'main/../x', 42 as unknown as string]) {
+    await assert.rejects(manager.add(REPO, variant, join(b.home, 'never'), false, { revision }), { message: 'Révision refusée.' });
+  }
+  assert.deepEqual(manager.list(), []);
+  assert.equal(existsSync(join(b.home, 'never')), false, 'nothing is created for a refused revision');
+  await manager.close();
+
+  // The same rule for a line read back from the queue file: refused before any request.
+  const edited = {
+    id: 'edited', repo: REPO, variantName: 'a', dir: b.dir, files: variant.files, state: 'queued', receivedBytes: 0,
+    totalBytes: bytes.length, bytesPerSecond: null, error: null, finalPath: null, activate: false, kind: 'chat', revision: '../../other',
+  };
+  await writeFile(b.store, JSON.stringify({ jobs: [edited], parts: {} }));
+  const second = b.open();
+  await second.manager.resume();
+  const job = await second.settled('edited');
+  assert.equal(job.state, 'error');
+  assert.equal(job.error, 'Révision refusée.');
+  assert.equal(b.hf.hits.length, 0, 'no request');
+});
+
 test('resume is safe on an absent store, and add works without an explicit resume', async t => {
   const b = await bench(t);
   const { manager, settled } = b.open();

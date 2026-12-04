@@ -2,7 +2,8 @@
 // It serves the three endpoints the app reads:
 //   GET /api/models                         the list given to setModels (raw JSON entries, as the real API shapes them);
 //   GET /api/models/<owner>/<name>/tree/main the tree built from the files given to setFile;
-//   GET /<owner>/<name>/resolve/main/<file>  a 307 to the bytes, then the bytes (with Range when the file allows it).
+//   GET /<owner>/<name>/resolve/<revision>/<file>  a 307 to the bytes, then the bytes (with Range when the file allows
+//                                           it). Every revision serves the same bytes; `hits[].revision` says which was asked.
 // setFile('owner/name/dir/file.gguf', bytes, options) — the first two segments are the repository:
 //   lfs:      false lists the file without an `lfs` block (no SHA-256); default true, oid = SHA-256 of the bytes;
 //   sha256:   overrides the listed oid (to serve bytes that do not match it);
@@ -34,7 +35,11 @@ export interface FakeFileOptions {
   gate?: Promise<unknown>;
 }
 
-export interface FakeHit { method: string; path: string; authorization: string | undefined; range: string | undefined; userAgent: string | undefined }
+export interface FakeHit {
+  method: string; path: string; authorization: string | undefined; range: string | undefined; userAgent: string | undefined;
+  /** The revision of a /resolve/ request; undefined for any other path. */
+  revision: string | undefined;
+}
 
 interface StoredFile { bytes: Uint8Array; options: FakeFileOptions; cuts: number; holds: number }
 
@@ -119,6 +124,7 @@ export async function startFakeHf() {
       authorization: req.headers.authorization,
       range: req.headers.range,
       userAgent: req.headers['user-agent'],
+      revision: /^\/[^/]+\/[^/]+\/resolve\/([^/]+)\//.exec(req.url ?? '')?.[1],
     });
   }
 
@@ -145,7 +151,7 @@ export async function startFakeHf() {
       }
       if (serveApi(res, path)) return;
       // /api/resolve-cache/models/<owner>/<name>/<rev>/<file> — what a relative redirect points at
-      const cache = /^\/api\/resolve-cache\/models\/([^/]+\/[^/]+)\/main\/(.+)$/.exec(path);
+      const cache = /^\/api\/resolve-cache\/models\/([^/]+\/[^/]+)\/[^/]+\/(.+)$/.exec(path);
       if (cache) {
         const file = find(`${decodeURIComponent(cache[1])}/${decodeURIComponent(cache[2])}`);
         if (!file) { res.writeHead(404); res.end(); return; }
@@ -156,10 +162,11 @@ export async function startFakeHf() {
       return;
     }
 
-    const resolve = /^\/([^/]+\/[^/]+)\/resolve\/main\/(.+)$/.exec(path);
+    const resolve = /^\/([^/]+\/[^/]+)\/resolve\/([^/]+)\/(.+)$/.exec(path);
     if (resolve) {
       const repo = decodeURIComponent(resolve[1]);
-      const name = decodeURIComponent(resolve[2]);
+      const revision = resolve[2];
+      const name = decodeURIComponent(resolve[3]);
       const file = find(`${repo}/${name}`);
       if (!file) { res.writeHead(404); res.end(); return; }
       if (file.options.status) { res.writeHead(file.options.status); res.end(); return; }
@@ -168,7 +175,7 @@ export async function startFakeHf() {
       if (mode === 'none') { serveBytes(req, res, file); return; }
       const key = `${repo}/${name}`;
       const location = mode === 'relative'
-        ? `/api/resolve-cache/models/${repo}/main/${encodeURI(name)}`
+        ? `/api/resolve-cache/models/${repo}/${revision}/${encodeURI(name)}`
         : `${otherUrl}/blob/${encodeURI(key)}`;
       res.writeHead(307, { location });
       res.end();

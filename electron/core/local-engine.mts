@@ -13,6 +13,7 @@ import { localContextSize, DEFAULT_LOCAL_CONTEXT, type LocalContextSetting } fro
 import { runtimeLlama, runtimeGeneration, backendOf } from './llama-runtime.mts';
 import { fitOf, type Placement } from './placement.mts';
 import { untilAborted } from './abortable.mts';
+import { EngineGate, holdEngineFreed, type Release } from './engine-gate.mts';
 import { ReplyAccumulator, type SplitPiece } from './reasoning-split.mts';
 import { opensThought, type ThoughtSegment } from './thought-prefill.mts';
 import { perfLevers, type PerfLevers } from './perf-levers.mts';
@@ -690,10 +691,21 @@ export function warmModelPath(): string | null {
   return loaded?.path ?? null;
 }
 
+/** The engine's reservation (engine-gate.mts): every generation, and every load a turn causes, holds it shared; a
+ * model swap holds it exclusive (holdFreedEngine). Nothing in this module takes it twice in one call chain. */
+export const engineGate = new EngineGate();
+
 /** Loads `modelPath` if needed and returns the context size the engine really runs with: the window the
  * request budget is computed from. */
 export async function engineContextSize(modelPath: string, request: ContextRequest = DEFAULT_CONTEXT_REQUEST, options: EngineOptions = {}): Promise<number> {
-  return (await engineFor(modelPath, request, options)).context.contextSize;
+  // Under the gate too: another folder must not reload the model while the perception holds the card.
+  return engineGate.shared(async () => (await engineFor(modelPath, request, options)).context.contextSize, options.signal);
+}
+
+/** Waits for every generation in every folder to end, unloads the model, and keeps the engine reserved until the
+ * returned `Release` is called: the card is then free for another model, and the next turn reloads its own. */
+export function holdFreedEngine(signal?: AbortSignal): Promise<Release> {
+  return holdEngineFreed({ gate: engineGate, idle: generationsIdle, dispose: disposeEngine }, signal);
 }
 
 /** The context size `modelPath` runs with if it is the model loaded now, else null. Never loads anything: the
@@ -800,8 +812,15 @@ export class GenerationMeter {
  * apart to `onReasoning` (thought segments, or <think> tags: reasoning-split.mts); the content is the answer alone, and
  * `reasoning`/`reasoningMs` are set only when there was some. `onStats` is called once per generation, a stopped one
  * included; a stop during the load reports none, since no generation ran.
+ * The whole call, load included, holds the engine's gate shared (engineGate): a model swap waits for it, and it waits
+ * for a swap in progress. A stop while it waits rejects at once with the signal's reason.
  */
-export async function completeLocal(options: LocalCompletionOptions): Promise<ChatMessage & { content: string }> {
+export function completeLocal(options: LocalCompletionOptions): Promise<ChatMessage & { content: string }> {
+  return engineGate.shared(() => completeHeld(options), options.signal);
+}
+
+/** completeLocal's body, run while the gate is held: never takes the gate itself. */
+async function completeHeld(options: LocalCompletionOptions): Promise<ChatMessage & { content: string }> {
   const { chat, context, wrapper } = await engineFor(options.modelPath, options.contextRequest ?? DEFAULT_CONTEXT_REQUEST, { signal: options.signal, onLoad: options.onLoad });
   const levers = perfLevers();
   const reply = new ReplyAccumulator(undefined, { startInThought: wrapper.opensThought });
@@ -887,7 +906,7 @@ export function localProvider(modelPath: string, request: ContextRequest = DEFAU
   return {
     complete: (options: Omit<LocalCompletionOptions, 'modelPath' | 'contextRequest' | 'generation'>) => completeLocal({
       modelPath, messages: options.messages, tools: options.tools, signal: options.signal, onDelta: options.onDelta,
-      onReasoning: options.onReasoning, onStats: options.onStats, maxTokens: options.maxTokens,
+      onReasoning: options.onReasoning, onStats: options.onStats, maxTokens: options.maxTokens, onLoad: options.onLoad,
       contextRequest: request, generation,
     }),
     contextWindow: (options?: WindowOptions) => engineContextSize(modelPath, request, options),

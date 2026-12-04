@@ -51,6 +51,8 @@ import './local-provider.test.mts';
 import './tool-grammar.test.mts';
 import './tool-contracts.test.mts';
 import './local-engine.test.mts';
+import './engine-gate.test.mts';
+import './engine-lease.test.mts';
 import './reasoning-split.test.mts';
 import './thought-prefill.test.mts';
 import './low-vram-fallback.test.mts';

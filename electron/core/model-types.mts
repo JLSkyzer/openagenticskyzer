@@ -56,6 +56,8 @@ export interface CompletionOptions {
   // the answer, `text` (the template opened <think> and no </think> came).
   onReasoning?: (piece: { text: string; moved?: true; movedBack?: true }) => void;
   onStats?: (stats: GenerationStats) => void;
+  /** Follows the load this call may cause (WindowOptions). */
+  onLoad?: WindowOptions['onLoad'];
 }
 /** What the agent loop and compaction need from a model: the built-in engine (local-engine.mts::localProvider). */
 export interface ModelProvider {

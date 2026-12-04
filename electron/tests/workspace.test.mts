@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, stat } from 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { readdirSync, writeFileSync } from 'node:fs';
 
 async function fixture(t: any) {
   const root = await mkdtemp(join(tmpdir(), 'openagent-workspace-'));
@@ -37,6 +38,39 @@ test('read_file with the offset and limit a local model is forced to write (0, 0
   const { invoke } = await fixture(t);
   await invoke('create_file', { path: 'file.txt', content: 'one\ntwo\nthree' });
   assert.equal(await invoke('read_file', { path: 'file.txt', offset: 0, limit: 0 }), '1|one\n2|two\n3|three');
+});
+
+test('edit_file edits a file that starts with a UTF-8 BOM and keeps the BOM on disk', async t => {
+  const { a, invoke } = await fixture(t);
+  await writeFile(join(a, 'bom.txt'), '﻿alpha\nbeta\n', 'utf8');
+  assert.equal(await invoke('read_file', { path: 'bom.txt' }), '1|alpha\n2|beta', 'the BOM is never shown to the model');
+  await invoke('edit_file', { path: 'bom.txt', old_string: 'beta', new_string: 'BETA' });
+  assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.from('﻿alpha\nBETA\n', 'utf8'));
+  await invoke('edit_file', { path: 'bom.txt', old_string: 'alpha', new_string: 'ALPHA' });
+  assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.from('﻿ALPHA\nBETA\n', 'utf8'), 'the first line too, BOM kept once');
+});
+
+test('edit_file refuses to replace a file changed on disk while the edit was being written', async t => {
+  const { a, invoke } = await fixture(t);
+  const file = join(a, 'race.txt');
+  await writeFile(file, 'one\ntwo\n');
+  const { workspaceTools } = await import('../core/workspace.mts');
+  const edit = (await workspaceTools(a, '')).find(tool => tool.name === 'edit_file')!;
+  // The other writer strikes while edit_file writes its temporary file (the only moment a `.tmp` sits beside it).
+  const signal = new AbortController().signal;
+  let struck = false;
+  Object.defineProperty(signal, 'aborted', { get() {
+    if (!struck && readdirSync(a).some(name => name.endsWith('.tmp'))) { struck = true; writeFileSync(file, 'one\nTWO by someone else\n'); }
+    return false;
+  } });
+  const args = { path: 'race.txt', old_string: 'two', new_string: 'deux' };
+  edit.validate(args);
+  await assert.rejects(edit.execute(args, signal), { message: 'Fichier modifié entre-temps : relire avant de réessayer' });
+  assert.equal(struck, true, 'the other write did happen during the edit');
+  assert.equal(await readFile(file, 'utf8'), 'one\nTWO by someone else\n', 'the other writer\'s content is kept');
+  assert.deepEqual((await readdir(a)).filter(name => name.endsWith('.tmp')), [], 'no temporary file left');
+  await invoke('edit_file', { path: 'race.txt', old_string: 'TWO by someone else', new_string: 'deux' });
+  assert.equal(await readFile(file, 'utf8'), 'one\ndeux\n');
 });
 
 test('workspace rejects traversal, ignored files, secret files, metadata and Windows alternate streams', async t => {

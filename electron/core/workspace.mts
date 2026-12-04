@@ -33,7 +33,10 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
     if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Fichier non texte ou trop volumineux (2 Mio maximum)');
     const bytes = await readFile(file, { signal });
     if (bytes.includes(0)) throw new Error('Fichier binaire');
-    return { file, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), bytes: info.size };
+    // The decoder drops a leading UTF-8 BOM: the model never sees it, and edit_file writes it back (`bom`).
+    // `raw` is the file as read, what edit_file compares the disk with before replacing it.
+    const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    return { file, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), bytes: info.size, raw: bytes, bom };
   };
   /** Lines of a text, without the empty element a final newline would add: "a\nb\n" has 2 lines, not 3. */
   const splitLines = (text: string) => {
@@ -171,16 +174,16 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
       return `Créé : ${relative(root, file)}`;
     }),
     make('edit_file', 'Remplacer une occurrence exacte et non ambiguë dans un fichier.', 'write', { path: pathField, old_string: { type: 'string' }, new_string: { type: 'string' } }, ['path', 'old_string', 'new_string'], async (args, signal) => {
-      const { file, text } = await textFile(args.path as string, signal);
+      const { file, text, raw, bom } = await textFile(args.path as string, signal);
       const old = args.old_string as string;
       if (!old || text.split(old).length !== 2) throw new Error('Le texte à remplacer doit avoir exactement une occurrence');
       const next = text.replace(old, () => args.new_string as string);
       const temp = join(dirname(file), '.' + basename(file) + '.' + randomUUID() + '.tmp');
       try {
         const handle = await open(temp, 'wx', 0o600);
-        try { await handle.writeFile(next, { encoding: 'utf8', signal }); await handle.sync(); } finally { await handle.close(); }
+        try { await handle.writeFile((bom ? '﻿' : '') + next, { encoding: 'utf8', signal }); await handle.sync(); } finally { await handle.close(); }
         await safePath(args.path as string);
-        if (await readFile(file, 'utf8') !== text) throw new Error('Fichier modifié entre-temps : relire avant de réessayer');
+        if (!(await readFile(file)).equals(raw)) throw new Error('Fichier modifié entre-temps : relire avant de réessayer');
         signal.throwIfAborted(); await rename(temp, file);
       } finally { await rm(temp, { force: true }); }
       // The change as a bounded unified diff (core/unified-diff.mts): coloured on the tool card, read by the model too.

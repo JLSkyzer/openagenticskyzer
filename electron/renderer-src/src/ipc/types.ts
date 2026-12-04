@@ -51,9 +51,15 @@ export interface ModelStatus {
   placement?: Placement;
   /** The model is being reloaded between turns to put more layers on the card (worker.mjs::maybeReplace). */
   replacing?: boolean;
-  /** On a turn's 'model' event only: the project's model is gone and the default one answered; `notice` says so. */
+  /** The project's model is gone and the default one answers (a turn's 'model' event, or model-status with a folder);
+   * `notice` says so. A re-placement event never carries it: a turn says it once. */
   fallback?: true;
   notice?: string;
+  /** model-status with a folder: the model is the one chosen for that project. */
+  project?: true;
+  /** On a 'model' event: the folder of the turn (or compaction) that posted it, and its id (none on a re-placement). */
+  folder?: string;
+  runId?: string;
 }
 
 // Mirrors core/placement.mts.

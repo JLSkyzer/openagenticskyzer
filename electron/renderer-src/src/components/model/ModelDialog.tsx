@@ -3,6 +3,7 @@ import { addGguf, cancelEstimate, estimateModel, getModelStatus, listGguf, onEst
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from '../settings/Modal';
 import { memoryLabel, placementLabel } from './placement';
+import { CatalogueSection } from './CatalogueSection';
 
 function formatSize(bytes: number): string {
   const gb = bytes / (1024 * 1024 * 1024);
@@ -12,13 +13,14 @@ function formatSize(bytes: number): string {
 // "j'importe mes fichiers .gguf dans ma librairie et c'est nous qui alimentons ce fichier pour le
 // réveiller si le modèle est sélectionné" — no URL, no API key, no external tool: the app's own engine loads
 // the file. These .gguf files are the only models the app runs.
-function LocalModelsSection({ activeId, onActivate }: { activeId: string; onActivate(id: string): void }) {
+// `activeId` is the default model (active_local_model); `version` changes when the catalogue has added a model.
+function LocalModelsSection({ activeId, onActivate, version }: { activeId: string; onActivate(id: string): void; version: number }) {
   const [entries, setEntries] = useState<GgufEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = () => listGguf().then(setEntries).catch(error_ => setError(cleanIpcError(error_)));
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(); }, [version]);
 
   const activate = async (id: string) => {
     setError(null);
@@ -197,29 +199,41 @@ function useActiveEstimate(status: ModelStatus | null, refresh: () => void) {
 
 // model_modal.py's "Sélectionner un modèle", local only: the active .gguf as the worker sees it (model-status), then
 // the library. No provider, no URL, no key: the model runs in the app, without a connection.
-export function ModelDialog({ onClose }: { onClose(): void }) {
+// `activeFolder`: the banner shows the model a send in that folder would run on — its project's own model (chosen in
+// Réglages › Dossier) or the default one. The library below sets the default model.
+export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void; activeFolder?: string | null }) {
   const [status, setStatus] = useState<ModelStatus | null>(null);
+  // The default model (active_local_model), which the library marks: the same as `status` unless the project has its own.
+  const [defaultStatus, setDefaultStatus] = useState<ModelStatus | null>(null);
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const refresh = useCallback(() => {
-    getModelStatus().then(setStatus).catch(() => {});
-  }, []);
+    getModelStatus(activeFolder).then(setStatus).catch(() => {});
+    getModelStatus(null).then(setDefaultStatus).catch(() => {});
+  }, [activeFolder]);
   useEffect(() => { refresh(); }, [refresh]);
   const estimate = useActiveEstimate(status, refresh);
+  const installed = useCallback(() => {
+    setLibraryVersion(version => version + 1);
+    refresh();
+  }, [refresh]);
 
   const state = status === null ? null : status.missing ? 'missing' : status.name ? 'active' : 'none';
+  const defaultId = defaultStatus && !defaultStatus.missing ? defaultStatus.id : '';
 
   return (
-    <Modal width={520} onClose={onClose}>
+    <Modal width={640} onClose={onClose}>
       <div className="mb-3 text-sm font-bold text-gray-200">Sélectionner un modèle</div>
 
       {state === 'active' && (
         <div
           data-testid="oa-model-active"
           data-state="active"
+          data-project={status?.project ? 'true' : undefined}
           className="mb-4 flex items-center gap-2 rounded-lg px-3 py-2"
           style={{ background: '#1a0f2e', border: '1px solid #4c1d95' }}
         >
           <span className="text-purple-400">✓</span>
-          <span className="text-xs text-gray-400">Modèle actif</span>
+          <span className="text-xs text-gray-400">{status?.project ? 'Modèle de ce projet' : 'Modèle actif'}</span>
           <span className="truncate font-mono text-xs text-purple-200">{status?.name}</span>
           <span className="ml-auto text-xs text-gray-600">local</span>
         </div>
@@ -269,7 +283,20 @@ export function ModelDialog({ onClose }: { onClose(): void }) {
         </div>
       )}
 
-      <LocalModelsSection activeId={status && !status.missing ? status.id : ''} onActivate={refresh} />
+      {status?.project && (
+        <div data-testid="oa-model-project-note" className="-mt-2 mb-4 px-3 text-xs text-gray-500">
+          Ce projet a son propre modèle (Réglages › Dossier). La liste ci-dessous règle le modèle par défaut, utilisé par les autres projets.
+        </div>
+      )}
+      {status?.fallback && (
+        <div data-testid="oa-model-fallback-note" className="-mt-2 mb-4 px-3 text-xs text-yellow-600">
+          {status.notice} Choisis-en un autre dans Réglages › Dossier, ou reviens sur « Par défaut ».
+        </div>
+      )}
+
+      <CatalogueSection onInstalled={installed} />
+
+      <LocalModelsSection activeId={defaultId} onActivate={refresh} version={libraryVersion} />
 
       <div className="mt-4 flex items-center gap-2">
         <button id="oa-model-close-btn" onClick={onClose} className="rounded-lg bg-gray-800 px-4 py-2 text-xs text-gray-300 hover:bg-gray-700">

@@ -27,6 +27,7 @@ import { MIN_LOCAL_CONTEXT } from '../../../core/context-budget.mts';
 import { lastUserIndex } from './editing';
 import { chatReducer, initialChatState, runToAttach, type ChatState } from './reducer';
 import { UnsentMessages, type Unsent } from './unsent';
+import { readModelEvent } from './model-event';
 
 // How many recent turn events are kept for a re-attach (see the folder effect): far more than can arrive between the
 // worker's snapshot and the page applying it.
@@ -191,9 +192,10 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
   const [contextSettings, setContextSettings] = useState<ContextSettings>(DEFAULT_CONTEXT_SETTINGS);
   const [settingsVersion, setSettingsVersion] = useState(0);
   useEffect(() => onSettingsChanged(() => setSettingsVersion(version => version + 1)), []);
+  // The window is the one of THIS folder's model: its project's own model when it has one, else the default one.
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getGlobalSettings(), getModelStatus()])
+    Promise.all([getGlobalSettings(), getModelStatus(activeFolder)])
       .then(([global, status]) => {
         if (cancelled) return;
         setContextSettings(readContextSettings(global, status.contextWindow));
@@ -201,12 +203,17 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
       .catch(() => { /* keep what is shown: a gauge that cannot read its settings must not break the chat */ });
     return () => { cancelled = true; };
   }, [activeFolder, settingsVersion]);
+  // Another folder's turn (another project, maybe another model) changes nothing here; a turn whose project model is
+  // gone says so once (state/model-event.ts).
+  const noticedRuns = useRef(new Set<string>());
   useEffect(
     () =>
       onModelEvent(status => {
-        if (typeof status.contextWindow === 'number' && Number.isFinite(status.contextWindow)) {
-          setContextSettings(previous => (previous.contextWindow === status.contextWindow ? previous : { ...previous, contextWindow: status.contextWindow }));
+        const { contextWindow, notice } = readModelEvent(status, activeFolderRef.current, noticedRuns.current);
+        if (contextWindow !== null) {
+          setContextSettings(previous => (previous.contextWindow === contextWindow ? previous : { ...previous, contextWindow }));
         }
+        if (notice) dispatch({ type: 'show-notice', notice });
       }),
     [],
   );

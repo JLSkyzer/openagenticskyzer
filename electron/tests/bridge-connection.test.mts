@@ -15,10 +15,14 @@ const calls: Array<{ op: string; payload?: Record<string, unknown> }> = [];
 };
 const bridge = await import('../renderer-src/src/ipc/bridge.ts');
 
-test('getModelStatus asks model-status with no payload', async () => {
+test('getModelStatus asks model-status for a folder (its project model), null for the default model', async () => {
   calls.length = 0;
   await bridge.getModelStatus();
-  assert.deepEqual(calls[0], { op: 'model-status', payload: undefined });
+  await bridge.getModelStatus('D:\\proj');
+  assert.deepEqual(calls, [
+    { op: 'model-status', payload: { folder: null } },
+    { op: 'model-status', payload: { folder: 'D:\\proj' } },
+  ]);
 });
 
 test('hardware and estimate bridges send their exact ops', async () => {
@@ -26,11 +30,13 @@ test('hardware and estimate bridges send their exact ops', async () => {
   await bridge.getHardwareInfo();
   await bridge.getHardwareInfo(true);
   await bridge.estimateModel('id1');
+  await bridge.estimateModel(undefined, 'D:\\proj');
   await bridge.cancelEstimate('e1');
   assert.deepEqual(calls, [
     { op: 'hardware-info', payload: { refresh: false } },
     { op: 'hardware-info', payload: { refresh: true } },
-    { op: 'estimate-model', payload: { modelId: 'id1' } },
+    { op: 'estimate-model', payload: { modelId: 'id1', folder: null } },
+    { op: 'estimate-model', payload: { modelId: undefined, folder: 'D:\\proj' } },
     { op: 'estimate-cancel', payload: { estimateId: 'e1' } },
   ]);
 });

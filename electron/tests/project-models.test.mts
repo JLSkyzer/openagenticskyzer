@@ -218,6 +218,36 @@ test('worker: a turn runs on the project\'s model, keeps it when choices change,
   assert.equal(fallback.id, first.id);
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.notice, PROJECT_MODEL_FALLBACK);
+  // Task 7 carry 1: the event says whose turn it is, so the page applies its window to that folder only.
+  assert.equal(fallback.folder, projectB);
+  assert.equal(typeof fallback.runId, 'string');
+  // model-status with a folder: the model a send there would run on.
+  const statusA = await callWorker(worker, 'model-status', { folder: projectA });
+  assert.equal(statusA.id, first.id);
+  assert.equal(statusA.project, true, 'A\'s own choice');
+  const statusB = await callWorker(worker, 'model-status', { folder: projectB });
+  assert.equal(statusB.id, first.id);
+  assert.equal(statusB.fallback, true);
+  assert.equal(statusB.notice, PROJECT_MODEL_FALLBACK);
+  assert.equal(statusB.project, undefined);
+  await callWorker(worker, 'project-model-set', { folder: projectA, modelId: second.id });
+  const statusChosen = await callWorker(worker, 'model-status', { folder: projectA });
+  assert.equal(statusChosen.name, 'deux.gguf');
+  const global = await callWorker(worker, 'model-status', {});
+  assert.deepEqual([global.id, global.project, global.fallback], [first.id, undefined, undefined], 'without a folder: the default model');
+});
+
+test('modelStatus: a project model gone with no default model is the one reported missing', async t => {
+  const { home, settings, library, projectA, second, two } = await setup(t);
+  await new ProjectModels(home).set(projectA, second.id);
+  await rm(two);
+  const { EstimateCache } = await import('../core/offload-estimate.mts');
+  const { modelStatus } = await import('../core/active-model.mts');
+  const status = await modelStatus(settings, library, new EstimateCache(home), projectA);
+  assert.equal(status.id, second.id);
+  assert.equal(status.name, null);
+  assert.equal(status.missing, true);
+  assert.equal(status.fallback, true);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

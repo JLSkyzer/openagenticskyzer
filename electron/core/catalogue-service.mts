@@ -33,6 +33,8 @@ export const MAX_CONTEXT_TARGET = 32_768;
 const SORTS: readonly CatalogueSort[] = ['downloads', 'likes', 'lastModified'];
 
 export const REPO_REFUSED = 'Dépôt refusé.';
+/** Said of a download still pending once the data home has moved (worker.mjs): it stopped and resumes at the restart. */
+export const DOWNLOAD_SUSPENDED = 'Téléchargement suspendu par le déplacement du dossier de données : il reprendra où il en était au redémarrage d’openagent.';
 export const VARIANT_NOT_FOUND = 'Cette version du modèle est introuvable sur Hugging Face.';
 const SORT_REFUSED = 'Tri du catalogue inconnu.';
 const QUERY_REFUSED = 'Recherche du catalogue refusée.';

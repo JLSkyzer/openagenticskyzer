@@ -190,6 +190,10 @@ export function testHfToken(token: string): Promise<{ name: string }> {
 export function pickDataDir(): Promise<string | null> {
   return request('pick-data-dir');
 }
+// « Dossier des modèles » (Réglages › Matériel): the same native folder picker (a folder, which it may create).
+export function pickModelsDir(): Promise<string | null> {
+  return request('pick-data-dir');
+}
 export interface DataDirMigrationResult { moved: number; errors: string[] }
 export function migrateDataDir(newDir: string): Promise<DataDirMigrationResult> {
   return request('migrate-data-dir', { newDir });
@@ -321,9 +325,11 @@ export function compactConversation(folder: string, branchId: string): Promise<{
 }
 
 // The active .gguf and the window its engine runs with (core/active-model.mts::modelStatus): read when the page
-// needs it, then kept live by onModelEvent, which every turn posts once its engine has loaded.
-export function getModelStatus(): Promise<ModelStatus> {
-  return request('model-status');
+// needs it, then kept live by onModelEvent, which every turn posts once its engine has loaded. With `folder`, the model
+// a send there would run on: the project's own model (`project`), else the default one (`fallback` when the project's
+// is gone); null asks for the default model.
+export function getModelStatus(folder: string | null = null): Promise<ModelStatus> {
+  return request('model-status', { folder });
 }
 
 export function onModelEvent(listener: (status: ModelStatus) => void): () => void {
@@ -343,9 +349,9 @@ export function onEngineEvent(listener: (event: EngineState) => void): () => voi
 // Where a model's layers would go (the active one when no id): a cached estimate answers at once (estimateId null);
 // otherwise a background job starts and its end arrives through onEstimateEvent. During a turn the worker answers
 // { busy: true, message } (an expected refusal, not logged as an error by main): rejected here with that message,
-// as before.
-export async function estimateModel(modelId?: string): Promise<{ estimateId: string | null; estimate: Placement | null }> {
-  const answer = await request<{ estimateId: string | null; estimate: Placement | null; busy?: true; message?: string }>('estimate-model', { modelId });
+// as before. Without an id, `folder` names whose model: that project's, else the default one.
+export async function estimateModel(modelId?: string, folder: string | null = null): Promise<{ estimateId: string | null; estimate: Placement | null }> {
+  const answer = await request<{ estimateId: string | null; estimate: Placement | null; busy?: true; message?: string }>('estimate-model', { modelId, folder });
   if (answer?.busy) throw new Error(answer.message);
   return answer;
 }
@@ -415,8 +421,9 @@ export function projectModelGet(folder: string): Promise<string | null> {
   return request('project-model-get', { folder });
 }
 
+// Announced like a settings save: the model button and the context gauge of that folder read their model again.
 export function projectModelSet(folder: string, modelId: string | null): Promise<string | null> {
-  return request('project-model-set', { folder, modelId });
+  return announcing(request<string | null>('project-model-set', { folder, modelId }));
 }
 
 // Zone Danger: none of these delete project files, only history / sidebar entries / settings.

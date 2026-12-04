@@ -1,0 +1,128 @@
+// The catalogue screen's words (renderer-src/src/components/model/catalogue-view.ts), pure: the note /5, a download's
+// remaining time, and what each recommendation says to someone who knows nothing of models.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CATALOGUE_CLOSED_TEXT, fitText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, progressOf,
+  recommendationText, slowNote, sortItems, starParts,
+} from '../renderer-src/src/components/model/catalogue-view.ts';
+import { readModelEvent } from '../renderer-src/src/state/model-event.ts';
+import { DOWNLOADS_CLOSED } from '../core/model-download.mts';
+import { scoreModel } from '../core/model-score.mts';
+import type { DownloadJob, ModelScore, Recommendation, RecommendationInput } from '../renderer-src/src/ipc/types.ts';
+
+const score = (stars: number, extra: Partial<ModelScore> = {}): ModelScore => ({ stars, fit: 'full', tools: 'yes', code: 'strong', estimated: true, sentence: 'Phrase.', ...extra });
+
+function job(extra: Partial<DownloadJob> = {}): DownloadJob {
+  return {
+    id: 'j', repo: 'owner/model-GGUF', variantName: 'model-Q4_K_M', dir: '/models', files: [], state: 'downloading',
+    receivedBytes: 0, totalBytes: 1000, bytesPerSecond: 100, error: null, finalPath: null, ...extra,
+  };
+}
+
+function item(id: string, stars: number, downloads: number): RecommendationInput {
+  return {
+    model: { id, downloads, likes: 0, gated: false, lastModified: '', architecture: null, contextLength: null, chatTemplate: null, tags: [] },
+    variant: null,
+    score: score(stars),
+  };
+}
+
+test('formatScore: French decimal comma, out of 5, always « estimée »', () => {
+  assert.equal(formatScore(score(4.5)), '4,5/5 (estimée)');
+  assert.equal(formatScore(score(5)), '5/5 (estimée)');
+  assert.equal(formatScore(score(3)), '3/5 (estimée)');
+  assert.equal(formatScore(score(0, { fit: 'none' })), '0/5 (estimée)');
+});
+
+test('starParts: five stars, full, half or empty', () => {
+  assert.deepEqual(starParts(3.5), ['full', 'full', 'full', 'half', 'empty']);
+  assert.deepEqual(starParts(5), ['full', 'full', 'full', 'full', 'full']);
+  assert.deepEqual(starParts(0), ['empty', 'empty', 'empty', 'empty', 'empty']);
+});
+
+test('formatEta: the remaining time in words, or what the download is doing', () => {
+  assert.equal(formatEta(job({ receivedBytes: 0, totalBytes: 6000, bytesPerSecond: 100 })), 'Environ 1 min restante');
+  assert.equal(formatEta(job({ receivedBytes: 500, totalBytes: 1000, bytesPerSecond: 100 })), 'Moins d’une minute restante');
+  assert.equal(formatEta(job({ receivedBytes: 0, totalBytes: 100 * 60 * 25, bytesPerSecond: 100 })), 'Environ 25 min restantes');
+  assert.equal(formatEta(job({ receivedBytes: 0, totalBytes: 100 * 3600 * 2, bytesPerSecond: 100 })), 'Environ 2 h restantes');
+  assert.equal(formatEta(job({ receivedBytes: 0, totalBytes: 100 * (3600 + 20 * 60), bytesPerSecond: 100 })), 'Environ 1 h 20 min restantes');
+  assert.equal(formatEta(job({ bytesPerSecond: null })), 'Temps restant inconnu');
+  assert.equal(formatEta(job({ bytesPerSecond: 0 })), 'Temps restant inconnu');
+  assert.equal(formatEta(job({ state: 'queued' })), 'En attente : un autre téléchargement passe avant');
+  assert.equal(formatEta(job({ state: 'verifying' })), 'Vérification du fichier…');
+  for (const state of ['done', 'error', 'cancelled'] as const) assert.equal(formatEta(job({ state })), '');
+});
+
+test('formatSpeed and progressOf', () => {
+  assert.equal(formatSpeed(5 * 2 ** 20), '5 Mio/s');
+  assert.equal(formatSpeed(null), '');
+  assert.equal(progressOf(job({ receivedBytes: 250, totalBytes: 1000 })), 0.25);
+  assert.equal(progressOf(job({ receivedBytes: 2000, totalBytes: 1000 })), 1);
+  assert.equal(progressOf(job({ totalBytes: 0 })), 0);
+  assert.equal(isActiveJob(job({ state: 'verifying' })), true);
+  assert.equal(isActiveJob(job({ state: 'error' })), false);
+});
+
+test('recommendationText: every kind and reason says what it means and what to do, in French', () => {
+  const sure: Recommendation = { kind: 'install', item: item('a/b', 5, 1) };
+  const maybe: Recommendation = { kind: 'try', item: item('a/b', 3, 1) };
+  const install = recommendationText(sure);
+  assert.equal(install.title, 'Recommandé pour ta machine');
+  assert.match(install.text, /Installer et utiliser/);
+  const attempt = recommendationText(maybe);
+  assert.equal(attempt.title, 'À essayer');
+  assert.match(attempt.text, /on ne sait pas encore s’il sait appeler des outils/);
+  const texts = new Set([install.text, attempt.text]);
+  for (const reason of ['no-fit', 'offline', 'gated-only'] as const) {
+    const said = recommendationText({ kind: 'none', reason });
+    assert.ok(said.title.length > 0 && said.text.length > 0);
+    texts.add(said.text);
+  }
+  assert.equal(texts.size, 5, 'each kind and reason has its own words');
+  assert.match(recommendationText({ kind: 'none', reason: 'offline' }).text, /Hugging Face est injoignable/);
+  assert.match(recommendationText({ kind: 'none', reason: 'offline' }).text, /déjà installés restent utilisables/);
+  assert.match(recommendationText({ kind: 'none', reason: 'no-fit' }).text, /ne tient sur ta machine/);
+  assert.match(recommendationText({ kind: 'none', reason: 'gated-only' }).text, /accès restreint/);
+  for (const text of texts) assert.doesNotMatch(text, /tok\/s|VRAM|quantif/i, 'no jargon the user must understand');
+});
+
+test('fitText and slowNote: what « runs here » means, and a slow model says so next to its button', () => {
+  assert.match(fitText('full'), /carte graphique/);
+  assert.match(fitText('none'), /Trop gros/);
+  assert.equal(slowNote('full'), null);
+  assert.equal(slowNote('partial'), null);
+  assert.match(slowNote('slow')!, /lent/);
+});
+
+test('installErrorText: a closed catalogue says a restart is needed; other reasons are kept', () => {
+  assert.equal(installErrorText(DOWNLOADS_CLOSED), CATALOGUE_CLOSED_TEXT);
+  assert.equal(installErrorText(`Error: ${DOWNLOADS_CLOSED}`), CATALOGUE_CLOSED_TEXT);
+  assert.match(CATALOGUE_CLOSED_TEXT, /redémarre openagent/);
+  assert.equal(installErrorText('Accès refusé'), 'Accès refusé');
+});
+
+test('sortItems: « Note » sorts by stars then downloads, on the page; the other sorts keep Hugging Face\'s order', () => {
+  const items = [item('a/low', 2, 900), item('a/high', 4.5, 10), item('a/tie-popular', 3, 500), item('a/tie', 3, 50)];
+  assert.deepEqual(sortItems(items, 'score').map(i => i.model.id), ['a/high', 'a/tie-popular', 'a/tie', 'a/low']);
+  assert.deepEqual(sortItems(items, 'downloads').map(i => i.model.id), items.map(i => i.model.id));
+  assert.deepEqual(items.map(i => i.model.id), ['a/low', 'a/high', 'a/tie-popular', 'a/tie'], 'the input is not reordered');
+});
+
+test('readModelEvent: another folder\'s model event changes nothing here; a fallback notice is said once per turn, never by a re-placement', () => {
+  const noticed = new Set<string>();
+  const base = { id: 'm', name: 'm.gguf', missing: false, contextWindow: 8192, loaded: true };
+  assert.deepEqual(readModelEvent({ ...base, folder: 'B', runId: 'r1' }, 'A', noticed), { contextWindow: null, notice: null });
+  assert.deepEqual(readModelEvent({ ...base, folder: 'A', runId: 'r1' }, 'A', noticed), { contextWindow: 8192, notice: null });
+  const fallback = { ...base, folder: 'A', runId: 'r2', fallback: true as const, notice: 'Le modèle de ce projet est introuvable : modèle par défaut utilisé.' };
+  assert.equal(readModelEvent(fallback, 'A', noticed).notice, fallback.notice);
+  assert.equal(readModelEvent(fallback, 'A', noticed).notice, null, 'the same turn says it once');
+  assert.equal(readModelEvent({ ...fallback, runId: undefined, replacing: true }, 'A', noticed).notice, null, 'a re-placement never says it');
+  assert.equal(readModelEvent({ ...fallback, runId: 'r3' }, 'B', noticed).notice, null, 'not on another folder\'s chat');
+  assert.equal(readModelEvent({ ...fallback, runId: 'r3' }, 'A', noticed).notice, fallback.notice, 'the next turn says it again');
+});
+
+test('model-score: a code reputation that rests on the publisher\'s claim says « annoncé »', () => {
+  assert.match(scoreModel({ fit: 'full', tools: 'yes', code: 'strong' }).sentence, /Annoncé fort en code par son éditeur\./);
+  assert.doesNotMatch(scoreModel({ fit: 'full', tools: 'yes', code: 'strong' }).sentence, /Réputé/);
+});

@@ -135,3 +135,5 @@ import './worker-catalogue.test.mts';
 import './project-models.test.mts';
 import './worker-folder-runs.test.mts';
 import './run-reattach.test.mts';
+import './worker-send-busy.test.mts';
+import './catalogue-view.test.mts';

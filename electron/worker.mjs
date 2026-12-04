@@ -40,7 +40,7 @@ import { ensureDataFolders, writeReadme } from './core/data-folders.mts';
 import { gitStatus } from './core/git-status.mts';
 import { testHfToken } from './core/hf-token.mts';
 import { HF_BASE_URL } from './core/hf-catalogue.mts';
-import { CatalogueService, CatalogueInstalls, ToolSupportChecker, checkHfTestBaseUrl, modelsDirOf, contextTargetOf } from './core/catalogue-service.mts';
+import { CatalogueService, CatalogueInstalls, ToolSupportChecker, checkHfTestBaseUrl, modelsDirOf, contextTargetOf, DOWNLOAD_SUSPENDED } from './core/catalogue-service.mts';
 import { migrateDataDir } from './core/data-dir.mts';
 import { resolveHomes } from './core/data-home.cjs';
 import { initializeProject } from './core/project-analyzer.mts';
@@ -185,6 +185,20 @@ const MIGRATION_BUSY = 'Un message ou une compaction est en cours : attends la f
 // across drives (copy, check, remove the source), on the tests' one drive.
 const testCrossDriveMove = workerData?.testCrossDriveMove === true;
 const DATA_HOME_MOVED = 'Le dossier de données a déjà été déplacé : redémarre openagent avant de le déplacer à nouveau.';
+// A send or a compaction loads the engine (its .gguf may lie in the data home) and writes the history and the turn log
+// there: refused while the data home moves, and after a move until the restart (`dataHome` is still the old folder).
+const DATA_HOME_MOVING = 'Le dossier de données est en cours de déplacement : attends qu’il se termine avant d’envoyer un message ou de compresser.';
+const DATA_HOME_MOVED_RESTART = 'Le dossier de données a été déplacé : redémarre openagent pour continuer à discuter.';
+/** The downloads once the data home has moved: the pending ones (queued, downloading or verifying when the catalogue
+ * closed) carry DOWNLOAD_SUSPENDED as their reason; the others are as they ended. */
+function suspendedDownloads() {
+  return catalogueInstalls.list().map(job => (['queued', 'downloading', 'verifying'].includes(job.state) ? { ...job, error: DOWNLOAD_SUSPENDED } : job));
+}
+function dataHomeRefusal() {
+  if (migrating) return DATA_HOME_MOVING;
+  if (dataHomeMoved) return DATA_HOME_MOVED_RESTART;
+  return null;
+}
 // index_status (semantic search): folder (resolved absolute path) -> {state, current?, total?, message?}.
 // state.index_status in the previous NiceGUI app was a single free-form string a background thread
 // updated in place; here it is a real small state machine ('idle'|'indexing'|'ready'|'error') per
@@ -274,6 +288,16 @@ function compactingIn(folder) {
   const target = resolve(String(folder));
   return [...active.values()].some(run => run.kind === 'compact' && resolve(String(run.folder)) === target);
 }
+// Sends past their checks but not yet in `active` (the await on turnProvider), by resolved folder: a second send or a
+// compaction in that folder would start from the same saved history, and the last to end would overwrite the other.
+const reservedSends = new Map();
+const sendReservedIn = folder => (reservedSends.get(resolve(String(folder))) ?? 0) > 0;
+function reserveSend(folder, delta) {
+  const key = resolve(String(folder));
+  const count = (reservedSends.get(key) ?? 0) + delta;
+  if (count > 0) reservedSends.set(key, count); else reservedSends.delete(key);
+}
+const SEND_RUNNING = 'Un message est déjà en cours dans ce dossier : attends la fin (ou arrête-le) avant d’en envoyer un autre.';
 
 /** Whether a run in `active` (a turn or a compaction, in any folder) holds the one engine with another load than
  * `engine` ({ path, contextSize }: what makes local-engine.mts::loadLocked reload; null for the test seam, which loads
@@ -327,10 +351,11 @@ function windowFor(provider, maxTokens, options = {}) {
 
 /** Tells the page the model this turn runs on and the window its engine really runs with — known once windowFor has
  * loaded it. Built from the turn's own resolved model (never a fresh read of the setting), and best-effort: a status
- * that cannot be posted never fails the turn. */
-function postModelStatus(model) {
+ * that cannot be posted never fails the turn. `folder` and `runId` say whose it is: the page applies the window only to
+ * the folder on screen, and says a fallback notice once per turn. */
+function postModelStatus(model, folder, runId) {
   try {
-    parentPort.postMessage({ type: 'event', event: 'model', ...turnModelStatus(model) });
+    parentPort.postMessage({ type: 'event', event: 'model', ...turnModelStatus(model), folder, runId });
   } catch { /* the page keeps its last status; the turn goes on */ }
 }
 
@@ -385,7 +410,7 @@ async function runCompaction(compactionId, folder, branchId, before, { provider,
     // max_tokens is a global setting only (core/settings.mts), so the global config is the whole answer here.
     const { signal } = active.get(compactionId).controller;
     const window = await windowFor(provider, (await settings.global()).max_tokens, { signal });
-    postModelStatus(model);
+    postModelStatus(model, folder, compactionId);
     const after = await compactMessages({ provider, messages: before, contextWindow: window, signal });
     await conversations.replaceIfUnchanged(folder, branchId, before, after);
     // context_bar.py::trigger_compact parity: persist the summary itself into the project's
@@ -987,7 +1012,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       post({ kind: 'permission-request', ...shown });
     });
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
-    postModelStatus(model);
+    postModelStatus(model, folder, runId);
     logModelReady(model, contextTokens, clock.timing().loadMs, log, loadFigures);
     const result = await runAgent({
       provider, messages: collected, instructions, tools, contextWindow: contextTokens,
@@ -1053,7 +1078,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   } finally {
     active.delete(runId);
     // Between turns only, and never awaited by the turn: it is over for the page. The shutdown op waits for it.
-    track(maybeReplace(model), 'réallocation entre deux tours');
+    track(maybeReplace(model, folder), 'réallocation entre deux tours');
   }
 }
 
@@ -1100,7 +1125,8 @@ async function engineWithin(ms) {
 // 'model' event and model-status (`replacing: true`), and the app log says why it started and how it ended.
 // TEST SEAM: workerData.testReplacement = { force, delayMs } (never passed by main.cjs): `force` takes the reload
 // whatever the decision says (the decision itself is tested pure, tests/replacement.test.mts), `delayMs` holds it
-// before the reload, standing for a long native load a send can land in.
+// before the reload, standing for a long native load a send can land in. `sendDelayMs` holds a send between its checks
+// and its run; `migrateDelayMs` holds a data home move once it has started.
 const testReplacement = workerData?.testReplacement && typeof workerData.testReplacement === 'object' ? workerData.testReplacement : null;
 let replacement = null;
 // Sends past their checks but not yet registered in `active` (the await on turnProvider): maybeReplace treats them like
@@ -1112,12 +1138,15 @@ let shuttingDown = false;
 function cancelReplacement() {
   replacement?.controller.abort();
 }
-function postReplacing(model, replacing) {
+// `folder`: the turn's, as on its own 'model' event. The fallback notice is the turn's to say, once (T6 review M4): a
+// re-placement event never repeats it.
+function postReplacing(model, replacing, folder) {
   try {
-    parentPort.postMessage({ type: 'event', event: 'model', ...turnModelStatus(model), ...(replacing ? { replacing: true } : {}) });
+    const { fallback: _fallback, notice: _notice, ...status } = turnModelStatus(model);
+    parentPort.postMessage({ type: 'event', event: 'model', ...status, folder, ...(replacing ? { replacing: true } : {}) });
   } catch { /* the page keeps its last status */ }
 }
-async function maybeReplace(model) {
+async function maybeReplace(model, folder) {
   if (!model || active.size > 0 || pendingSends > 0 || replacement || shuttingDown || migrating) return;
   let decision;
   try {
@@ -1136,7 +1165,7 @@ async function maybeReplace(model) {
   const job = { controller };
   replacement = job;
   console.info(`[placement] réallocation sur la carte : ${decision.reason}`);
-  postReplacing(model, true);
+  postReplacing(model, true, folder);
   try {
     // The machine to itself, like a turn's load: a background estimate would compete for the same memory.
     estimateJobs.cancelAll();
@@ -1153,7 +1182,7 @@ async function maybeReplace(model) {
       : `[placement] réallocation échouée : ${error instanceof Error ? error.message : error}`);
   } finally {
     if (replacement === job) replacement = null;
-    postReplacing(model, false);
+    postReplacing(model, false, folder);
   }
 }
 
@@ -1231,7 +1260,7 @@ async function handle(message) {
       await catalogueInstalls.cancel(String(payload.id ?? ''));
       result = catalogueInstalls.list();
     }
-    if (op === 'catalogue-downloads') result = catalogueInstalls.list();
+    if (op === 'catalogue-downloads') result = dataHomeMoved ? suspendedDownloads() : catalogueInstalls.list();
     // The model of a project (core/project-models.mts): « Par défaut » (null) or a model of the library, kept in the
     // user's data, never in the project. Read at the next send: a turn running keeps its model.
     if (op === 'project-model-get') result = await projectModels.get(payload.folder);
@@ -1241,7 +1270,8 @@ async function handle(message) {
       await projectModels.set(payload.folder, modelId);
       result = await projectModels.get(payload.folder);
     }
-    if (op === 'model-status') result = { ...await modelStatus(settings, ggufLibrary, estimateCache), ...(replacement ? { replacing: true } : {}) };
+    // With a folder, the model a send there would run on (its project's model, else the default one).
+    if (op === 'model-status') result = { ...await modelStatus(settings, ggufLibrary, estimateCache, payload?.folder ?? null), ...(replacement ? { replacing: true } : {}) };
     // payload.refresh is accepted and ignored for now: every call re-reads free memory. While the engine is still
     // starting, what needs no Llama answers at once, flagged `initializing`, and an 'engine' event follows (item 3).
     if (op === 'hardware-info') {
@@ -1283,6 +1313,9 @@ async function handle(message) {
       if (moving && (active.size > 0 || pendingSends > 0)) throw new Error(MIGRATION_BUSY);
       migrating = true;
       try {
+        // Test seam (workerData.testReplacement, never passed by main.cjs): holds the move, standing for a long copy a
+        // send or a compaction can land in.
+        if (testReplacement?.migrateDelayMs > 0) await new Promise(resolve => setTimeout(resolve, testReplacement.migrateDelayMs));
         // The model left loaded by the last turn holds its file open: across drives, removing models/ would stop
         // partway. A re-placement gives way first (it would reload it), then the engine frees the model.
         if (moving) {
@@ -1305,6 +1338,9 @@ async function handle(message) {
         // restart: the log is suspended, the catalogue stays closed, and any further migration is refused.
         if (moving) {
           dataHomeMoved = true;
+          // A download stopped by the move would look stuck on the page: each pending one is said suspended until the
+          // restart, where it resumes (its .part and its line moved with the data).
+          for (const job of suspendedDownloads()) if (job.error === DOWNLOAD_SUSPENDED) parentPort.postMessage({ type: 'event', event: 'catalogue-download', job });
           turnLog.suspend();
         }
       } finally {
@@ -1380,8 +1416,10 @@ async function handle(message) {
     if (op === 'compact') {
       const folder = payload.folder;
       const branchId = payload.branchId || 'main';
+      const homeRefusal = dataHomeRefusal();
+      if (homeRefusal) throw new Error(homeRefusal);
       if (compactingIn(folder)) throw new Error('Une compaction est déjà en cours dans ce dossier.');
-      if (runningIn(folder)) throw new Error('Un message est en cours dans ce dossier : attends la fin avant de compresser.');
+      if (runningIn(folder) || sendReservedIn(folder)) throw new Error('Un message est en cours dans ce dossier : attends la fin avant de compresser.');
       // Reserve the folder BEFORE the first await: two requests must not both pass the checks above.
       cancelReplacement();
       const compactionId = randomUUID();
@@ -1421,11 +1459,19 @@ async function handle(message) {
       // The files of the message (📎 / paste / drop), checked before anything starts like `keep` above: the page is
       // not trusted to send only what its own upload code produced.
       const attachments = validateAttachments(payload.attachments);
+      // From here to the reservation, no await: a move of the data home, a compaction or another send in this folder
+      // that started during the reads above is seen, and two sends arriving together cannot both pass.
+      const homeRefusal = dataHomeRefusal();
+      if (homeRefusal) throw new Error(homeRefusal);
+      if (compactingIn(payload.folder)) throw new Error('Une compaction est en cours dans ce dossier : attends la fin avant d’envoyer un message.');
+      if (runningIn(payload.folder) || sendReservedIn(payload.folder)) throw new Error(SEND_RUNNING);
       // A re-placement between turns gives way to the turn at once (item 4).
       cancelReplacement();
       // The turn is reserved until runSend registers it in `active` (synchronously, its first statements): a
-      // re-placement that finishes its VRAM read meanwhile sees it (maybeReplace) instead of starting a reload.
+      // re-placement that finishes its VRAM read meanwhile sees it (maybeReplace) instead of starting a reload; a send
+      // or a compaction in the same folder, and a move of the data home, are refused meanwhile.
       pendingSends++;
+      reserveSend(payload.folder, 1);
       try {
         // Test seam: holds the send inside that window.
         if (testReplacement?.sendDelayMs > 0) await new Promise(resolve => setTimeout(resolve, testReplacement.sendDelayMs));
@@ -1442,7 +1488,10 @@ async function handle(message) {
         // as this request's response (main.cjs's 30s IPC timeout could never cover a full
         // multi-step agent run).
         track(runSend(runId, payload.folder, payload.branchId || 'main', payload.text, keep, attachments, turn), 'tour');
-      } finally { pendingSends--; }
+      } finally {
+        pendingSends--;
+        reserveSend(payload.folder, -1);
+      }
       return;
     }
     if (op === 'stop') {

@@ -111,6 +111,7 @@ export type ChatAction =
   | { type: 'compaction-started'; id: string }
   | { type: 'show-error'; error: string }
   | { type: 'clear-notice' }
+  | { type: 'show-notice'; notice: string }
   | { type: 'send-started'; runId: string; text: string; keep?: number; attachments?: Attachment[]; startedAt?: number }
   | { type: 'stop-requested' }
   | { type: 'stop-failed'; error: string }
@@ -227,6 +228,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case 'clear-notice':
       return { ...state, notice: null };
+
+    case 'show-notice':
+      return { ...state, notice: action.notice };
 
     case 'compaction-started':
       return { ...state, compacting: true, compactionId: action.id, truncatedTo: null, error: null };

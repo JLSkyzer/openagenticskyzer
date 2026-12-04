@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { listGguf, projectModelGet, projectModelSet, type GgufEntry } from '../../ipc/bridge';
+import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
 import { useProjectDraft, type SettingsDraft } from './useSettingsDraft';
@@ -65,6 +67,8 @@ function FolderSettings({ folder }: { folder: string }) {
         </Group>
       </div>
 
+      <ProjectModelGroup folder={folder} />
+
       <div className="flex items-center gap-3">
         <button
           id="oa-folder-save-btn"
@@ -87,6 +91,71 @@ function FolderSettings({ folder }: { folder: string }) {
       </div>
 
       {editing && <PromptEditor draft={draft} onClose={() => setEditing(false)} />}
+    </div>
+  );
+}
+
+// « Modèle de ce projet »: « Par défaut » (the default model of the app) or one model of the library, saved at once in
+// the user's data — never in the project's .openagent/. Read at the next send: a turn running keeps its model.
+function ProjectModelGroup({ folder }: { folder: string }) {
+  const [entries, setEntries] = useState<GgufEntry[] | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([listGguf(), projectModelGet(folder)])
+      .then(([list, id]) => { if (!cancelled) { setEntries(list); setChosen(id); } })
+      .catch(error_ => { if (!cancelled) setError(cleanIpcError(error_)); });
+    return () => { cancelled = true; };
+  }, [folder]);
+
+  const choose = async (value: string) => {
+    setError(null);
+    setStatus(null);
+    setSaving(true);
+    try {
+      const saved = await projectModelSet(folder, value === '' ? null : value);
+      setChosen(saved);
+      setStatus(saved === null ? 'Ce projet utilise le modèle par défaut.' : 'Enregistré : utilisé à partir du prochain message.');
+    } catch (error_) {
+      setError(cleanIpcError(error_));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // A choice whose model left the library: the default model answers, and the selector says so.
+  const gone = chosen !== null && entries !== null && !entries.some(entry => entry.id === chosen);
+  return (
+    <div>
+      <Group>
+        <Row
+          label="Modèle de ce projet"
+          hint="« Par défaut » suit le modèle choisi dans le bouton du modèle. Un modèle précis ne sert qu’à ce projet ; ce choix est gardé dans tes données, pas dans le projet."
+          last
+        >
+          <select
+            data-testid="oa-project-model"
+            disabled={entries === null || saving}
+            value={gone || chosen === null ? '' : chosen}
+            onChange={event => void choose(event.target.value)}
+            className="w-56 rounded px-2 py-1 text-xs text-gray-200 outline-none"
+            style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
+          >
+            <option value="">Par défaut</option>
+            {(entries ?? []).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+        </Row>
+      </Group>
+      {gone && (
+        <span data-testid="oa-project-model-gone" className="mt-1 block text-xs text-yellow-600">
+          Le modèle choisi pour ce projet est introuvable : le modèle par défaut est utilisé. Choisis-en un autre ou garde « Par défaut ».
+        </span>
+      )}
+      {status && <span data-testid="oa-project-model-status" className="mt-1 block text-xs text-green-500">{status}</span>}
+      {error && <span data-testid="oa-project-model-error" className="mt-1 block text-xs text-red-400">{error}</span>}
     </div>
   );
 }

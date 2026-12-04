@@ -70,7 +70,7 @@ const CODE_POINTS: Record<CodeQuality, number> = { strong: 1.5, good: 1, unknown
 const FIT_TEXT: Record<Fit, string> = {
   full: 'Tient en entier sur la carte graphique.',
   partial: 'Tient en partie sur la carte graphique, le reste en mémoire vive.',
-  slow: 'Tient surtout en mémoire vive : attendez-vous à de la lenteur.',
+  slow: 'Tient surtout en mémoire vive : attends-toi à de la lenteur.',
   none: 'Trop gros pour cette machine.',
 };
 const TOOLS_TEXT: Record<ToolSupport, string> = {
@@ -79,7 +79,8 @@ const TOOLS_TEXT: Record<ToolSupport, string> = {
   unknown: 'Appel d\'outils inconnu : à essayer pour le savoir.',
 };
 const CODE_TEXT: Record<CodeQuality, string> = {
-  strong: 'Réputé fort en code.',
+  // Every 'strong' family rests on its publisher's own page (core/code-families.mts): said as announced, not as known.
+  strong: 'Annoncé fort en code par son éditeur.',
   good: 'Conçu pour le code.',
   unknown: 'Qualité en code inconnue.',
 };

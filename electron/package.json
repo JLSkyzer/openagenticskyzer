@@ -30,6 +30,7 @@
     "test:hardware": "node tests/run-hardware-visual.cjs",
     "test:settings-folder": "node tests/run-settings-folder-danger-visual.cjs",
     "test:model": "node tests/run-model-selector-visual.cjs",
+    "test:catalogue": "node tests/run-catalogue-visual.cjs",
     "test:branches": "node tests/run-branches-visual.cjs",
     "test:context": "node tests/run-context-visual.cjs",
     "test:prompts": "node tests/run-prompts-visual.cjs",

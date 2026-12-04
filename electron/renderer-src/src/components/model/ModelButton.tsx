@@ -18,9 +18,10 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
   // is cached by the worker, so reading the status again shows its placement.
   useEffect(() => onEstimateEvent(event => { if (event.state === 'done') setVersion(v => v + 1); }), []);
 
+  // The model a send in this folder would run on: its project's own model, else the default one.
   useEffect(() => {
     let cancelled = false;
-    getModelStatus()
+    getModelStatus(activeFolder)
       .then(value => { if (!cancelled) setStatus(value); })
       .catch(() => {});
     return () => {
@@ -47,6 +48,16 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
       >
         {label}
       </button>
+      {/* The project's own model is gone: the default one answers, and the user is told how to choose again. */}
+      {status?.fallback && (
+        <span
+          data-testid="oa-model-fallback"
+          title={`${status.notice ?? ''} Choisis-en un autre dans Réglages › Dossier.`}
+          className="shrink-0 self-center text-xs text-yellow-600"
+        >
+          ⚠ modèle du projet introuvable
+        </span>
+      )}
       {/* Between turns, a model on the processor or with fewer layers is reloaded when the card has room again
           (worker.mjs::maybeReplace): said here, in place of its placement, until it ends. */}
       {status?.replacing && (
@@ -65,7 +76,7 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
         </span>
       )}
       {/* Closing re-reads the status: a cached estimate answers the dialog at once, with no event. */}
-      {open && <ModelDialog onClose={() => { setOpen(false); setVersion(v => v + 1); }} />}
+      {open && <ModelDialog activeFolder={activeFolder} onClose={() => { setOpen(false); setVersion(v => v + 1); }} />}
     </>
   );
 }

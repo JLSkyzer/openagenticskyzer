@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import {
-  CatalogueService, CatalogueInstalls, ToolSupportChecker, checkHfTestBaseUrl, hfUrlRefused, REPO_REFUSED, CATALOGUE_TTL_MS,
+  CatalogueService, CatalogueInstalls, ToolSupportChecker, checkHfTestBaseUrl, hfUrlRefused, REPO_REFUSED, CATALOGUE_TTL_MS, DOWNLOAD_SUSPENDED,
 } from '../core/catalogue-service.mts';
 import { GgufLibrary } from '../core/gguf-library.mts';
 import { SettingsService } from '../core/settings.mts';
@@ -454,6 +454,22 @@ test('worker migrate-data-dir twice after a success: the second is refused, the 
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
   assert.equal(existsSync(join(root, 'encore')), false, 'the refused target is not even created');
+});
+
+// Task 7 carry 6: a download stopped by a move must not look stuck on the page: it is said suspended until the restart.
+test('worker migrate-data-dir with a held download: the page is told it is suspended until the restart, by an event and by catalogue-downloads', { timeout: 120_000 }, async t => {
+  const { hf, root, home, worker } = await setup(t);
+  hf.setFile('owner/held-GGUF/held-Q4.gguf', STORIES_BYTES, { holdAfter: 1000, redirect: 'none' });
+  const events = jobEvents(worker);
+  const job = await callWorker(worker, 'catalogue-install', { repo: 'owner/held-GGUF', variantName: 'held-Q4', activate: false });
+  await untilSize(join(home, 'models', 'held-Q4.gguf.part'), 1000);
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir: join(root, 'deplace') })).errors, []);
+  const told = await events.until(j => j.id === job.id && j.error === DOWNLOAD_SUSPENDED);
+  assert.equal(told.state, 'downloading');
+  const listed = (await callWorker(worker, 'catalogue-downloads')).find((j: any) => j.id === job.id);
+  assert.equal(listed.error, DOWNLOAD_SUSPENDED);
+  assert.match(DOWNLOAD_SUSPENDED, /redémarrage/);
+  events.stop();
 });
 
 // Ruling (fix round 1): one migration at a time; the request that closed the catalogue is the only one to reopen it.

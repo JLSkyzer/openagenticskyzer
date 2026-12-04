@@ -6,6 +6,7 @@ import {
   installCudaPack,
   onCudaPackEvent,
   onEngineEvent,
+  pickModelsDir,
   restartApp,
   uninstallCudaPack,
   type CudaPackView,
@@ -291,6 +292,50 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
           </Row>
         </Group>
       </div>
+      <ModelsDirGroup draft={draft} />
+    </div>
+  );
+}
+
+// « Dossier des modèles » (models_dir): where the catalogue downloads, '' being <data home>/models. Saved by
+// « Enregistrer » like the rest of the tab. Changing it moves nothing: the models already there stay in the library, and
+// a download already started finishes in the folder it started in.
+function ModelsDirGroup({ draft }: { draft: SettingsDraft }) {
+  const modelsDir = draft.get<string>('models_dir', '');
+  const [error, setError] = useState<string | null>(null);
+  const choose = async () => {
+    setError(null);
+    try {
+      const picked = await pickModelsDir();
+      if (picked) draft.set('models_dir', picked);
+    } catch (error_) {
+      setError(cleanIpcError(error_));
+    }
+  };
+  return (
+    <div>
+      <Group>
+        <div data-testid="oa-models-dir" className="flex flex-col gap-2 px-4 py-3">
+          <span className="text-xs font-medium text-gray-300">Dossier des modèles</span>
+          <span className="text-xs text-gray-600">
+            Où le catalogue télécharge les modèles. En changer ne déplace rien : les modèles déjà téléchargés restent utilisables là où ils sont.
+          </span>
+          <span data-testid="oa-models-dir-value" className="truncate font-mono text-xs text-blue-400">
+            {modelsDir === '' ? 'Par défaut : le dossier « models » des données de l’app' : modelsDir}
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" data-testid="oa-models-dir-pick-btn" onClick={() => void choose()} className={buttonClass}>
+              Choisir un dossier…
+            </button>
+            {modelsDir !== '' && (
+              <button type="button" data-testid="oa-models-dir-default-btn" onClick={() => draft.set('models_dir', '')} className={buttonClass}>
+                Revenir au dossier par défaut
+              </button>
+            )}
+          </div>
+          {error && <span data-testid="oa-models-dir-error" className="text-xs text-red-400">{error}</span>}
+        </div>
+      </Group>
     </div>
   );
 }

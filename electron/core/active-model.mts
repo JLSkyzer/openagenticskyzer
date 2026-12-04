@@ -21,8 +21,10 @@ export const OTHER_PROJECT_MODEL_RUNNING = 'Un autre projet utilise un autre mod
 export interface ActiveModel { id: string; name: string; path: string; fallback: boolean }
 /** `placement` is omitted when unknown: the loaded truth once that model is loaded, else the cached estimate. */
 /** `replacing`: added by worker.mjs while the model is reloaded between turns to put more layers on the card. */
-/** `fallback` and `notice` (PROJECT_MODEL_FALLBACK): only on a turn whose project model is gone. */
-export interface ModelStatus { id: string; name: string | null; missing: boolean; contextWindow: number; loaded: boolean; placement?: Placement; replacing?: boolean; fallback?: true; notice?: string }
+/** `fallback` and `notice` (PROJECT_MODEL_FALLBACK): the project's model is gone and the default one answers. */
+/** `project`: the model is the one chosen for the folder asked about (model-status with a folder). */
+/** `folder` and `runId` (worker.mjs, on a 'model' event only): the folder and the turn or compaction that posted it. */
+export interface ModelStatus { id: string; name: string | null; missing: boolean; contextWindow: number; loaded: boolean; placement?: Placement; replacing?: boolean; fallback?: true; notice?: string; project?: true; folder?: string; runId?: string }
 
 /** The saved id ('' when none) and its library entry (null when the id is unknown or its file is gone). */
 async function lookup(settings: SettingsService, library: GgufLibrary): Promise<{ id: string; entry: GgufEntry | null }> {
@@ -80,13 +82,23 @@ async function cachedEstimate(cache: EstimateCache, path: string, contextSize: n
  * the size it will be loaded with (the setting capped by the file's train size); reading it never loads anything.
  * The placement of a loaded model is where it really sits (loadedPlacement): an estimate of it now would be skewed by
  * the model's own VRAM. Before a load, it is the cached estimate (`cache`, the worker's one EstimateCache), if any. */
-export async function modelStatus(settings: SettingsService, library: GgufLibrary, cache: EstimateCache): Promise<ModelStatus> {
-  const { id, entry } = await lookup(settings, library);
+/** With `folder`, the model a send there would run on (as activeModel): the project's model, marked `project`, else the
+ * default one; a project model whose file is gone gives way to the default one with `fallback` and its notice (and,
+ * with no default model either, it is the one reported missing). Without `folder`, the default model. */
+export async function modelStatus(settings: SettingsService, library: GgufLibrary, cache: EstimateCache, folder?: string | null): Promise<ModelStatus> {
+  const chosen = folder ? await new ProjectModels(settings.home).get(folder).catch(() => null) : null;
+  const own = chosen ? (await library.list()).find(candidate => candidate.id === chosen) ?? null : null;
+  const fallback = Boolean(chosen) && !own;
+  let { id, entry } = own ? { id: own.id, entry: own } : await lookup(settings, library);
+  if (fallback && !id) id = chosen!;
   const size = entry ? loadedContextSize(entry.path) : null;
   const contextWindow = size ?? (entry ? await plannedWindow(entry.path, await contextRequestOf(settings)) : MIN_LOCAL_CONTEXT);
-  const status: ModelStatus = { id, name: entry?.name ?? null, missing: Boolean(id) && !entry, contextWindow, loaded: size !== null };
+  let status: ModelStatus = { id, name: entry?.name ?? null, missing: Boolean(id) && !entry, contextWindow, loaded: size !== null };
   const placement = !entry ? null : size !== null ? loadedPlacement(entry.path) : await cachedEstimate(cache, entry.path, contextWindow);
-  return placement ? { ...status, placement } : status;
+  if (placement) status = { ...status, placement };
+  if (own) status = { ...status, project: true };
+  if (fallback) status = { ...status, fallback: true, notice: PROJECT_MODEL_FALLBACK };
+  return status;
 }
 
 /** What the 'model' event of a turn reports: the model that turn resolved before it started (null on the test seam),

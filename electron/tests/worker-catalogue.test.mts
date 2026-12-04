@@ -481,6 +481,45 @@ test('worker migrate-data-dir: two at once with a held download — the second i
   assert.equal(statSync(join(newDir, 'models', 'held-Q4.gguf.part')).size, 1000);
 });
 
+// R5: the default models folder is <home>/models. After a move, the queue, the wishes, the library and the parts named
+// the old home: the moved download ended « dossier introuvable » at the next start and a downloaded model was lost.
+test('worker migrate-data-dir then restart: a finished model keeps its id at its new path, a held download resumes and ends active, nothing is written in the old home', { timeout: 180_000 }, async t => {
+  const { hf, root, home, worker } = await setup(t);
+  hf.setFile('owner/tiny-GGUF/tiny-Q4.gguf', STORIES_BYTES, { redirect: 'none' });
+  hf.setFile('owner/held-GGUF/held-Q4.gguf', STORIES_BYTES, { holdAfter: 1000, redirect: 'none' });
+  const events = jobEvents(worker);
+  const tiny = await callWorker(worker, 'catalogue-install', { repo: 'owner/tiny-GGUF', variantName: 'tiny-Q4', activate: true });
+  assert.equal((await events.until(j => j.id === tiny.id && END.has(j.state))).state, 'done');
+  const [finished] = await callWorker(worker, 'gguf-list');
+  assert.equal(finished.path, join(home, 'models', 'tiny-Q4.gguf'));
+  const held = await callWorker(worker, 'catalogue-install', { repo: 'owner/held-GGUF', variantName: 'held-Q4', activate: true });
+  await untilSize(join(home, 'models', 'held-Q4.gguf.part'), 1000);
+  events.stop();
+
+  const newDir = join(root, 'deplace');
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+  await worker.terminate();
+
+  const restarted = new Worker(WORKER, { env: { ...process.env, OPENAGENT_HOME: home }, workerData: { hfBaseUrl: hf.baseUrl } });
+  terminateAtEnd(t, restarted);
+  const after = jobEvents(restarted);
+  const done = await after.until(j => j.id === held.id && END.has(j.state));
+  assert.equal(done.state, 'done', done.error);
+  assert.equal(done.finalPath, join(newDir, 'models', 'held-Q4.gguf'));
+  assert.deepEqual(hf.hits.filter(h => h.path.includes('held-Q4')).map(h => h.range), [undefined, 'bytes=1000-'], 'resumed with a Range, not from zero');
+
+  const library = await callWorker(restarted, 'gguf-list');
+  const moved = library.find((e: any) => e.id === finished.id);
+  assert.ok(moved, 'the finished model keeps its library id');
+  assert.equal(moved.path, join(newDir, 'models', 'tiny-Q4.gguf'));
+  const resumed = library.find((e: any) => e.path === join(newDir, 'models', 'held-Q4.gguf'));
+  assert.ok(resumed, 'the resumed model joined the library');
+  assert.equal((await callWorker(restarted, 'global-settings')).active_local_model, resumed.id, 'the « install and use » wish followed the move');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
+  after.stop();
+});
+
 // Review Focus 3: the turn keeps the model it started with; the new one answers from the next send.
 test('worker: an install that completes during a turn — the turn\'s model is the old one, the next send the new one', { timeout: 300_000 }, async t => {
   const { hf, root, folder, worker } = await setup(t);

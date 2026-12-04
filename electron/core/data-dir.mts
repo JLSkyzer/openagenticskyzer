@@ -1,5 +1,6 @@
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { mkdir, readdir } from 'node:fs/promises';
+import { isInside, rebaseSavedPaths, samePath } from './home-paths.mts';
 import { JsonStore } from './json-store.mts';
 import { moveEntry } from './safe-move.mts';
 import { REDIRECT_FILE, resolveDataHome } from './data-home.cjs';
@@ -20,19 +21,6 @@ export { resolveDataHome };
 
 function redirectPath(defaultHome: string): string {
   return join(defaultHome, REDIRECT_FILE);
-}
-
-/** A path's identity: resolved, and case-insensitive under Windows. */
-function pathKey(p: string): string {
-  return process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
-}
-function samePath(a: string, b: string): boolean {
-  return pathKey(a) === pathKey(b);
-}
-/** True when `inner` lies strictly below `outer`. */
-function isInside(inner: string, outer: string): boolean {
-  const rel = relative(pathKey(outer), pathKey(inner));
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
 /** How many entries a refusal names before it only counts the rest. */
@@ -59,6 +47,8 @@ async function refuseOccupiedTarget(newDir: string, currentHome: string, default
  * redirect at `defaultHome` to `newDir`, so the next start (worker AND main process) finds it there. An entry that
  * cannot move is listed in `errors`, named, with the reason (a folder held by another program, a new folder chosen
  * inside that entry). `moved` counts top-level entries, a folder counting as one. A restart is required, as before.
+ * The saved paths into the home under an entry that moved (the models folder, by default) are rewritten to the new
+ * home first (core/home-paths.mts); a file that cannot be rewritten is listed in `errors` too.
  *
  * Refused as a whole, before anything moves and before the redirect is written, when `newDir` already holds anything
  * but redirect.json (and the current or default home itself, when `newDir` contains it): pointing the next start at a
@@ -67,7 +57,7 @@ async function refuseOccupiedTarget(newDir: string, currentHome: string, default
 export async function migrateDataDir(currentHome: string, defaultHome: string, newDir: string): Promise<MigrationResult> {
   if (!isAbsolute(newDir)) throw new Error('Chemin absolu requis');
   await mkdir(newDir, { recursive: true });
-  let moved = 0;
+  const moved: string[] = [];
   const errors: string[] = [];
   if (!samePath(newDir, currentHome)) {
     await refuseOccupiedTarget(newDir, currentHome, defaultHome);
@@ -83,13 +73,16 @@ export async function migrateDataDir(currentHome: string, defaultHome: string, n
       if (isInside(newDir, src)) { errors.push(`${name} : contient le nouveau dossier, non déplacé`); continue; }
       try {
         await moveEntry(src, join(newDir, name));
-        moved++;
+        moved.push(name);
       } catch (error: any) {
         errors.push(`${name} : ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    // Before the redirect: the new home is never live with paths into the old one. Should the app die between the two,
+    // the redirect still names the old home, as for any move cut short — the files there are already in their new place.
+    errors.push(...await rebaseSavedPaths(currentHome, newDir, moved));
   }
   const store = new JsonStore();
   await store.update<Record<string, unknown>>(redirectPath(defaultHome), {}, () => ({ data_dir: newDir }));
-  return { moved, errors };
+  return { moved: moved.length, errors };
 }

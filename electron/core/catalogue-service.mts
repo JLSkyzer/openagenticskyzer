@@ -333,7 +333,8 @@ export class CatalogueService {
 const INTENTS_FILE = 'catalogue-installs.json';
 const samePath = (path: string) => (process.platform === 'win32' ? resolvePath(path).toLowerCase() : resolvePath(path));
 const isActive = (job: DownloadJob) => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
-const intentKey = (repo: string, variantName: string, dir: string) => JSON.stringify([repo, variantName, samePath(dir)]);
+/** The key of an « install and use » wish in catalogue-installs.json; core/home-paths.mts rebuilds it after a move. */
+export const intentKey = (repo: string, variantName: string, dir: string) => JSON.stringify([repo, variantName, samePath(dir)]);
 
 export interface CatalogueInstallsOptions {
   home: string;

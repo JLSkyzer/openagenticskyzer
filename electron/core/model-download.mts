@@ -211,9 +211,17 @@ export class ModelDownloads {
     this.idleTimeoutMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
   }
 
-  /** Reloads the queue and starts what was pending. Idempotent; `add` goes through it too. */
+  /**
+   * Reloads the queue and starts what was pending. Idempotent once it succeeded; `add` goes through it too. A failed
+   * load (the jobs file unreadable for now) is not kept: the next call reads again, and nothing is written meanwhile, so
+   * an unreadable file is never overwritten. Once closed, no new load starts: it would write into a home being moved.
+   */
   resume(): Promise<void> {
-    return this.ready ??= this.load();
+    if (!this.ready && this.closed) return Promise.reject(new Error(DOWNLOADS_CLOSED));
+    return this.ready ??= this.load().catch(error => {
+      this.ready = null;
+      throw error;
+    });
   }
 
   private async load(): Promise<void> {

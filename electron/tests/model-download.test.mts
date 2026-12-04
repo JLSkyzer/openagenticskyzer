@@ -673,6 +673,38 @@ test('resume is safe on an absent store, and add works without an explicit resum
   assert.equal(job.state, 'done', job.error ?? '');
 });
 
+// Final review, Task 4 « resume() keeps a failed load for good »: a read error of the jobs file was cached in `ready`,
+// so every later add failed until a restart even once the file could be read again.
+test('a failed load is tried again by the next call, and an unreadable store is never rewritten', async t => {
+  const b = await bench(t);
+  await writeFile(b.store, '{ not json');
+  const { manager, settled } = b.open();
+  await assert.rejects(manager.resume(), /JSON illisible/);
+  const bytes = randomBytes(2 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes);
+  await assert.rejects(manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir), /JSON illisible/);
+  assert.equal(await readFile(b.store, 'utf8'), '{ not json', 'an unreadable store is kept as it is');
+  assert.deepEqual(manager.list(), []);
+
+  await writeFile(b.store, JSON.stringify({ jobs: [], parts: {} }));   // the file can be read again (antivirus gone…)
+  const job = await settled((await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir)).id);
+  assert.equal(job.state, 'done', job.error ?? '');
+  assert.equal(JSON.parse(await readFile(b.store, 'utf8')).jobs[0].id, job.id);
+});
+
+test('a manager closed after a failed load does not read or write its store again', async t => {
+  const b = await bench(t);
+  await writeFile(b.store, '{ not json');
+  const { manager } = b.open();
+  await assert.rejects(manager.resume(), /JSON illisible/);
+  await manager.close();
+  // A load would turn this queued job into an error (its folder is gone) and write it back.
+  const pending = { id: 'j', repo: REPO, variantName: 'a', dir: join(b.home, 'gone'), files: [], state: 'queued' };
+  await writeFile(b.store, JSON.stringify({ jobs: [pending], parts: {} }));
+  await assert.rejects(manager.resume(), /fermé/);
+  assert.equal(JSON.parse(await readFile(b.store, 'utf8')).jobs[0].state, 'queued', 'nothing written after close');
+});
+
 test('a returned job is a copy: changing it does not change the queue', async t => {
   const b = await bench(t);
   const bytes = randomBytes(2 * KB);

@@ -3751,4 +3751,21 @@ Le débit plus bas de `27b-final` n'est pas expliqué : aucun levier gardé n'ag
 3. **Audit des outils** (demandé le 2026-10-17, après le lot 1) : « tout doit être conservé, voire ajouté s'il en manque » — comparer les outils de l'agent à ceux de l'ancienne app Python (`python-final`) et à ce qu'on attend d'un agent de code, proposer ceux qui manquent.
 4. **Diagnostic des tours** — LIVRÉ (2026-10-24, voir « Bilan du lot — diagnostic des tours »). Statut et chronomètre en direct, réflexion séparée, stop qui coupe, journal des tours, dossiers de données visibles.
 5. **Vitesse du LLM local** — LIVRÉ (2026-11-09, voir « Bilan du lot — vitesse du LLM local »).
-6. **Suite** : le projet 2 (catalogue Hugging Face), puis le projet 3 (perception), puis l'audit des outils ; décision à venir sur la publication du pack CUDA.
+6. **Catalogue Hugging Face (projet 2)** — LIVRÉ (2026-12-04, voir « Bilan du lot — catalogue Hugging Face »).
+7. **Suite** : le projet 3 (perception), puis l'audit des outils ; décision à venir sur la publication du pack CUDA.
+
+## Bilan du lot — catalogue Hugging Face (2026-11-09 → 2026-12-04)
+
+Conception `docs/superpowers/specs/2026-11-09-huggingface-catalogue-design.md`, plan `docs/superpowers/plans/2026-11-09-huggingface-catalogue.md`.
+
+**Ce que l'utilisateur obtient.** Sur un clic (« Trouver un modèle pour ma machine »), un modèle recommandé avec une note sur 5 estimée et une phrase simple, une liste avec recherche et tri, les versions de chaque dépôt, un téléchargement repris après coupure et vérifié (SHA-256) avant de prendre son nom, un dossier de modèles réglable, un modèle par défaut et un choix par projet. L'avancement d'un téléchargement se voit à côté du bouton du modèle. Hugging Face ne sert qu'à trouver et télécharger des `.gguf`.
+
+**Ajouté en cours de route** (défauts trouvés par les revues, anciens ou introduits par le lot) : un envoi ou une compaction est refusé pendant qu'un autre projet utilise un autre modèle ; un envoi refusé garde le texte et les pièces jointes ; en revenant sur un dossier, la page retrouve son tour en cours et sa demande de permission ; un second envoi dans le même dossier est refusé (il écrasait l'historique) ; le déplacement des données réécrit les chemins enregistrés, décharge le moteur, attend la fin du catalogue, n'a plus la limite IPC de 30 s, et n'est accepté qu'une fois avant redémarrage.
+
+**Vérifications.** Suite complète au commit b043c26 : 1323/1323 ; `package:win` et `test:package` réussis ; les deux threads du catalogue s'exécutent depuis `app.asar` avec l'exécutable empaqueté. Tests de fenêtre au commit 7f3f594, une fois chacun : `catalogue`, `localmodel`, `hardware`, `settings-tabs`, `settings-folder`, `permission`, `chat`, `stop` réussis ; `model` a affiché PASS puis son lanceur est sorti en échec (cause d'après la relecture : l'arrêt du worker par `terminate()` pendant un travail natif ; corrigé dans les tests). Les lanceurs modifiés ensuite (`model`, `catalogue`, `settings-tabs`) **n'ont pas été relancés**.
+
+**Non vérifié.** Aucun essai sur le vrai réseau avec un vrai téléchargement : les tests utilisent un faux Hugging Face local. La note, la recommandation et le temps des vérifications d'appel d'outils en conditions réelles restent à voir.
+
+**Choix faits sans l'utilisateur** (détail et coût d'une erreur dans le registre du lot) : catalogue chargé au clic et non à l'ouverture du dialogue ; modèle à syntaxe d'outils générique classé « inconnu » ; « Installer et essayer » pour un support inconnu, installation sans activation pour un modèle sans outils ; pas de conversation entre un déplacement des données et le redémarrage.
+
+**Laissé pour un lot suivant.** Reprise : une erreur de lecture au démarrage condamne les téléchargements jusqu'au redémarrage ; après un redémarrage, « Réessayer » réinstalle sans activer. Deux dépôts qui publient le même nom de fichier ne peuvent pas être installés ensemble. Réglages, imports et choix de projet faits entre un déplacement des données et le redémarrage partent dans l'ancien dossier. Une demande de permission en attente dans un autre dossier ne se signale pas. La liste complète est dans la revue finale.

@@ -85,6 +85,7 @@ export class EstimateCache {
   private readonly file: string;
   private readonly limitsFile: string;
   private readonly store = new DisposableStore();
+  private frozen = false;
   constructor(dataHome: string) {
     this.file = join(dataHome, 'estimates.v3.json');
     this.limitsFile = join(dataHome, 'layer-limits.v1.json');
@@ -106,7 +107,14 @@ export class EstimateCache {
     return limit && typeof limit.gpuLayers === 'number' && limit.gpuLayers > 0 && typeof limit.placement === 'object' && limit.placement ? limit : null;
   }
 
+  /** From now on nothing is written (reads go on): the data home has moved and this folder is no longer the app's
+   * (worker.mjs, migrate-data-dir). A lost entry only costs a new estimate, or a load's step-down learnt again. */
+  freeze(): void {
+    this.frozen = true;
+  }
+
   async setLimit(key: string, limit: LayerLimit): Promise<void> {
+    if (this.frozen) return;
     await this.store.update<LimitFile>(this.limitsFile, NO_LIMITS, saved => {
       const kept = (Array.isArray(saved?.entries) ? saved.entries : []).filter(entry => entry?.key !== key);
       return { entries: [...kept, { key, limit }].slice(-ESTIMATE_CACHE_LIMIT) };
@@ -124,6 +132,7 @@ export class EstimateCache {
   }
 
   async set(key: string, placement: Placement): Promise<void> {
+    if (this.frozen) return;
     // No .pre-electron.bak copy: a cache has no first version worth keeping.
     await this.store.update<CacheFile>(this.file, EMPTY, saved => {
       const kept = (Array.isArray(saved?.entries) ? saved.entries : []).filter(entry => entry?.key !== key);

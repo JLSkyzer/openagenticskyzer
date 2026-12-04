@@ -137,6 +137,21 @@ test('worker: after a successful move, every write into the data home is refused
   assert.ok(Array.isArray(await callWorker(worker, 'knowledge-list', {})));
 });
 
+// Review I-1: opening a project after a move recreated <old home>/folders.json, which later blocks a move back there.
+test('worker: after a move, opening a project still works and writes nothing into the old home', { timeout: 120_000 }, async t => {
+  const { root, home, folder, other, worker } = await setup(t);
+  const first = await callWorker(worker, 'activate_folder', { folder });
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir: join(root, 'deplace') })).errors, []);
+  const again = await callWorker(worker, 'activate_folder', { folder: other });
+  assert.equal(typeof again.folder, 'string');
+  assert.ok(again.folder.toLowerCase().endsWith('autre'), again.folder);
+  assert.deepEqual(again.folders.map((f: any) => f.path), first.folders.map((f: any) => f.path), 'the history as it was at the move');
+  assert.deepEqual((await callWorker(worker, 'list_folders', {})).map((f: any) => f.path), first.folders.map((f: any) => f.path));
+  await assert.rejects(callWorker(worker, 'activate_folder', { folder: join(root, 'absent') }), /introuvable/);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
+});
+
 test('worker: while the data home moves, a write into it is refused with the « en cours » words', { timeout: 120_000 }, async t => {
   const { root, home, folder, worker } = await setup(t, { migrateDelayMs: 2000 });
   const moving = callWorker(worker, 'migrate-data-dir', { newDir: join(root, 'deplace') });

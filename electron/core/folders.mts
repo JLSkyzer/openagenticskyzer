@@ -117,14 +117,7 @@ export class FoldersService {
   /** recordOpened, plus the canonical path the folder was recorded under (activate_folder answers it). Not `folders[0]`:
    * the list is sorted by date, and an entry dated later than now (clock moved back, hand-edited file) comes first. */
   async open(folder: string): Promise<{ folder: string; folders: FolderListItem[] }> {
-    if (!isAbsolute(folder)) throw new Error('Dossier absolu requis');
-    let canonical: string;
-    try {
-      canonical = await realpath(folder);
-    } catch {
-      throw new Error('Dossier introuvable');
-    }
-    if (!(await lstat(canonical)).isDirectory()) throw new Error('Dossier introuvable');
+    const canonical = await this.checked(folder);
     const now = new Date().toISOString();
     const key = folderKey(canonical);
     await this.store.update<unknown>(this.path(), [], async current => {
@@ -133,5 +126,18 @@ export class FoldersService {
       return entries.slice(0, MAX_ENTRIES);
     });
     return { folder: canonical, folders: await this.list() };
+  }
+  /** The canonical path open() would record `folder` under, with the same refusals, writing nothing (the worker uses
+   * it after a data-folder move, when folders.json belongs to the new home). */
+  async checked(folder: string): Promise<string> {
+    if (!isAbsolute(folder)) throw new Error('Dossier absolu requis');
+    let canonical: string;
+    try {
+      canonical = await realpath(folder);
+    } catch {
+      throw new Error('Dossier introuvable');
+    }
+    if (!(await lstat(canonical)).isDirectory()) throw new Error('Dossier introuvable');
+    return canonical;
   }
 }

@@ -179,6 +179,7 @@ let catalogueInstalls = openCatalogueInstalls();
 // migrate-data-dir: one at a time, and none after a successful move until the restart.
 let migrating = false;
 let dataHomeMoved = false;
+let foldersAtMove = [];
 const MIGRATION_RUNNING = 'Un déplacement du dossier de données est déjà en cours : attends qu’il se termine.';
 const MIGRATION_BUSY = 'Un message ou une compaction est en cours : attends la fin (ou arrête-le) avant de déplacer le dossier de données.';
 // TEST SEAM: workerData.testCrossDriveMove (never passed by main.cjs, tests/test-seam.test.mts): every entry moves as
@@ -201,9 +202,10 @@ function dataHomeRefusal() {
 }
 // The ops that write a choice of the user into the data home (final review m6): during a move they would race it, and
 // after one, until the restart, they would land in the old home and be lost. Refused then; reads stay allowed. Left
-// allowed: activate_folder (its date in folders.json: refusing it would stop opening a project), the estimate cache
-// (a cache), and what is written in the project itself (history, branches, export, init-project). The catalogue and
-// the turn log are closed by the move itself; send and compact have their own refusal (dataHomeRefusal).
+// allowed, writing nothing into the home after a move: activate_folder (opens without recording, foldersAtMove) and
+// estimates (estimateCache frozen); what is written in the project itself (history, branches, export, init-project)
+// goes on. The catalogue and the turn log are closed by the move itself; send and compact have their own refusal
+// (dataHomeRefusal).
 const HOME_WRITE_OPS = new Set([
   'save_settings', 'save-global-settings', 'reset-global-settings', // config.json (save_settings without a folder)
   'save-project-settings',            // the project's config is in the project, its approval in trusted-projects.json
@@ -1355,6 +1357,8 @@ async function handle(message) {
         // lines, a wish): it stops first, its last write done, so nothing races the move — a running download keeps
         // its .part and its line, which move with the data and resume at the next start, in the new home.
         if (moving) await catalogueInstalls.close();
+        // The folder history the page keeps showing after the move (activate_folder, list_folders): its file moves.
+        const historyBefore = moving ? await folders.list().catch(() => []) : null;
         try {
           result = await migrateDataDir(dataHome, defaultHome, payload.newDir, testCrossDriveMove ? { move: copyThenRemove } : {});
         } catch (error) {
@@ -1367,6 +1371,8 @@ async function handle(message) {
         // restart: the log is suspended, the catalogue stays closed, and any further migration is refused.
         if (moving) {
           dataHomeMoved = true;
+          foldersAtMove = historyBefore;
+          estimateCache.freeze();
           // A download stopped by the move would look stuck on the page: each pending one is said suspended until the
           // restart, where it resumes (its .part and its line moved with the data).
           for (const job of suspendedDownloads()) if (job.error === DOWNLOAD_SUSPENDED) parentPort.postMessage({ type: 'event', event: 'catalogue-download', job });
@@ -1419,7 +1425,7 @@ async function handle(message) {
       if (key && !result.some(server => mcpDiscoveryKey(null, server) === key)) mcpDiscoveries.delete(key);
       await closeMcpSessionsNoLongerConfigured();
     }
-    if (op === 'list_folders') result = await folders.list();
+    if (op === 'list_folders') result = dataHomeMoved ? foldersAtMove : await folders.list();
     if (op === 'index-status') result = indexStatus.get(resolve(String(payload.folder))) ?? { state: 'idle' };
     if (op === 'knowledge-list') result = await listKnowledgeSources(dataHome);
     if (op === 'knowledge-add') result = await addFileToKnowledge(payload.filePath, dataHome);
@@ -1428,7 +1434,11 @@ async function handle(message) {
       // `folder`: the canonical path the history stores (core/folders.mts) — the Sidebar activates every opened folder
       // (dialog, history, typed path) under it. The index is keyed on it too: its 'index' events and index-status name
       // the folder the renderer activates, not `C:/X/PROJ` typed (or a junction picked) for `C:\x\proj`.
-      const { folder: canonical, folders: list } = await folders.open(payload.folder);
+      // After a data-folder move, folders.json belongs to the new home: the folder opens without being recorded, and
+      // the history is the one read when the move began (foldersAtMove). Nothing is written into the old home.
+      const { folder: canonical, folders: list } = dataHomeMoved
+        ? { folder: await folders.checked(payload.folder), folders: foldersAtMove }
+        : await folders.open(payload.folder);
       const history = await conversations.messages(payload.folder, 'main').catch(() => []);
       result = { history: servedMessages(history), folders: list, folder: canonical };
       track(triggerIndexing(canonical), 'indexation');

@@ -152,6 +152,20 @@ test('EstimateCache persists in estimates.v3.json and keeps the last 64', async 
   await assert.rejects(access(join(home, 'estimates.v3.json.pre-electron.bak')), { code: 'ENOENT' }, 'a cache keeps no backup copy');
 });
 
+// Catalogue leftovers review I-1: after a data-folder move the old home must not get a new estimates or limits file.
+test('a frozen EstimateCache writes nothing, and still reads what it had', async t => {
+  const home = await tempHome(t);
+  const cache = new EstimateCache(home);
+  await cache.set('kept', sample(1));
+  const before = await readFile(join(home, 'estimates.v3.json'), 'utf8');
+  cache.freeze();
+  await cache.set('new', sample(2));
+  await cache.setLimit('new', { gpuLayers: 3, freeVram: null, placement: sample(2) } as never);
+  assert.equal(await readFile(join(home, 'estimates.v3.json'), 'utf8'), before);
+  await assert.rejects(access(join(home, 'layer-limits.v1.json')), { code: 'ENOENT' });
+  assert.deepEqual(await cache.get('kept'), sample(1));
+});
+
 // I-1 (final review): estimates computed with the old Vulkan padding (estimates.v1.json) are never reused.
 test('an estimate left in estimates.v1.json (older VRAM padding) is not reused', async t => {
   const home = await tempHome(t);

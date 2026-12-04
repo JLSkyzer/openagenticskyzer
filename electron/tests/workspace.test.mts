@@ -33,6 +33,12 @@ test('workspace file tools use their captured project and preserve existing file
   assert.equal(await readFile(join(b, 'file.txt'), 'utf8'), 'other-project');
 });
 
+test('read_file with the offset and limit a local model is forced to write (0, 0) reads the file from the start', async t => {
+  const { invoke } = await fixture(t);
+  await invoke('create_file', { path: 'file.txt', content: 'one\ntwo\nthree' });
+  assert.equal(await invoke('read_file', { path: 'file.txt', offset: 0, limit: 0 }), '1|one\n2|two\n3|three');
+});
+
 test('workspace rejects traversal, ignored files, secret files, metadata and Windows alternate streams', async t => {
   const { a, b, invoke } = await fixture(t);
   await writeFile(join(b, 'private.txt'), 'external');

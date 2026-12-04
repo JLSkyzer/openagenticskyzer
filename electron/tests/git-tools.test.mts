@@ -128,7 +128,8 @@ test('git_log lists commits, honours n and oneline, and validates n', async t =>
   const detailed = await invoke('git_log', { n: 1, oneline: false });
   assert.match(detailed, /Test/);
   assert.match(detailed, /second/);
-  await refuses(invoke('git_log', { n: 0 }), /n doit être un entier entre 1 et/);
+  assert.equal((await invoke('git_log', { n: 0 })).trim().split('\n').length, 2, 'n at 0 (a local model\'s forced placeholder) is the default 10');
+  await refuses(invoke('git_log', { n: -1 }), /n doit être un entier entre 1 et/);
   await refuses(invoke('git_log', { n: 201 }), /n doit être un entier entre 1 et/);
   await refuses(invoke('git_log', { oneline: 'yes' }), /booléen/i);
 });
@@ -143,7 +144,8 @@ test('git_blame names the author, supports a line range, and validates it', asyn
   assert.equal(ranged.trim().split('\n').length, 1);
   assert.match(ranged, /l2/);
   await refuses(invoke('git_blame', { file: 'f.txt', start: 3, end: 2 }), /plage/i);
-  await refuses(invoke('git_blame', { file: 'f.txt', start: 0 }), /start doit être un entier entre/);
+  assert.equal(await invoke('git_blame', { file: 'f.txt', start: 0, end: 0 }), await invoke('git_blame', { file: 'f.txt' }), 'start at 0 is the default 1, end at 0 its own « to the end »');
+  await refuses(invoke('git_blame', { file: 'f.txt', start: -1 }), /start doit être un entier entre/);
 });
 
 // ── secret, ignored and protected files in diff and blame (2026-10-17) ───────────────────────────

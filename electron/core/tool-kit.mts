@@ -70,6 +70,13 @@ export function defineTool(spec: ToolSpec): AgentTool {
       for (const [key, value] of Object.entries(args)) {
         const rule = spec.properties[key];
         const coerced = coerce(rule, value);
+        // node-llama-cpp's grammar (3.21.1) makes every parameter required, so a local model writes an optional
+        // integer even to mean « the default », and writes 0. Where 0 is below the minimum it cannot be a value the
+        // tool accepts: it is that placeholder, read as absent. A valid 0 and a required parameter keep their rule.
+        if (rule.type === 'integer' && coerced === 0 && !required.includes(key) && (rule.minimum ?? DEFAULT_MIN) >= 1) {
+          delete args[key];
+          continue;
+        }
         checkValue(key, rule, coerced);
         args[key] = coerced;
       }

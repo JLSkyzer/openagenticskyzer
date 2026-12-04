@@ -42,7 +42,8 @@ test('strings must be strings, without NUL and within their limit', () => {
 
 test('integers default to 1..1000000 and take explicit bounds; a string of digits is read as that integer', () => {
   const t = tool({ n: { type: 'integer' }, zeroOk: { type: 'integer', minimum: 0, maximum: 10 } });
-  assert.throws(() => t.validate({ n: 0 }), { message: 'n doit être un entier entre 1 et 1000000' });
+  assert.throws(() => tool({ n: { type: 'integer' } }, ['n']).validate({ n: 0 }), { message: 'n doit être un entier entre 1 et 1000000' });
+  assert.throws(() => t.validate({ n: -1 }), { message: 'n doit être un entier entre 1 et 1000000' });
   assert.throws(() => t.validate({ n: 1000001 }), { message: 'n doit être un entier entre 1 et 1000000' });
   for (const bad of [1.5, '1.5', 'trois', true]) assert.throws(() => t.validate({ n: bad }), /n doit être un entier/);
   assert.throws(() => t.validate({ zeroOk: 11 }), { message: 'zeroOk doit être un entier entre 0 et 10' });
@@ -51,6 +52,44 @@ test('integers default to 1..1000000 and take explicit bounds; a string of digit
   t.validate(coerced);
   assert.deepEqual(coerced, { n: 3, zeroOk: 0 }, 'the tool receives real integers');
   t.validate({ n: 1000000, zeroOk: 10 });
+});
+
+// node-llama-cpp's grammar (3.21.1) makes every parameter required: a local model must write an optional integer
+// even when it wants the default, and 0 is what it writes. For an OPTIONAL integer whose minimum is 1 or more, 0 can
+// only be that placeholder: it means « absent ». A value the tool accepts keeps its meaning; a required one still refuses 0.
+test('an optional integer at 0 below its minimum is read as absent; 0 where it is valid, and every other wrong value, keep their rule', () => {
+  const t = tool({ path: { type: 'string' }, n: { type: 'integer', maximum: 20 }, from: { type: 'integer', minimum: 5 }, zeroOk: { type: 'integer', minimum: 0 }, need: { type: 'integer' } }, ['need']);
+  for (const zero of [0, '0', ' 0 ']) {
+    const args: Record<string, unknown> = { path: 'a', n: zero, from: zero, zeroOk: 0, need: 3 };
+    t.validate(args);
+    assert.deepEqual(args, { path: 'a', zeroOk: 0, need: 3 }, `n and from at ${JSON.stringify(zero)} are absent; zeroOk keeps its valid 0`);
+  }
+  assert.throws(() => t.validate({ need: 0 }), { message: 'need doit être un entier entre 1 et 1000000' }, 'a required integer still refuses 0');
+  assert.throws(() => t.validate({ need: 1, n: -1 }), { message: 'n doit être un entier entre 1 et 20' });
+  assert.throws(() => t.validate({ need: 1, n: 21 }), { message: 'n doit être un entier entre 1 et 20' });
+  assert.throws(() => t.validate({ need: 1, from: 4 }), { message: 'from doit être un entier entre 5 et 1000000' });
+});
+
+test('every built-in tool: each optional integer the grammar forces to 0 is absent, unless 0 is its own value', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-toolkit-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { builtInTools } = await import('../core/builtin-tools.mts');
+  const seen: string[] = [];
+  for (const entry of await builtInTools(root, root, '')) {
+    const { properties, required } = entry.parameters as { properties: Record<string, { type: string; minimum?: number; enum?: string[] }>; required: string[] };
+    const base: Record<string, unknown> = {};
+    for (const key of required) base[key] = properties[key].type === 'integer' ? 1 : properties[key].type === 'boolean' ? false : (properties[key].enum?.[0] ?? 'x');
+    for (const [key, rule] of Object.entries(properties)) {
+      if (rule.type !== 'integer' || required.includes(key)) continue;
+      const args = { ...base, [key]: 0 };
+      entry.validate(args);
+      seen.push(`${entry.name}.${key}`);
+      if ((rule.minimum ?? 1) >= 1) assert.equal(Object.hasOwn(args, key), false, `${entry.name}.${key} at 0 is absent`);
+      else assert.equal(args[key], 0, `${entry.name}.${key}: 0 is its own value`);
+    }
+  }
+  assert.deepEqual(seen.sort(), ['fetch_url.max_chars', 'git_blame.end', 'git_blame.start', 'git_log.n', 'internet_search.max_results',
+    'knowledge_search.n', 'read_file.limit', 'read_file.offset', 'run_command.timeout', 'semantic_search.n']);
 });
 
 test('booleans: real booleans, or exactly the strings "true" / "false"', () => {

@@ -1,0 +1,36 @@
+openagent — à ne pas oublier (noté le 2026-12-04)
+
+1. MTP (prédiction multi-jetons)
+   À intégrer quand node-llama-cpp la proposera officiellement (choix de l'utilisateur : « attendre l'officiel »).
+   Les fichiers 27B essayés au banc contiennent des poids MTP (architecture.mtpWeights = true).
+
+2. Débordement sous Vulkan sur NVIDIA
+   Cause toujours inconnue. Le conseil CUDA dans l'app recommande le pack, il ne corrige rien.
+   Voir tasks/todo.md, « Bilan du lot — matériel et débordement ».
+
+3. Débit très bas du 27B sur la RTX 4060
+   De l'ordre de 1 à 2 jetons/s mesurés au banc. Voir tasks/todo.md, « Bilan du lot — vitesse du LLM local ».
+
+4. Petits défauts du catalogue Hugging Face (revue finale du lot, 2026-12-04)
+   En cours de correction au moment de cette note (à vérifier dans tasks/todo.md) : reprise des téléchargements
+   après une erreur de lecture ; « Réessayer » après redémarrage qui n'active pas ; écritures perdues entre un
+   déplacement des données et le redémarrage ; demande de permission invisible dans un autre dossier ;
+   barre de défilement blanche et libellé à l'étroit.
+
+   Restants :
+   - Deux dépôts qui publient le même nom de fichier ne peuvent pas être installés ensemble (un seul dossier plat).
+   - Déplacement des données : une estimation de modèle en cours n'est ni annulée ni attendue.
+   - Quitter pendant une recherche du catalogue attend les requêtes en vol (jusqu'à environ 25 s, fenêtre déjà cachée).
+   - Un fichier apparu sous le nom final pendant un téléchargement est écrasé.
+   - Liste des versions d'un dépôt coupée sans le dire au-delà de 20 pages ; pagination non testée.
+   - Réponse HTTP 429 de Hugging Face affichée comme « hors ligne ».
+   - Un modèle réimporté change d'identifiant : les projets qui l'avaient choisi retombent sur le modèle par défaut.
+   - Un project-models.json illisible fait échouer tous les envois.
+   - L'avis « modèle de repli » arrive seulement après le chargement, et dans le style d'un message de réussite.
+   - Annuler puis relancer aussitôt un téléchargement peut effacer le fichier partiel du nouveau.
+   - Une vue de dossier peut rester périmée si un tour se termine pendant le retour sur ce dossier (affichage seul).
+   - Pendant l'installation, rien n'indique « en cours » tant que la liste des fichiers du dépôt se lit.
+   - Le câblage React de ces écrans n'a pas de test automatique en dehors des tests de fenêtre.
+
+5. À vérifier chez soi
+   - Un vrai téléchargement depuis le catalogue (jamais essayé sur le vrai réseau).

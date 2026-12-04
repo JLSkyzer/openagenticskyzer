@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, readdirSync } from 'node:fs';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -150,6 +150,23 @@ test('worker: after a move, opening a project still works and writes nothing int
   await assert.rejects(callWorker(worker, 'activate_folder', { folder: join(root, 'absent') }), /introuvable/);
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
+});
+
+// Review I-2: a knowledge-add embeds its file before it writes knowledge/: a move asked meanwhile would race it.
+test('worker: a move asked while a knowledge-add runs is refused, nothing moved; accepted once it ended', { timeout: 120_000 }, async t => {
+  const { root, home, worker } = await setup(t);
+  const filePath = join(root, 'note.md');
+  await writeFile(filePath, '# Note\n\nUn paragraphe à retenir pour la base de connaissances.\n');
+  const newDir = join(root, 'deplace');
+  const adding = callWorker(worker, 'knowledge-add', { filePath });
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir }), {
+    message: 'Un fichier est en cours d’ajout à la base de connaissances : attends la fin avant de déplacer le dossier de données.',
+  });
+  assert.equal(existsSync(newDir), false, 'nothing moved');
+  await adding;
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+  assert.ok(existsSync(join(newDir, 'knowledge')), 'the knowledge moved with the data');
+  assert.deepEqual(readdirSync(home), ['redirect.json']);
 });
 
 test('worker: while the data home moves, a write into it is refused with the « en cours » words', { timeout: 120_000 }, async t => {

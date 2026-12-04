@@ -231,6 +231,27 @@ test('3b. cuda-pack-status names the running install and its progress: a view op
   assert.equal(after.state, 'absent');
 });
 
+// Catalogue leftovers review I-2: the install writes <home>/cuda-pack for minutes after its op answered; a move of the
+// data home asked meanwhile is refused before anything moves, and accepted once the install has ended.
+test('3c. a data-folder move asked during a CUDA pack install is refused; accepted once it is cancelled', { timeout: 120000 }, async t => {
+  const f = await fixture(t);
+  const server = await startFakePackServer(f.packDir, { stallAfter: 100 });
+  t.after(() => server.close());
+  const worker = start(t, f.home, { cudaPackManifest: f.manifestPath, cudaPackBaseUrl: server.url });
+  const ended = new Promise<any>(resolve => worker.on('message', (message: any) => {
+    if (message?.type === 'event' && message.event === 'cuda-pack' && message.state !== 'progress') resolve(message);
+  }));
+  const { installId } = await callWorker(worker, 'cuda-pack-install');
+  const newDir = join(f.root, 'deplace');
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir }), {
+    message: 'L’installation du pack CUDA est en cours : attends sa fin (ou annule-la) avant de déplacer le dossier de données.',
+  });
+  await assert.rejects(readFile(join(newDir, 'redirect.json')), { code: 'ENOENT' });
+  assert.deepEqual(await callWorker(worker, 'cuda-pack-cancel', { installId }), { cancelled: true });
+  assert.equal((await ended).state, 'cancelled');
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+});
+
 test('4. installing or uninstalling during a turn is refused with CUDA_PACK_TURN_BUSY', { timeout: 180000 }, async t => {
   const f = await fixture(t);
   const server = await startFakePackServer(f.packDir);

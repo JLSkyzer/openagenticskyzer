@@ -182,6 +182,11 @@ let dataHomeMoved = false;
 let foldersAtMove = [];
 const MIGRATION_RUNNING = 'Un déplacement du dossier de données est déjà en cours : attends qu’il se termine.';
 const MIGRATION_BUSY = 'Un message ou une compaction est en cours : attends la fin (ou arrête-le) avant de déplacer le dossier de données.';
+// Two long writes into the data home that run past their op's reply or entry (review I-2): the move waits for neither,
+// so it is refused while one runs, before anything moves.
+const MIGRATION_CUDA_BUSY = 'L’installation du pack CUDA est en cours : attends sa fin (ou annule-la) avant de déplacer le dossier de données.';
+const MIGRATION_KNOWLEDGE_BUSY = 'Un fichier est en cours d’ajout à la base de connaissances : attends la fin avant de déplacer le dossier de données.';
+let knowledgeAdds = 0;
 // TEST SEAM: workerData.testCrossDriveMove (never passed by main.cjs, tests/test-seam.test.mts): every entry moves as
 // across drives (copy, check, remove the source), on the tests' one drive.
 const testCrossDriveMove = workerData?.testCrossDriveMove === true;
@@ -205,7 +210,7 @@ function dataHomeRefusal() {
 // allowed, writing nothing into the home after a move: activate_folder (opens without recording, foldersAtMove) and
 // estimates (estimateCache frozen); what is written in the project itself (history, branches, export, init-project)
 // goes on. The catalogue and the turn log are closed by the move itself; send and compact have their own refusal
-// (dataHomeRefusal).
+// (dataHomeRefusal); a move is refused while a CUDA pack install or a knowledge-add runs (MIGRATION_CUDA_BUSY…).
 const HOME_WRITE_OPS = new Set([
   'save_settings', 'save-global-settings', 'reset-global-settings', // config.json (save_settings without a folder)
   'save-project-settings',            // the project's config is in the project, its approval in trusted-projects.json
@@ -1339,6 +1344,8 @@ async function handle(message) {
       // A turn or a compaction (or a send past its checks) holds the engine, whose .gguf may lie in the data home, and
       // writes there: refused before anything moves, synchronously with the reservation below.
       if (moving && (active.size > 0 || pendingSends > 0)) throw new Error(MIGRATION_BUSY);
+      if (moving && cudaInstall) throw new Error(MIGRATION_CUDA_BUSY);
+      if (moving && knowledgeAdds > 0) throw new Error(MIGRATION_KNOWLEDGE_BUSY);
       migrating = true;
       try {
         // Test seam (workerData.testReplacement, never passed by main.cjs): holds the move, standing for a long copy a
@@ -1428,7 +1435,11 @@ async function handle(message) {
     if (op === 'list_folders') result = dataHomeMoved ? foldersAtMove : await folders.list();
     if (op === 'index-status') result = indexStatus.get(resolve(String(payload.folder))) ?? { state: 'idle' };
     if (op === 'knowledge-list') result = await listKnowledgeSources(dataHome);
-    if (op === 'knowledge-add') result = await addFileToKnowledge(payload.filePath, dataHome);
+    if (op === 'knowledge-add') {
+      // Counted from the op's entry, with no await before it: a move asked meanwhile is refused (MIGRATION_KNOWLEDGE_BUSY).
+      knowledgeAdds++;
+      try { result = await addFileToKnowledge(payload.filePath, dataHome); } finally { knowledgeAdds--; }
+    }
     if (op === 'knowledge-remove') result = await removeKnowledgeSource(payload.source, dataHome);
     if (op === 'activate_folder') {
       // `folder`: the canonical path the history stores (core/folders.mts) — the Sidebar activates every opened folder

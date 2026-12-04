@@ -2,6 +2,8 @@
 // keeps what the user TYPED and the files aside (`attachments`), and the model-ready form is built only when the
 // provider is called (request-context.mts: in full for the turn in progress, as a `[pièce jointe : <nom>]` line
 // for an earlier one) — so their text is never pasted into a bubble, an export or a summary.
+import { notSeen, reportFor, wireReport, type PerceptionReport } from './perception-report.mts';
+
 export interface Attachment {
   name: string;
   content_type: 'text' | 'pdf' | 'csv' | 'image';
@@ -45,16 +47,21 @@ export function validateAttachments(input: unknown): Attachment[] {
 type Part ={ type: 'image_url'; image_url: { url: string } } | { type: 'text'; text: string };
 
 /**
- * A plain string when there is no image, else OpenAI's multimodal list: the images first, then ONE text part.
- * Every non-image file becomes a "--- name ---" block placed before the text (blocks joined by a blank line).
+ * A plain string when no image is sent as such, else OpenAI's multimodal list: the images first, then ONE text part.
+ * Every non-image file becomes a "--- name ---" block placed before the text (blocks joined by a blank line). An image
+ * with a perception report (`reports`) is not sent: its block — the report, or « not seen » when it failed — takes its
+ * place among the text blocks, in the files' order.
  */
-export function buildMessageContent(text: string, files: readonly Attachment[]): string | Part[] {
+export function buildMessageContent(text: string, files: readonly Attachment[], reports?: readonly PerceptionReport[]): string | Part[] {
   if (files.length === 0) return text;
   const imageParts: Part[] = [];
   const textParts: string[] = [];
+  let image = 0;
   for (const file of files) {
-    if (file.content_type === 'image') imageParts.push({ type: 'image_url', image_url: { url: file.content } });
-    else textParts.push(`--- ${file.name} ---\n${file.content}\n---`);
+    if (file.content_type !== 'image') { textParts.push(`--- ${file.name} ---\n${file.content}\n---`); continue; }
+    const report = reportFor(reports, image++);
+    if (!report) imageParts.push({ type: 'image_url', image_url: { url: file.content } });
+    else textParts.push(report.status === 'ok' ? wireReport(report) : notSeen(file.name, report.text));
   }
   const fullText = textParts.length ? textParts.join('\n\n') + (text ? `\n\n${text}` : '') : text;
   return imageParts.length ? [...imageParts, { type: 'text', text: fullText }] : fullText;
@@ -63,12 +70,13 @@ export function buildMessageContent(text: string, files: readonly Attachment[]):
 interface Wire { role: string; content: unknown; [key: string]: unknown }
 
 /**
- * The message as the model must receive it. A user message with attachments is expanded; the `attachments` field
- * itself is never sent (an unknown key can be refused by a provider). Everything else passes through untouched,
- * and the stored message is never modified.
+ * The message as the model must receive it. A user message with attachments is expanded, its perception reports in
+ * place of their images; the `attachments` and `perception` fields themselves are never sent (an unknown key can be
+ * refused by a provider). Everything else passes through untouched, and the stored message is never modified.
  */
 export function toWireMessage<T extends Wire>(message: T): Wire {
-  if ((message.role !== 'user' && message.role !== 'human') || !Array.isArray(message.attachments)) return message;
-  const { attachments, ...rest } = message;
-  return (attachments.length === 0 ? rest : { ...rest, content: buildMessageContent(String(message.content ?? ''), attachments as Attachment[]) }) as unknown as Wire;
+  if ((message.role !== 'user' && message.role !== 'human') || !(Array.isArray(message.attachments) || 'perception' in message)) return message;
+  const { attachments, perception, ...rest } = message;
+  if (!Array.isArray(attachments) || attachments.length === 0) return rest as unknown as Wire;
+  return { ...rest, content: buildMessageContent(String(message.content ?? ''), attachments as Attachment[], perception as PerceptionReport[] | undefined) } as unknown as Wire;
 }

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMessageContent, toWireMessage, validateAttachments, type Attachment } from '../core/attachments.mts';
+import { notSeen, wireReport, type PerceptionReport } from '../core/perception-report.mts';
 
 // Expected values below come from the REAL Python `build_message_content` (file_processor.py), run on the same inputs.
 const text: Attachment = { name: 'a.txt', content_type: 'text', content: 'AAA', size_kb: 1 };
@@ -77,4 +78,41 @@ test('validateAttachments bounds the count and the total size', () => {
 
 test('toWireMessage also reads a legacy "human" user message', () => {
   assert.deepEqual(toWireMessage({ role: 'human', content: 'q', attachments: [text] }), { role: 'human', content: '--- a.txt ---\nAAA\n---\n\nq' });
+});
+
+// Perception reports (core/perception-report.mts). `source.index` counts the message's IMAGES, from 0.
+const report = (index: number, said: string, status: 'ok' | 'failed' = 'ok'): PerceptionReport => ({
+  source: { kind: 'attachment', index, name: `${index}.png`, sha256: 'ab' }, model: { id: 'm', name: 'M' }, question: 'q', status, text: said, durationMs: 12,
+});
+const photo = (name: string): Attachment => ({ ...image, name });
+
+test('the current turn sends the report in place of the image, files and typed text kept in order', () => {
+  const first = report(0, 'un');
+  const second = report(1, 'deux');
+  const message = { role: 'user', content: 'décris', attachments: [photo('0.png'), text, photo('1.png')], perception: [second, first] };
+  const before = structuredClone(message);
+  assert.deepEqual(toWireMessage(message), { role: 'user', content: `${wireReport(first)}\n\n--- a.txt ---\nAAA\n---\n\n${wireReport(second)}\n\ndécris` }, 'a string, and neither field is sent');
+  assert.deepEqual(message, before, 'the stored message is not modified');
+  assert.equal(buildMessageContent('', [photo('0.png')], [first]), wireReport(first));
+});
+
+test('an image without a report stays an image part, beside the reports of the others', () => {
+  const second = report(1, 'deux');
+  assert.deepEqual(buildMessageContent('q', [photo('0.png'), photo('1.png'), text], [second]),
+    [imagePart, { type: 'text', text: `${wireReport(second)}\n\n--- a.txt ---\nAAA\n---\n\nq` }]);
+});
+
+test('a failed report sends notSeen with its reason, and no image part', () => {
+  const failed = report(0, 'image illisible ou format non pris en charge', 'failed');
+  assert.deepEqual(toWireMessage({ role: 'user', content: 'q', attachments: [photo('p.png')], perception: [failed] }),
+    { role: 'user', content: `${notSeen('p.png', failed.text)}\n\nq` });
+});
+
+test('a message without perception is sent exactly as before', () => {
+  // The two cases of worker-attachments.test.mts: a text file, and an image.
+  assert.deepEqual(toWireMessage({ role: 'user', content: 'résume', attachments: [text] }), { role: 'user', content: '--- a.txt ---\nAAA\n---\n\nrésume' });
+  const expected = { role: 'user', content: [imagePart, { type: 'text', text: 'décris' }] };
+  assert.deepEqual(toWireMessage({ role: 'user', content: 'décris', attachments: [image] }), expected);
+  assert.deepEqual(toWireMessage({ role: 'user', content: 'décris', attachments: [image], perception: 'abîmé' }), expected, 'a damaged saved value changes nothing and is not sent');
+  assert.deepEqual(toWireMessage({ role: 'user', content: 'q', perception: [report(0, 't')] }), { role: 'user', content: 'q' }, 'the field never leaves, even without a file');
 });

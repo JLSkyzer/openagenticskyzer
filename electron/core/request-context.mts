@@ -2,6 +2,7 @@
 // saved and displayed conversation never changes; only the request does.
 import { toWireMessage, type Attachment } from './attachments.mts';
 import { characters, tokensFor } from './context-budget.mts';
+import { earlierReport, reportFor } from './perception-report.mts';
 import type { ChatMessage, ToolSchema } from './model-types.mts';
 
 export const CONTEXT_FULL = 'Contexte plein : compacte ou efface la conversation';
@@ -16,10 +17,16 @@ function currentTurnStart(messages: readonly ChatMessage[]): number {
   return -1;
 }
 
-/** An earlier user message: what was typed, each of its files reduced to one `[pièce jointe : <nom>]` line. */
-function withPlaceholders(message: ChatMessage): string {
+/** An earlier user message: what was typed, each of its files reduced to one `[pièce jointe : <nom>]` line — or, for
+ * an image with a perception report that succeeded and `reports` set, to that line with the report shortened. */
+function withPlaceholders(message: ChatMessage, reports: boolean): string {
   const files = Array.isArray(message.attachments) ? (message.attachments as Attachment[]) : [];
-  return [...files.map(file => `[pièce jointe : ${file.name}]`), textOf(message.content)].filter(Boolean).join('\n');
+  let image = 0;
+  const lines = files.map(file => {
+    const report = file.content_type === 'image' ? reportFor(message.perception, image++) : null;
+    return reports && report?.status === 'ok' ? earlierReport(file.name, report) : `[pièce jointe : ${file.name}]`;
+  });
+  return [...lines, textOf(message.content)].filter(Boolean).join('\n');
 }
 
 function isJsonObject(text: string): boolean {
@@ -55,23 +62,35 @@ function wireAssistant(message: ChatMessage): ChatMessage {
   return sent;
 }
 
+/** A request, and for each of its messages that holds earlier perception reports — keyed by its index in `messages` —
+ * the form without them, for when context runs short (fitToBudget). */
+export interface RequestPlan { messages: ChatMessage[]; plainer: ReadonlyMap<number, ChatMessage> }
+
 /**
  * The messages to send (system message excluded). Earlier turns — before the last user message — keep only
  * the user messages and the TEXT of the assistant ones (tool calls, tool results and text-less assistant
- * messages are dropped, as Python sent them); the turn in progress is sent whole, its attachments expanded,
- * unreadable call arguments replaced by `{}`, its tool results reduced to the OpenAI fields and its assistant messages
- * stripped of their reasoning and timing (in the request only: the saved transcript keeps everything).
+ * messages are dropped, as Python sent them), an image's perception report shortened beside its file name; the turn in
+ * progress is sent whole, its attachments expanded, unreadable call arguments replaced by `{}`, its tool results
+ * reduced to the OpenAI fields and its assistant messages stripped of their reasoning and timing (in the request only:
+ * the saved transcript keeps everything).
  */
-export function requestMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+export function requestPlan(messages: readonly ChatMessage[]): RequestPlan {
   const start = Math.max(0, currentTurnStart(messages));
   const earlier: ChatMessage[] = [];
+  const plainer = new Map<number, ChatMessage>();
   for (const message of messages.slice(0, start)) {
-    if (isUser(message)) earlier.push({ role: 'user', content: withPlaceholders(message) });
-    else if (isAssistant(message) && textOf(message.content).trim()) earlier.push({ role: 'assistant', content: textOf(message.content) });
+    if (isUser(message)) {
+      const content = withPlaceholders(message, true);
+      const bare = withPlaceholders(message, false);
+      if (bare !== content) plainer.set(earlier.length, { role: 'user', content: bare });
+      earlier.push({ role: 'user', content });
+    } else if (isAssistant(message) && textOf(message.content).trim()) earlier.push({ role: 'assistant', content: textOf(message.content) });
   }
   const current = messages.slice(start).map(message => wireAssistant(wireToolResult(withSendableArguments(toWireMessage(message as never) as unknown as ChatMessage))));
-  return [...earlier, ...current];
+  return { messages: [...earlier, ...current], plainer };
 }
+
+export const requestMessages = (messages: readonly ChatMessage[]): ChatMessage[] => requestPlan(messages).messages;
 
 function messageCharacters(message: ChatMessage): number {
   let total = 0;
@@ -94,14 +113,19 @@ export function estimateRequestTokens(system: string, tools: readonly ToolSchema
 }
 
 /**
- * `messages` (from requestMessages) fitted into `budgetTokens`: the oldest tool results OF THE TURN IN PROGRESS
- * are replaced, one by one, by a short notice until the request fits. Earlier turns are never cut here: if
+ * `messages` (from requestPlan) fitted into `budgetTokens`, one replacement at a time until the request fits: first
+ * the earlier messages holding perception reports take their `plainer` form, the oldest first; then the oldest tool
+ * results OF THE TURN IN PROGRESS are replaced by a short notice. Nothing else of the earlier turns is cut here: if
  * the request still does not fit, nothing is sent (CONTEXT_FULL). The input array is not modified.
  */
-export function fitToBudget(messages: readonly ChatMessage[], options: { system: string; tools: readonly ToolSchema[]; budgetTokens: number }): ChatMessage[] {
+export function fitToBudget(messages: readonly ChatMessage[], options: { system: string; tools: readonly ToolSchema[]; budgetTokens: number; plainer?: ReadonlyMap<number, ChatMessage> }): ChatMessage[] {
   const fitted = messages.slice();
   const fits = () => estimateRequestTokens(options.system, options.tools, fitted) <= options.budgetTokens;
   if (fits()) return fitted;
+  for (const [index, bare] of [...options.plainer ?? []].sort(([a], [b]) => a - b)) {
+    fitted[index] = bare;
+    if (fits()) return fitted;
+  }
   const start = Math.max(0, currentTurnStart(fitted));
   const names = new Map<string, string>();
   for (const message of fitted.slice(start)) for (const call of message.tool_calls ?? []) names.set(call.id, call.function.name);

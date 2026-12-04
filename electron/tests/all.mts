@@ -149,3 +149,4 @@ import './perception-downloads.test.mts';
 import './perception-store.test.mts';
 import './perception-server.test.mts';
 import './perception-orphans.test.mts';
+import './perception-report.test.mts';

@@ -205,3 +205,25 @@ test('runAgent forwards the provider\'s reasoning and stats as thinking and stat
   assert.equal(result[1].reasoning, 'avantpensée');
   assert.equal(result[1].reasoningMs, 7);
 });
+
+test('runAgent hands fitToBudget the plainer forms: an old perception report gives way instead of CONTEXT_FULL', async () => {
+  const { runAgent } = await import('../core/agent.mts');
+  const { estimateRequestTokens, requestPlan } = await import('../core/request-context.mts');
+  const messages: any[] = [
+    { role: 'user', content: 'regarde', attachments: [{ name: 'p.png', content_type: 'image', content: 'data:image/png;base64,QQ==', size_kb: 1 }],
+      perception: [{ source: { kind: 'attachment', index: 0, name: 'p.png', sha256: 'ab' }, model: { id: 'm', name: 'M' }, question: 'q', status: 'ok', text: 'r'.repeat(600), durationMs: 1 }] },
+    { role: 'assistant', content: 'vu' },
+    { role: 'user', content: 'suite' },
+  ];
+  const seen: any[] = [];
+  const provider = {
+    complete: async (options: any) => { seen.push(options.messages); return { role: 'assistant' as const, content: 'ok' }; },
+    contextWindow: async () => 16384,
+    outputCap: () => undefined,
+  };
+  const contextWindow = estimateRequestTokens('i', [], requestPlan(messages).messages) - 50;
+  const result = await runAgent({ provider, messages, instructions: 'i', tools: [], contextWindow,
+    settings: { mode: 'auto', permission_mode: 'auto' }, confirm: async () => true });
+  assert.equal(seen[0][1].content, '[pièce jointe : p.png]\nregarde');
+  assert.deepEqual(result[0], messages[0], 'the saved message keeps its report');
+});

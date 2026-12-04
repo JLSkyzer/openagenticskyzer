@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { requestMessages, fitToBudget, closeDanglingCalls, estimateRequestTokens, CONTEXT_FULL } = await import('../core/request-context.mts');
+const { requestMessages, requestPlan, fitToBudget, closeDanglingCalls, estimateRequestTokens, CONTEXT_FULL } = await import('../core/request-context.mts');
+const { earlierReport } = await import('../core/perception-report.mts');
 const budget = await import('../core/context-budget.mts');
 const { contextBudget, characters, tokensFor, effectiveWindow, MIN_LOCAL_CONTEXT } = budget;
 
@@ -127,6 +128,77 @@ test('a tool result goes out as role, tool_call_id and content only: its saved n
   assert.deepEqual(sent.at(-1), result('c1', 'lu'));
   assert.equal(sent.some(message => 'category' in message || (message.role === 'tool' && 'name' in message)), false);
   assert.deepEqual(stored, before, 'the saved messages are untouched');
+});
+
+const IMAGE = { name: 'p.png', content_type: 'image', content: 'data:image/png;base64,QQ==', size_kb: 1 };
+const report = (index: number, text: string, status: 'ok' | 'failed' = 'ok') => ({
+  source: { kind: 'attachment' as const, index, name: 'p.png', sha256: 'ab' }, model: { id: 'm', name: 'M' }, question: 'q', status, text, durationMs: 12,
+});
+
+test('an earlier turn keeps the report shortened to 600 characters beside the file name, never the image', () => {
+  const long = report(0, 'z'.repeat(900));
+  const stored: any[] = [
+    { role: 'assistant', content: 'bonjour' },
+    { role: 'user', content: 'regarde', attachments: [TEXT, IMAGE, { ...IMAGE, name: 'q.png' }], perception: [long, report(1, 'raté', 'failed')] },
+    { role: 'assistant', content: 'vu' },
+    { role: 'user', content: 'suite' },
+  ];
+  const before = structuredClone(stored);
+  const plan = requestPlan(stored);
+  assert.deepEqual(plan.messages[1], { role: 'user', content: `[pièce jointe : notes.txt]\n${earlierReport('p.png', long)}\n[pièce jointe : q.png]\nregarde` });
+  assert.ok((plan.messages[1].content as string).includes(`« ${'z'.repeat(600)}… »`));
+  assert.equal(JSON.stringify(plan.messages).includes('base64'), false);
+  assert.deepEqual([...plan.plainer], [[1, { role: 'user', content: '[pièce jointe : notes.txt]\n[pièce jointe : p.png]\n[pièce jointe : q.png]\nregarde' }]], 'only the message holding a report, at its index in the request');
+  assert.deepEqual(requestMessages(stored), plan.messages);
+  assert.deepEqual(stored, before);
+  const without: any[] = [{ role: 'user', content: 'regarde', attachments: [IMAGE] }, { role: 'user', content: 'suite' }];
+  assert.deepEqual(requestPlan(without).messages[0], { role: 'user', content: '[pièce jointe : p.png]\nregarde' }, 'no report: as before');
+  assert.equal(requestPlan(without).plainer.size, 0);
+});
+
+test('with many earlier reports and a budget just too small, the oldest reports become name lines first and the request fits without CONTEXT_FULL', () => {
+  const stored: any[] = [];
+  for (let turn = 0; turn < 8; turn++) {
+    stored.push({ role: 'user', content: `q${turn}`, attachments: [IMAGE], perception: [report(0, 'r'.repeat(600))] }, { role: 'assistant', content: 'ok' });
+  }
+  stored.push({ role: 'user', content: 'suite' });
+  const plan = requestPlan(stored);
+  const full = estimateRequestTokens('', [], plan.messages);
+  const budgetTokens = full - 200;
+  assert.throws(() => fitToBudget(plan.messages, { system: '', tools: [], budgetTokens }), { message: CONTEXT_FULL }, 'without the plainer forms it would not fit');
+  const before = structuredClone(plan.messages);
+  const fitted = fitToBudget(plan.messages, { system: '', tools: [], budgetTokens, plainer: plan.plainer });
+  assert.ok(estimateRequestTokens('', [], fitted) <= budgetTokens);
+  assert.deepEqual(fitted.flatMap((message, index) => message === plan.plainer.get(index) ? [index] : []), [0, 2], 'the oldest first, and no more than needed');
+  assert.equal(fitted[0].content, '[pièce jointe : p.png]\nq0');
+  assert.deepEqual(plan.messages, before, 'the input array is not modified');
+  const reversed = new Map([...plan.plainer].reverse());
+  assert.deepEqual(fitToBudget(plan.messages, { system: '', tools: [], budgetTokens, plainer: reversed }), fitted, 'the order is the messages’, not the map’s');
+  assert.deepEqual(fitToBudget(plan.messages, { system: '', tools: [], budgetTokens: full, plainer: plan.plainer }), plan.messages, 'within budget: every report stays');
+  assert.throws(() => fitToBudget(plan.messages, { system: '', tools: [], budgetTokens: 10, plainer: plan.plainer }), { message: CONTEXT_FULL });
+});
+
+test('plainer is applied before any tool result of the current turn is cut', () => {
+  const stored: any[] = [
+    { role: 'user', content: 'q', attachments: [IMAGE], perception: [report(0, 'r'.repeat(600))] },
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: 'lis' },
+    callMessage('c1', 'read_file', '{}'),
+    result('c1', 'a'.repeat(1000)),
+  ];
+  const plan = requestPlan(stored);
+  const full = estimateRequestTokens('', [], plan.messages);
+  const first = fitToBudget(plan.messages, { system: '', tools: [], budgetTokens: full - 50, plainer: plan.plainer });
+  assert.equal(first[0].content, '[pièce jointe : p.png]\nq');
+  assert.equal(first[4].content, 'a'.repeat(1000), 'the tool result is kept while a report can give way');
+  const both = fitToBudget(plan.messages, { system: '', tools: [], budgetTokens: full - 250, plainer: plan.plainer });
+  assert.equal(both[0].content, '[pièce jointe : p.png]\nq');
+  assert.equal(both[4].content, '[sortie de read_file retirée pour tenir dans le contexte : 1000 caractères]');
+});
+
+test('a tool result saved with a report goes out without the field', () => {
+  const stored: any[] = [{ role: 'user', content: 'q' }, { ...result('c', 'sortie'), perception: report(0, 't') }];
+  assert.deepEqual(requestMessages(stored)[1], result('c', 'sortie'));
 });
 
 test('reasoning, reasoningMs and timing are never sent: not in the current turn, not in earlier turns', () => {

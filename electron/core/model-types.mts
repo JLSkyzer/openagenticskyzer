@@ -12,6 +12,9 @@ export interface ChatMessage {
   // A user message's files, kept beside what was typed (see attachments.mts). Never sent as such: they are
   // expanded into `content` (toWireMessage) just before the model is called.
   attachments?: unknown[];
+  // What a perception model reported of a user message's images (core/perception-report.mts), saved beside them: read
+  // defensively, and never sent as such either.
+  perception?: unknown;
   // Set on a reply the output limit cut (finish_reason "length", or the local engine's stopReason "maxTokens").
   // agent.mts turns it into a visible notice; the flag itself is never stored nor sent back to a model.
   truncated?: boolean;

@@ -113,10 +113,15 @@ export function toGgufFunctions(tools: readonly ToolSchema[], compact: boolean =
 function textOf(content: ChatMessage['content']): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
-  // A local GGUF text model cannot see an attached image: noted plainly instead of silently vanishing.
+  // A local GGUF text model cannot see an attached image: it is told so, and not to make the content up. An image
+  // with a perception report never gets here as an image part (attachments.mts).
   const images = content.filter((part): part is { type: 'image_url' } => (part as { type?: string })?.type === 'image_url').length;
   const text = content.filter((part): part is { type: 'text'; text: string } => (part as { type?: string })?.type === 'text').map(part => part.text).join('\n\n');
-  return images ? `[${images} image${images > 1 ? 's' : ''} ignorée${images > 1 ? 's' : ''} — non prise en charge par un modèle local]\n\n${text}` : text;
+  if (!images) return text;
+  const unseen = images > 1
+    ? `[${images} images jointes que tu n’as pas vues : la perception n’est pas active. Ne décris pas leur contenu.]`
+    : '[1 image jointe que tu n’as pas vue : la perception n’est pas active. Ne décris pas son contenu.]';
+  return `${unseen}\n\n${text}`;
 }
 const isUser = (role: string) => role === 'user' || role === 'human';
 const isAssistant = (role: string) => role === 'assistant' || role === 'ai';

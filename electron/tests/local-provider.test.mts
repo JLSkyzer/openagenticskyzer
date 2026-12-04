@@ -140,7 +140,13 @@ test('historyFromMessages: attached images are dropped with a clear note — a l
     role: 'user',
     content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,QQ==' } }, { type: 'text', text: 'décris' }],
   }]);
-  assert.deepEqual(history, [{ type: 'user', text: '[1 image ignorée — non prise en charge par un modèle local]\n\ndécris' }]);
+  assert.deepEqual(history, [{ type: 'user', text: '[1 image jointe que tu n’as pas vue : la perception n’est pas active. Ne décris pas son contenu.]\n\ndécris' }]);
+});
+
+test('historyFromMessages: several unseen images are announced in the plural', () => {
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,QQ==' } };
+  const history = historyFromMessages([{ role: 'user', content: [image, image, { type: 'text', text: 'compare' }] }]);
+  assert.deepEqual(history, [{ type: 'user', text: '[2 images jointes que tu n’as pas vues : la perception n’est pas active. Ne décris pas leur contenu.]\n\ncompare' }]);
 });
 
 test('responseToMessage: plain text, no function calls — the shape a real ChatProvider returns for a normal reply', () => {

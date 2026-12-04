@@ -95,6 +95,7 @@
       "artifact-protocol.cjs",
       "tray-icon.cjs",
       "updater.cjs",
+      "image-convert.cjs",
       "worker.mjs",
       "core/**/*",
       "renderer-dist/**/*",

@@ -22,7 +22,7 @@ async function walk(dir: string, extensions: RegExp): Promise<string[]> {
 async function productionSources(): Promise<Map<string, string>> {
   const files = [
     ...await walk(join(electron, 'core'), /\.(mts|cjs|ts)$/),
-    ...['worker.mjs', 'main.cjs', 'preload.cjs', 'artifact-protocol.cjs', 'tray-icon.cjs', 'updater.cjs'].map(name => join(electron, name)),
+    ...['worker.mjs', 'main.cjs', 'preload.cjs', 'artifact-protocol.cjs', 'tray-icon.cjs', 'updater.cjs', 'image-convert.cjs'].map(name => join(electron, name)),
     ...await walk(join(electron, 'renderer-src', 'src'), /\.(ts|tsx)$/),
   ];
   const sources = new Map<string, string>();

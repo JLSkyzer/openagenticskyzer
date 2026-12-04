@@ -9,6 +9,8 @@ const { buildDiamondIconPng, trayMenuTemplate } = require('./tray-icon.cjs');
 const { createUpdater, createInstallNow, canInstallNow, NOT_READY } = require('./updater.cjs');
 const { resolveHomes } = require('./core/data-home.cjs');
 const { realLogDir } = require('./core/log-dir.cjs');
+const { killRecordedServers } = require('./core/perception-orphans.cjs');
+const { handleImageConvert, convertWebpToPng, closeImageConversions, ConvertError } = require('./image-convert.cjs');
 
 // What "artifact-put" (below) fills and the oa-artifact: protocol serves — see artifact-protocol.cjs.
 const artifacts = artifactProtocol.createArtifactStore();
@@ -185,10 +187,58 @@ async function prepareGpuBackend(dataHome, env = process.env) {
   return { gpuBackend, runtimeDir };
 }
 
+/**
+ * A worker's { type: 'image-convert' } request (worker.mjs::convertImage: a WebP for perception) is main's own: handled
+ * and answered to the worker that asked, never relayed to the page. null for any other message. While the app quits,
+ * it is refused without opening a window. `convert` and `quitting` are parameters for tests only.
+ */
+function interceptImageConvert(message, worker, { convert = convertWebpToPng, quitting = appQuitting } = {}) {
+  if (message?.type !== 'image-convert') return null;
+  const run = quitting ? () => Promise.reject(new ConvertError('conversion de l’image WebP impossible : l’app se ferme')) : convert;
+  return handleImageConvert(message, run, answer => worker.postMessage(answer));
+}
+
+/**
+ * Kills the perception servers the worker recorded in <dataHome>/perception/servers/ and could not stop itself, only
+ * those still ours (core/perception-orphans.cjs). `dataHome` may be a promise. Logged, never rejects. Asynchronous:
+ * each identity check may take up to 10 s. `options` (describe, kill) is for tests only.
+ */
+async function killPerceptionServers(dataHome, options) {
+  try {
+    const home = await dataHome;
+    if (typeof home !== 'string' || !home) throw new Error('dossier de données inconnu');
+    for (const { result } of await killRecordedServers(path.join(home, 'perception', 'servers'), options)) {
+      console.info(`[perception] serveur de perception laissé par le moteur arrêté : ${result}`);
+    }
+  } catch (error) {
+    console.error(`[perception] serveurs de perception non vérifiés : ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+/** A worker's thread has ended. Unless a newer worker owns what is pending (and the servers recorded since): its pending
+ * requests are refused, and the perception servers it left are killed, behind — nothing waits for it. */
+function handleWorkerExit({ superseded, dataHome, options }) {
+  if (superseded) return undefined;
+  for (const item of pending.values()) item.reject(new Error('Moteur Node arrêté'));
+  pending.clear();
+  return killPerceptionServers(dataHome, options);
+}
+
+// The data folder of the running worker (a promise), read when it starts as worker.mjs reads it: a later move of the
+// data folder only applies to the next worker, and this one's perception servers stay recorded in this folder.
+let workerDataHome;
+
 function startBackend() {
   noteWorkerStarted(); // a worker that is running again has no stuck predecessor: the next quit takes the normal path
+  const dataHome = resolveMainDataHome();
+  dataHome.catch(() => {}); // reported by killPerceptionServers when it is needed
+  workerDataHome = dataHome;
   backend = new Worker(path.join(__dirname, 'worker.mjs'), workerOptions({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir: __dirname, gpuBackend: gpuStart.gpuBackend, cudaRuntimeDir: gpuStart.runtimeDir }));
+  // An op with no cap (migrate-data-dir) must not wait for a worker that is gone: see 'exit' below.
+  const started = backend;
   backend.on('message', message => {
+    // First: the image bytes of a conversion request never go to the page.
+    if (interceptImageConvert(message, started)) return;
     const done = pending.get(message.id);
     if (done) { pending.delete(message.id); message.ok ? done.resolve(message.result) : done.reject(new Error(message.error)); }
     if (message.type === 'event' && message.event === 'agent' && message.longRunning) notifyLongRun(message);
@@ -196,12 +246,8 @@ function startBackend() {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('backend-message', message);
   });
   backend.on('error', error => { for (const item of pending.values()) item.reject(error); pending.clear(); });
-  // An op with no cap (migrate-data-dir) must not wait for a worker that is gone.
-  const started = backend;
   backend.on('exit', () => {
-    if (backend && backend !== started) return; // a newer worker owns what is pending now
-    for (const item of pending.values()) item.reject(new Error('Moteur Node arrêté'));
-    pending.clear();
+    void handleWorkerExit({ superseded: Boolean(backend && backend !== started), dataHome });
   });
 }
 
@@ -297,15 +343,44 @@ function hideForQuit(window = mainWindow, icon = tray) {
   if (icon && !icon.isDestroyed()) icon.destroy();
 }
 
+// The longest the forced exit waits for the perception servers' clean-up: one identity check (10 s at most,
+// core/perception-orphans.cjs) and its kill. With no server recorded, it takes milliseconds. A server not reached in
+// that time keeps its record, which the next start's worker handles.
+const LAST_RESORT_CLEANUP_CAP_MS = 12_000;
+
+/** The forced exit: `cleanUp`, bounded by `capMs` (it never holds the exit, hung or failed), then `end`. Run once. */
+function createLastResort({ cleanUp, end, capMs = LAST_RESORT_CLEANUP_CAP_MS }) {
+  let running = null;
+  return {
+    started: () => running !== null,
+    run() {
+      running ??= (async () => {
+        let timer;
+        const cap = new Promise(resolve => { timer = setTimeout(resolve, capMs); });
+        try { await Promise.race([new Promise(resolve => resolve(cleanUp())), cap]); }
+        catch (error) { console.error(`[quit] ${error instanceof Error ? error.message : error}`); }
+        finally { clearTimeout(timer); }
+        end();
+      })();
+      return running;
+    },
+  };
+}
+
 /**
  * Only after QUIT_CAP_MS with the worker still inside a native call: ending the process the normal way would end that
- * thread mid-call and crash (0xC0000409), so the process is ended at once by the system (TerminateProcess on Windows),
- * which runs no more code in any thread. The conversations and turn logs were saved before (the worker's first step).
+ * thread mid-call and crash (0xC0000409), so the process is ended by the system (TerminateProcess on Windows), which
+ * runs no more code in any thread. The conversations and turn logs were saved before (the worker's first step). The
+ * stuck worker can no longer be counted on to stop its perception servers: main does it first, bounded (the window and
+ * the tray icon are already gone).
  */
-function lastResortExit() {
-  console.error(`[quit] fin forcée du processus : le moteur était encore dans un appel natif après ${QUIT_CAP_MS} ms`);
-  process.kill(process.pid, 'SIGKILL');
-}
+const lastResort = createLastResort({
+  cleanUp: () => killPerceptionServers(workerDataHome),
+  end: () => {
+    console.error(`[quit] fin forcée du processus : le moteur était encore dans un appel natif après ${QUIT_CAP_MS} ms`);
+    process.kill(process.pid, 'SIGKILL');
+  },
+});
 
 /**
  * The data home, resolved by core/data-home.cjs exactly as worker.mjs resolves it: ~/.openagent followed through its
@@ -521,16 +596,19 @@ if (require.main === module) {
     app.on('before-quit', event => {
       appQuitting = true;
       hideForQuit();
+      closeImageConversions(); // nobody waits for them any more, and their hidden windows must not outlive the quit
+      // The forced exit is finishing its clean-up: a normal quit now would end the stuck thread mid-call (0xC0000409).
+      if (lastResort.started()) { event.preventDefault(); return; }
       if (quitting) return;
       const path = quitPath({ hasWorker: Boolean(backend), stopping: Boolean(stoppingBackend) });
       if (path !== 'wait') {
-        if (path === 'last-resort') { event.preventDefault(); lastResortExit(); }
+        if (path === 'last-resort') { event.preventDefault(); void lastResort.run(); }
         return;
       }
       event.preventDefault();
       quitting = true;
       (backend ? stopBackend() : stoppingBackend).then(
-        outcome => (outcome === 'timeout' ? lastResortExit() : app.quit()),
+        outcome => (outcome === 'timeout' ? lastResort.run() : app.quit()),
         () => app.quit(),
       );
     });
@@ -539,4 +617,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor };
+module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };

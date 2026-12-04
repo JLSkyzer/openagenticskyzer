@@ -395,7 +395,10 @@ test('voir then a tool that asks the user: the perception server stops and the e
   await noServerLeft(paths.record, paths.servers);
 });
 
-test('a WebP attachment is sent for conversion and the server receives the PNG the test answered', { timeout: 90_000 }, async t => {
+// What main may answer a conversion with: a PNG, or a JPEG when the PNG would be too large (image-convert.cjs).
+const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]).toString('base64');
+for (const [kind, answered] of [['PNG', PNG_B64], ['JPEG', JPEG_B64]]) test(`a WebP attachment is sent for conversion and the server receives the ${kind} the test answered, declared as such`, { timeout: 90_000 }, async t => {
+  const expected = `data:image/${kind.toLowerCase()};base64,${answered}`;
   const paths = await roots(t);
   const chat = await chatModel(t);
   const worker = startWorker(t, paths.home, paths.record);
@@ -403,7 +406,7 @@ test('a WebP attachment is sent for conversion and the server receives the PNG t
   worker.on('message', (message: any) => {
     if (message?.type !== 'image-convert') return;
     asked.push(message);
-    worker.postMessage({ type: 'image-converted', id: message.id, ok: true, base64: PNG_B64 });
+    worker.postMessage({ type: 'image-converted', id: message.id, ok: true, base64: answered });
   });
   const webp = { name: 'photo.webp', content_type: 'image', content: `data:image/webp;base64,${WEBP.toString('base64')}`, size_kb: 1 };
   const events = await turn(worker, { folder: paths.folder, text: 'décris', attachments: [webp], testModel: chat.testModel });
@@ -411,7 +414,7 @@ test('a WebP attachment is sent for conversion and the server receives the PNG t
   assert.equal(asked.length, 1);
   assert.equal(asked[0].base64, WEBP.toString('base64'));
   const request = (await fakeRecord(paths.record)).find(line => line.kind === 'request');
-  assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: PNG_URI.length, head: PNG_URI.slice(0, 16) });
+  assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: expected.length, head: expected.slice(0, 16) });
   const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.equal(user.perception[0].status, 'ok');
   assert.equal(user.perception[0].source.name, 'photo.webp');

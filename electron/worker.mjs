@@ -867,14 +867,15 @@ async function estimateModel(payload) {
 }
 
 // ── Perception in a turn (core/perception.mts) ─────────────────────────────────────────────────────────────────────
-// The pinned program cannot read WebP: main converts it to PNG (image-convert.cjs). A request { type: 'image-convert',
-// id, base64 } goes to the parent, whose { type: 'image-converted', id, ok, base64?, error? } is taken before `handle`
-// (parentPort listener below). Bounded: past IMAGE_CONVERT_MS, or on any refusal, the conversion has failed.
+// The pinned program cannot read WebP: main converts it to PNG, or to JPEG when the PNG would be too large
+// (image-convert.cjs); the answer's type is read from its bytes. A request { type: 'image-convert', id, base64 } goes to
+// the parent, whose { type: 'image-converted', id, ok, base64?, error? } is taken before `handle` (parentPort listener
+// below). Bounded: past IMAGE_CONVERT_MS, or on any refusal, the conversion has failed.
 const IMAGE_CONVERT_MS = 20_000;
 const IMAGE_CONVERT_FAILED = 'conversion de l’image impossible';
 const pendingConversions = new Map();
 function convertImage(image, signal) {
-  return new Promise((resolvePng, reject) => {
+  return new Promise((resolveImage, reject) => {
     if (signal?.aborted) { reject(signal.reason); return; }
     const id = randomUUID();
     let timer;
@@ -883,7 +884,7 @@ function convertImage(image, signal) {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       pendingConversions.delete(id);
-      if (error) reject(error); else resolvePng(imageFromBytes(image.name, bytes));
+      if (error) reject(error); else resolveImage(imageFromBytes(image.name, bytes));
     }
     timer = setTimeout(() => settle(new Error(IMAGE_CONVERT_FAILED)), IMAGE_CONVERT_MS);
     signal?.addEventListener('abort', onAbort, { once: true });

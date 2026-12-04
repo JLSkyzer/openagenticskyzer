@@ -181,7 +181,7 @@ export interface SessionDeps {
   chatLoaded(): boolean;
   memory(): Promise<{ vramFree: number | null; ramFree: number }>;
   holdFreedEngine(signal: AbortSignal): Promise<Release>;
-  /** WebP → PNG */
+  /** WebP → PNG, or JPEG when the PNG would be over MAX_IMAGE_BYTES (image-convert.cjs) */
   convert(image: PerceptionImage, signal: AbortSignal): Promise<PerceptionImage>;
   /** `extra.index` counts from 1 among the images actually sent, `extra.count` is their number. */
   phase(name: 'perception-preparing' | 'perception-loading' | 'perception-analyzing', extra?: { index: number; count: number }): void;
@@ -338,13 +338,14 @@ export class PerceptionSession {
     return { source, model: { id: this.#model.id, name: this.#model.name }, question, status: 'failed', text, durationMs };
   }
 
-  /** The image as it will be sent, or null when it cannot be: checked, a WebP converted to PNG (and checked again). */
+  /** The image as it will be sent, or null when it cannot be: checked, a WebP converted to a PNG or a JPEG (checked
+   * again: its type is what its bytes say, and that is the type sent). */
   async #prepare(image: PerceptionImage): Promise<PerceptionImage | null> {
     if (!imageReadable(image)) return null;
     if (image.mime !== 'image/webp') return image;
     try {
-      const png = await untilAborted(this.#deps.convert(image, this.#signal), this.#signal);
-      return png.mime === 'image/png' && imageReadable(png) ? png : null;
+      const converted = await untilAborted(this.#deps.convert(image, this.#signal), this.#signal);
+      return (converted.mime === 'image/png' || converted.mime === 'image/jpeg') && imageReadable(converted) ? converted : null;
     } catch (error) {
       if (this.#signal.aborted) throw error;
       return null;

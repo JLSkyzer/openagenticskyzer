@@ -286,6 +286,34 @@ test('a WebP goes through convert and the server receives PNG bytes', async t =>
   assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: dataUri('image/png', PNG).length, head: 'data:image/png;b' });
 });
 
+test('a WebP the conversion answers as JPEG (its PNG was too large) reaches the server as image/jpeg', async t => {
+  const h = await harness(t, { vramFree: ENOUGH });
+  h.deps.convert = async image => imageFromBytes(image.name, JPEG);
+  const [report] = await h.session().analyzeAll([imageFromDataUri('w.webp', dataUri('image/webp', WEBP))], 'q', '');
+  t.after(() => h.session().close());
+  assert.equal(report.status, 'ok');
+  const [request] = await h.requests();
+  assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: dataUri('image/jpeg', JPEG).length, head: 'data:image/jpeg;' });
+});
+
+test('a conversion answer that is neither a PNG nor a JPEG, or lies about being one, is never sent', async t => {
+  const h = await harness(t, { vramFree: ENOUGH });
+  const answered: Record<string, ReturnType<typeof imageFromBytes>> = {
+    'gif.webp': imageFromBytes('gif.webp', GIF),
+    'same.webp': imageFromBytes('same.webp', WEBP),
+    'text.webp': imageFromBytes('text.webp', Buffer.from('ceci est du texte')),
+    'cut.webp': imageFromBytes('cut.webp', JPEG.subarray(0, 8)),
+    'lie.webp': { ...imageFromBytes('lie.webp', GIF), mime: 'image/jpeg' },
+  };
+  h.deps.convert = async image => answered[image.name];
+  const sources = [...Object.keys(answered).map(name => imageFromDataUri(name, dataUri('image/webp', WEBP))), png('good.png')];
+  const reports = await h.session().analyzeAll(sources, 'q', '');
+  t.after(() => h.session().close());
+  assert.deepEqual(reports.map(report => report.status), ['failed', 'failed', 'failed', 'failed', 'failed', 'ok']);
+  for (const report of reports.slice(0, -1)) assert.equal(report.text, IMAGE_UNREADABLE);
+  assert.equal((await h.requests()).length, 1);
+});
+
 test('a GIF is sent as is', async t => {
   const h = await harness(t, { vramFree: ENOUGH });
   await h.session().analyzeAll([imageFromDataUri('g.gif', dataUri('image/gif', GIF))], 'q', '');

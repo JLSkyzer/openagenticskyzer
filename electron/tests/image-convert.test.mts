@@ -18,12 +18,14 @@ import { removeAtEnd } from './teardown.mts';
 
 const require = createRequire(import.meta.url);
 const {
-  handleImageConvert, convertWebpToPng, createWebpConverter, openConversionWindow,
+  handleImageConvert, convertWebpToPng, createWebpConverter, openConversionWindow, chooseEncoding,
   IMAGE_CONVERT_MAX_SIDE, IMAGE_CONVERT_MAX_BYTES, IMAGE_CONVERT_MS,
 } = require('../image-convert.cjs');
 const main = require('../main.cjs');
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('fake png body')]);
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
 
 function chunk(tag: string, body: Buffer): Buffer {
   const head = Buffer.alloc(8);
@@ -127,14 +129,26 @@ test('a reply that cannot be sent never makes the request fail', async () => {
 
 // ── The window ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The page's image APIs, faked: what the real script run in the window calls. */
-function pageGlobals({ width = 4, height = 3, png = PNG, seen = [] as Buffer[], closed = [] as string[] } = {}) {
+/** The page's image APIs, faked: what the real script run in the window calls. `steps` records what is done to the
+ * canvas, in order. */
+function pageGlobals({ width = 4, height = 3, png = PNG, jpeg = JPEG, seen = [] as Buffer[], closed = [] as string[], steps = [] as string[] } = {}) {
   class FakeBlob { parts: any[]; size: number; constructor(parts: any[]) { this.parts = parts; this.size = parts.reduce((n, p) => n + p.length, 0); } }
+  const context = {
+    globalCompositeOperation: 'source-over', fillStyle: '#000000',
+    drawImage() { steps.push('draw'); },
+    fillRect(x: number, y: number, w: number, h: number) { steps.push(`fill ${this.globalCompositeOperation} ${this.fillStyle} ${x},${y},${w},${h}`); },
+  };
   return {
     atob, Uint8Array, Promise, Error,
     Blob: FakeBlob,
     createImageBitmap: async (blob: FakeBlob) => { seen.push(Buffer.from(blob.parts[0])); return { width, height, close: () => closed.push('bitmap') }; },
-    OffscreenCanvas: class { getContext() { return { drawImage() {} }; } async convertToBlob() { return new FakeBlob([png]); } },
+    OffscreenCanvas: class {
+      getContext() { return context; }
+      async convertToBlob({ type, quality }: { type: string; quality?: number }) {
+        steps.push(quality === undefined ? type : `${type} ${quality}`);
+        return new FakeBlob([type === 'image/jpeg' ? jpeg : png]);
+      }
+    },
     FileReader: class {
       result = ''; onload: (() => void) | null = null; onerror: (() => void) | null = null;
       readAsDataURL(blob: FakeBlob) { this.result = `data:image/png;base64,${Buffer.from(blob.parts[0]).toString('base64')}`; setImmediate(() => this.onload!()); }
@@ -197,13 +211,41 @@ test('the size is checked from the header, before any window, for every kind of 
 test('a decoded image larger than the limit, or a PNG over the size limit, is refused even if the header lied', async () => {
   const wide = converter(async code => runInNewContext(code, pageGlobals({ width: IMAGE_CONVERT_MAX_SIDE + 1 })));
   await assert.rejects(wide.convert(WEBP), /trop grande/);
-  const heavy = converter(async code => runInNewContext(code, pageGlobals({ png: Buffer.alloc(IMAGE_CONVERT_MAX_BYTES + 1) })));
+  const tooBig = Buffer.alloc(IMAGE_CONVERT_MAX_BYTES + 1);
+  const heavy = converter(async code => runInNewContext(code, pageGlobals({ png: tooBig, jpeg: tooBig })));
   await assert.rejects(heavy.convert(WEBP), /trop volumineu/);
   for (const subject of [wide, heavy]) assert.equal(subject.windows[0].destroyed, true);
 });
 
-test('what the page answers is not trusted: anything but base64 of a PNG is refused', async () => {
-  for (const result of [undefined, null, 'x', {}, { data: 12 }, { data: '<script>' }, { data: Buffer.from('not a png').toString('base64') }]) {
+test('a PNG that fits is the answer: no JPEG is encoded and nothing is painted under the image', async () => {
+  const steps: string[] = [];
+  const subject = converter(async code => runInNewContext(code, pageGlobals({ steps })));
+  assert.deepEqual(await subject.convert(WEBP), PNG);
+  assert.deepEqual(steps, ['draw', 'image/png']);
+});
+
+test('a PNG over the size limit is replaced by a JPEG of the same canvas, on white where it was transparent', async () => {
+  const steps: string[] = [];
+  const subject = converter(async code => runInNewContext(code, pageGlobals({ png: Buffer.alloc(IMAGE_CONVERT_MAX_BYTES + 1), steps })));
+  assert.deepEqual(await subject.convert(WEBP), JPEG);
+  assert.deepEqual(steps, ['draw', 'image/png', 'fill destination-over #ffffff 0,0,4,3', 'image/jpeg 0.92']);
+  assert.equal(subject.windows[0].destroyed, true);
+});
+
+test('the choice of encoding: PNG while it fits, else JPEG while it fits, else none', async () => {
+  const choose = async (png: number, jpeg: number) => {
+    const asked: string[] = [];
+    const chosen = await chooseEncoding(async (type: string) => { asked.push(type); return { type, size: type === 'image/png' ? png : jpeg }; }, 100);
+    return [chosen?.type ?? null, asked.length];
+  };
+  assert.deepEqual(await choose(100, 1), ['image/png', 1]);
+  assert.deepEqual(await choose(101, 100), ['image/jpeg', 2]);
+  assert.deepEqual(await choose(101, 101), [null, 2]);
+});
+
+test('what the page answers is not trusted: anything but base64 of a PNG or a JPEG is refused', async () => {
+  const others = [Buffer.from('not an image'), WEBP, Buffer.from('GIF89a......'), Buffer.from([0xff, 0xd8, 0x00, 0x00]), Buffer.alloc(0)];
+  for (const result of [undefined, null, 'x', {}, { data: 12 }, { data: '<script>' }, ...others.map(bytes => ({ data: bytes.toString('base64') }))]) {
     const subject = converter(async () => result);
     await assert.rejects(subject.convert(WEBP), /impossible/);
     assert.equal(subject.windows[0].destroyed, true);

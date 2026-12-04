@@ -96,6 +96,57 @@ test('worker send and compact: refused while the data home is moving, nothing wr
   assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only: no turn log, no history');
 });
 
+// Final review m6: after a move, settings, a .gguf import or a project model were written into the old home and lost.
+const MOVED_WRITE = 'Le dossier de données a été déplacé : redémarre openagent pour faire ce changement (il serait écrit dans l’ancien dossier et perdu).';
+const MOVING_WRITE = 'Le dossier de données est en cours de déplacement : attends qu’il se termine avant de faire ce changement.';
+const homeWrites = (root: string, folder: string): [string, Record<string, unknown>][] => [
+  ['save_settings', { settings: { theme: 'light' } }],
+  ['save_settings', { folder, settings: { custom_prompt: 'x' } }],
+  ['save-global-settings', { patch: { theme: 'light' } }],
+  ['reset-global-settings', {}],
+  ['save-project-settings', { folder, patch: { custom_prompt: 'x' } }],
+  ['gguf-add', { path: join(root, 'modele.gguf') }],
+  ['gguf-remove', { id: 'x' }],
+  ['project-model-set', { folder, modelId: null }],
+  ['trust-project', { folder, decision: 'revoke' }],
+  ['mcp-add', { commandLine: 'node serveur.js' }],
+  ['mcp-add-remote', { url: 'http://127.0.0.1:1/mcp', type: 'http', headers: {} }],
+  ['mcp-remove', { id: 'x' }],
+  ['knowledge-add', { filePath: join(root, 'note.md') }],
+  ['knowledge-remove', { source: 'note.md' }],
+  ['remove-folder', { folder }],
+  ['cuda-pack-install', {}],
+  ['cuda-pack-uninstall', {}],
+];
+
+test('worker: after a successful move, every write into the data home is refused until the restart; reads still answer', { timeout: 120_000 }, async t => {
+  const { root, home, folder, worker } = await setup(t);
+  const newDir = join(root, 'deplace');
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+  const before = readdirSync(newDir).sort();
+  for (const [op, payload] of homeWrites(root, folder)) {
+    await assert.rejects(callWorker(worker, op, payload), { message: MOVED_WRITE }, op);
+  }
+  assert.deepEqual(readdirSync(home), ['redirect.json'], 'nothing in the old home');
+  assert.deepEqual(readdirSync(newDir).sort(), before, 'nothing new in the new home either');
+  assert.equal(existsSync(join(folder, '.openagent')), false, 'the project settings were not written either');
+  // Reads are not refused.
+  assert.equal(typeof (await callWorker(worker, 'global-settings', {})), 'object');
+  assert.deepEqual(await callWorker(worker, 'gguf-list', {}), []);
+  assert.equal(await callWorker(worker, 'project-model-get', { folder }), null);
+  assert.ok(Array.isArray(await callWorker(worker, 'knowledge-list', {})));
+});
+
+test('worker: while the data home moves, a write into it is refused with the « en cours » words', { timeout: 120_000 }, async t => {
+  const { root, home, folder, worker } = await setup(t, { migrateDelayMs: 2000 });
+  const moving = callWorker(worker, 'migrate-data-dir', { newDir: join(root, 'deplace') });
+  await new Promise(resolve => setTimeout(resolve, 500));
+  await assert.rejects(callWorker(worker, 'save-global-settings', { patch: { theme: 'light' } }), { message: MOVING_WRITE });
+  await assert.rejects(callWorker(worker, 'project-model-set', { folder, modelId: null }), { message: MOVING_WRITE });
+  assert.deepEqual((await moving).errors, []);
+  assert.deepEqual(readdirSync(home), ['redirect.json']);
+});
+
 test('worker send and compact: refused after a successful move until the restart, nothing written in either home', { timeout: 120_000 }, async t => {
   const { root, home, folder, testModel, worker } = await setup(t);
   const newDir = join(root, 'deplace');

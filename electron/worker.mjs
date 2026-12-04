@@ -199,6 +199,29 @@ function dataHomeRefusal() {
   if (dataHomeMoved) return DATA_HOME_MOVED_RESTART;
   return null;
 }
+// The ops that write a choice of the user into the data home (final review m6): during a move they would race it, and
+// after one, until the restart, they would land in the old home and be lost. Refused then; reads stay allowed. Left
+// allowed: activate_folder (its date in folders.json: refusing it would stop opening a project), the estimate cache
+// (a cache), and what is written in the project itself (history, branches, export, init-project). The catalogue and
+// the turn log are closed by the move itself; send and compact have their own refusal (dataHomeRefusal).
+const HOME_WRITE_OPS = new Set([
+  'save_settings', 'save-global-settings', 'reset-global-settings', // config.json (save_settings without a folder)
+  'save-project-settings',            // the project's config is in the project, its approval in trusted-projects.json
+  'gguf-add', 'gguf-remove',          // the model library
+  'project-model-set',                // project-models.json
+  'trust-project',                    // trusted-projects.json
+  'mcp-add', 'mcp-add-remote', 'mcp-remove', // the global MCP servers
+  'knowledge-add', 'knowledge-remove',      // knowledge/
+  'remove-folder',                    // folders.json: the folder would come back after the restart
+  'cuda-pack-install', 'cuda-pack-uninstall', // cuda-pack/ (gigabytes written into the old home)
+]);
+const DATA_HOME_MOVING_WRITE = 'Le dossier de données est en cours de déplacement : attends qu’il se termine avant de faire ce changement.';
+const DATA_HOME_MOVED_WRITE = 'Le dossier de données a été déplacé : redémarre openagent pour faire ce changement (il serait écrit dans l’ancien dossier et perdu).';
+function homeWriteRefusal() {
+  if (migrating) return DATA_HOME_MOVING_WRITE;
+  if (dataHomeMoved) return DATA_HOME_MOVED_WRITE;
+  return null;
+}
 // index_status (semantic search): folder (resolved absolute path) -> {state, current?, total?, message?}.
 // state.index_status in the previous NiceGUI app was a single free-form string a background thread
 // updated in place; here it is a real small state machine ('idle'|'indexing'|'ready'|'error') per
@@ -1244,6 +1267,8 @@ async function handle(message) {
   if (!id || !ops.has(op)) { reply(id, false, null, 'Opération IPC inconnue'); return; }
   try {
     let result;
+    const writeRefusal = HOME_WRITE_OPS.has(op) ? homeWriteRefusal() : null;
+    if (writeRefusal) throw new Error(writeRefusal);
     if (op === 'gguf-list') result = await ggufLibrary.list();
     if (op === 'gguf-add') result = await ggufLibrary.add(payload.path);
     if (op === 'gguf-remove') result = await ggufLibrary.remove(payload.id);

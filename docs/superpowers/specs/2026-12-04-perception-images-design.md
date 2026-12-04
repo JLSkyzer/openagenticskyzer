@@ -1,6 +1,6 @@
 # Perception, lot 1 : voir les images
 
-Date : 2026-12-04. Statut : **à approuver**.
+Date : 2026-12-04. Statut : **approuvé par l'utilisateur le 2026-12-04**.
 
 ## Intention
 

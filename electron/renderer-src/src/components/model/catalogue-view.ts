@@ -30,15 +30,71 @@ export function variantInstall(tools: ModelScore['tools']): { label: string; act
       label: 'Installer et essayer',
       activate: true,
       primary: true,
-      note: 'On ne sait pas encore s’il sait utiliser les outils : essaie-le, tu pourras revenir à ton modèle actuel dans la liste ci-dessous.',
+      note: 'On ne sait pas encore s’il sait utiliser les outils : essaie-le ; s’il ne convient pas, choisis un autre modèle dans la liste ci-dessous.',
     };
   }
   return {
     label: 'Installer sans l’activer',
     activate: false,
     primary: false,
-    note: 'Ce modèle ne sait pas utiliser les outils : il pourra discuter mais pas travailler dans ton projet. Il est installé sans être activé.',
+    note: 'Ce modèle ne sait pas utiliser les outils : il pourra discuter mais pas travailler dans ton projet. Il sera installé sans être activé.',
   };
+}
+
+/** What the model button shows of the catalogue's downloads, whether the dialog is open or not (final review I1). */
+export interface DownloadBadge { kind: 'running' | 'done' | 'error'; text: string; title: string; jobId: string }
+
+function runningText(job: DownloadJob): string {
+  if (isSuspendedJob(job)) return '⬇ en pause';
+  if (job.state === 'queued') return '⬇ en attente';
+  if (job.state === 'verifying') return '⬇ vérification';
+  return `⬇ ${Math.floor(progressOf(job) * 100)} %`;
+}
+
+/**
+ * The one sign beside the model button, or null: a failure first (it needs the user), then a running download, then
+ * a finished one. A done or failed job the user has `seen` (opened the dialog from it) is no longer shown.
+ */
+export function downloadBadge(jobs: readonly DownloadJob[], seen: ReadonlySet<string>): DownloadBadge | null {
+  const failed = jobs.find(job => job.state === 'error' && !seen.has(job.id));
+  if (failed) {
+    return {
+      kind: 'error', jobId: failed.id, text: '⚠ Téléchargement échoué',
+      title: `${failed.repo} : ${failed.error ?? 'le téléchargement a échoué.'} Clique pour voir et réessayer.`,
+    };
+  }
+  const running = jobs.find(job => isActiveJob(job) && !isSuspendedJob(job)) ?? jobs.find(isActiveJob);
+  if (running) {
+    const why = isSuspendedJob(running) ? `${running.error} ` : '';
+    return {
+      kind: 'running', jobId: running.id, text: runningText(running),
+      title: `Téléchargement de ${running.repo}. ${why}Clique pour le suivre ou l’annuler.`,
+    };
+  }
+  const done = jobs.find(job => job.state === 'done' && !seen.has(job.id));
+  if (done) {
+    return {
+      kind: 'done', jobId: done.id, text: '✓ Modèle prêt',
+      title: `${done.repo} est téléchargé, vérifié et installé. Clique pour le voir dans tes modèles.`,
+    };
+  }
+  return null;
+}
+
+/** A listing whose tool checks were cut is looked at again by itself this many times, then a button offers it. */
+export const RELOOK_LIMIT = 2;
+export const RELOOK_DELAY_MS = 5000;
+export type RelookPlan = 'none' | 'auto' | 'offer';
+/** What the page does after a listing (`cut`: its toolChecksCut), `done` second looks already made for this search. */
+export function relookPlan(cut: boolean, done: number): RelookPlan {
+  if (!cut) return 'none';
+  return done < RELOOK_LIMIT ? 'auto' : 'offer';
+}
+/** Said above the list while the analysis is not finished; null when it is. */
+export function toolsCutText(plan: RelookPlan): string | null {
+  if (plan === 'auto') return 'L’analyse n’est pas finie : pour certains modèles, on ne sait pas encore s’ils savent utiliser les outils. Nouvelle vérification dans quelques secondes…';
+  if (plan === 'offer') return 'L’analyse n’est toujours pas finie pour certains modèles : leur « outils inconnus » vient peut-être du manque de temps, pas du modèle.';
+  return null;
 }
 
 /** The end of an install, in words: activated, the default model answers next, unless this project has its own (I2). */

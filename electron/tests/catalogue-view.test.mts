@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CATALOGUE_CLOSED_TEXT, doneText, fitText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, isSuspendedJob,
+  CATALOGUE_CLOSED_TEXT, doneText, downloadBadge, fitText, relookPlan, RELOOK_LIMIT, toolsCutText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, isSuspendedJob,
   progressOf, recommendationText, slowNote, sortItems, starParts, variantInstall,
 } from '../renderer-src/src/components/model/catalogue-view.ts';
 import { readModelEvent } from '../renderer-src/src/state/model-event.ts';
@@ -133,13 +133,13 @@ test('variantInstall: a version\'s button says what it does for its tool support
     label: 'Installer et essayer',
     activate: true,
     primary: true,
-    note: 'On ne sait pas encore s’il sait utiliser les outils : essaie-le, tu pourras revenir à ton modèle actuel dans la liste ci-dessous.',
+    note: 'On ne sait pas encore s’il sait utiliser les outils : essaie-le ; s’il ne convient pas, choisis un autre modèle dans la liste ci-dessous.',
   });
   assert.deepEqual(variantInstall('no'), {
     label: 'Installer sans l’activer',
     activate: false,
     primary: false,
-    note: 'Ce modèle ne sait pas utiliser les outils : il pourra discuter mais pas travailler dans ton projet. Il est installé sans être activé.',
+    note: 'Ce modèle ne sait pas utiliser les outils : il pourra discuter mais pas travailler dans ton projet. Il sera installé sans être activé.',
   });
 });
 
@@ -154,4 +154,52 @@ test('isSuspendedJob: an active job with a reason waits for the restart and is n
   assert.equal(isSuspendedJob(job({ error: 'Redémarre openagent pour reprendre ce téléchargement.' })), true);
   assert.equal(isSuspendedJob(job()), false);
   assert.equal(isSuspendedJob(job({ state: 'error', error: 'Coupure.' })), false, 'a failed job is not suspended');
+});
+
+test('downloadBadge (final review I1): the model button shows a running download, its end and its failure, until seen', () => {
+  const none = new Set<string>();
+  assert.equal(downloadBadge([], none), null);
+  assert.equal(downloadBadge([job({ state: 'cancelled' })], none), null, 'a cancelled download says nothing');
+  const running = downloadBadge([job({ receivedBytes: 420 })], none)!;
+  assert.equal(running.kind, 'running');
+  assert.equal(running.text, '⬇ 42 %');
+  assert.equal(running.jobId, 'j');
+  assert.match(running.title, /owner\/model-GGUF/);
+  assert.match(running.title, /Clique pour le suivre ou l’annuler/);
+  assert.equal(downloadBadge([job({ state: 'queued', receivedBytes: 0 })], none)!.text, '⬇ en attente');
+  assert.equal(downloadBadge([job({ state: 'verifying', receivedBytes: 1000 })], none)!.text, '⬇ vérification');
+  const suspended = downloadBadge([job({ error: 'Redémarre openagent pour reprendre ce téléchargement.' })], none)!;
+  assert.equal(suspended.kind, 'running');
+  assert.equal(suspended.text, '⬇ en pause');
+  assert.match(suspended.title, /Redémarre openagent/);
+  const done = downloadBadge([job({ state: 'done', receivedBytes: 1000 })], none)!;
+  assert.deepEqual([done.kind, done.text], ['done', '✓ Modèle prêt']);
+  assert.match(done.title, /vérifié et installé/);
+  assert.equal(downloadBadge([job({ state: 'done' })], new Set(['j'])), null, 'seen once: no longer shown');
+  const failed = downloadBadge([job({ state: 'error', error: 'Plus assez de place sur le disque.' })], none)!;
+  assert.deepEqual([failed.kind, failed.text], ['error', '⚠ Téléchargement échoué']);
+  assert.match(failed.title, /Plus assez de place sur le disque\. Clique pour voir et réessayer\./);
+  assert.equal(downloadBadge([job({ state: 'error', error: 'x' })], new Set(['j'])), null);
+  // A failure needs the user: it is shown before another download's progress; a running one before an older end.
+  const two = [job({ id: 'a', receivedBytes: 100 }), job({ id: 'b', state: 'error', error: 'Coupure.' })];
+  assert.equal(downloadBadge(two, none)!.jobId, 'b');
+  assert.equal(downloadBadge([job({ id: 'c', state: 'done' }), job({ id: 'd' })], none)!.jobId, 'd');
+});
+
+test('relookPlan (final review I3): a listing whose tool checks were cut is looked at again, twice at most, then offered', () => {
+  assert.equal(relookPlan(false, 0), 'none');
+  assert.equal(relookPlan(true, 0), 'auto');
+  assert.equal(relookPlan(true, RELOOK_LIMIT - 1), 'auto');
+  assert.equal(relookPlan(true, RELOOK_LIMIT), 'offer');
+  assert.equal(relookPlan(true, RELOOK_LIMIT + 5), 'offer');
+  assert.equal(RELOOK_LIMIT, 2);
+  assert.match(toolsCutText('auto')!, /L’analyse n’est pas finie/);
+  assert.match(toolsCutText('auto')!, /Nouvelle vérification dans quelques secondes/);
+  assert.match(toolsCutText('offer')!, /manque de temps/);
+  assert.equal(toolsCutText('none'), null);
+});
+
+test('final review N2-N3: a version\'s note is true before the install, with or without a current model', () => {
+  assert.doesNotMatch(variantInstall('unknown').note!, /ton modèle actuel/);
+  assert.match(variantInstall('no').note!, /Il sera installé sans être activé\./);
 });

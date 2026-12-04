@@ -16,7 +16,7 @@ import { cleanIpcError } from '../../ipc/errors';
 import { formatBytes } from '../../../../core/units.mts';
 import {
   doneText, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, NO_HASH_TEXT,
-  progressOf, recommendationText, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, variantInstall,
+  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall,
   type CatalogueSortChoice,
 } from './catalogue-view';
 
@@ -207,6 +207,9 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
+  // Second looks at a listing whose tool checks were cut (final review I3), for the current search and sort: they keep
+  // the list on screen while they read, and reset with a new search, a sort or « Réessayer ».
+  const [relooks, setRelooks] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Map<string, DownloadJob>>(new Map());
   const [notes, setNotes] = useState<Map<string, string>>(new Map());
@@ -244,14 +247,25 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setLoading(true);
+    const quiet = relooks > 0;
+    if (!quiet) setLoading(true);
     setListError(null);
     catalogueList(submitted || undefined, sort === 'score' ? 'downloads' : sort)
       .then(value => { if (!cancelled) setView(value); })
-      .catch(error_ => { if (!cancelled) { setView(null); setListError(cleanIpcError(error_)); } })
+      .catch(error_ => { if (!cancelled && !quiet) { setView(null); setListError(cleanIpcError(error_)); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [open, submitted, sort, reloads]);
+  }, [open, submitted, sort, reloads, relooks]);
+
+  // Checks cut by the time budget go on in the worker and are kept: a few seconds later the listing is read again,
+  // RELOOK_LIMIT times at most; then a button offers it.
+  const relook = view && !loading ? relookPlan(view.toolChecksCut, relooks) : 'none';
+  useEffect(() => {
+    if (relook !== 'auto') return;
+    const timer = setTimeout(() => setRelooks(count => count + 1), RELOOK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [relook, view, relooks]);
+  const freshListing = () => setRelooks(0);
 
   const install = async (repo: string, variantName: string, activate: boolean) => {
     setInstallError(null);
@@ -289,6 +303,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
   const search = (event: FormEvent) => {
     event.preventDefault();
     setExpanded(null);
+    freshListing();
     setSubmitted(query.trim());
   };
 
@@ -349,7 +364,18 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
           {listError && !loading && (
             <div data-testid="oa-catalogue-list-error" className="mb-3 flex items-center gap-2">
               <span className="text-xs text-red-400">{listError}</span>
-              <button type="button" onClick={() => setReloads(count => count + 1)} className={buttonClass}>Réessayer</button>
+              <button type="button" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={buttonClass}>Réessayer</button>
+            </div>
+          )}
+
+          {toolsCutText(relook) && (
+            <div data-testid="oa-catalogue-tools-cut" data-plan={relook} className="mb-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-yellow-600">{toolsCutText(relook)}</span>
+              {relook === 'offer' && (
+                <button type="button" data-testid="oa-catalogue-relook-btn" onClick={() => setRelooks(count => count + 1)} className={buttonClass}>
+                  Vérifier à nouveau
+                </button>
+              )}
             </div>
           )}
 
@@ -400,7 +426,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
                 </button>
               )}
               {rec.kind === 'none' && rec.reason === 'offline' && (
-                <button type="button" data-testid="oa-catalogue-retry-list-btn" onClick={() => setReloads(count => count + 1)} className={'self-start ' + buttonClass}>
+                <button type="button" data-testid="oa-catalogue-retry-list-btn" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={'self-start ' + buttonClass}>
                   Réessayer
                 </button>
               )}
@@ -422,7 +448,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
               data-testid="oa-catalogue-sort"
               aria-label="Trier par"
               value={sort}
-              onChange={event => setSort(event.target.value as CatalogueSortChoice)}
+              onChange={event => { freshListing(); setSort(event.target.value as CatalogueSortChoice); }}
               className="rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={fieldStyle}
             >

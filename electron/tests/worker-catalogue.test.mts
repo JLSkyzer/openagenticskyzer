@@ -145,7 +145,7 @@ test('CatalogueService: Hugging Face unreachable → error offline, recommendati
     variants: async () => [],
   });
   const view = await service.list({});
-  assert.deepEqual(view, { recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline' });
+  assert.deepEqual(view, { recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline', toolChecksCut: false });
   await service.list({});
   assert.equal(searches, 2, 'an offline answer is not kept');
 });
@@ -163,6 +163,52 @@ test('CatalogueService: a restricted repository stays listed, not installable, w
   assert.equal(closed.variant, null);
   assert.match(closed.score.sentence, /restreint/i);
   assert.equal(view.recommendation.kind === 'install' && view.recommendation.item.model.id, 'owner/open');
+});
+
+test('CatalogueService (final review I3): the tool checks start right after the search, before the hardware has answered', async () => {
+  let hardwareAnswered = false;
+  const checkedBeforeHardware: boolean[] = [];
+  const service = new CatalogueService({
+    baseUrl: 'http://127.0.0.1:1', token: async () => undefined,
+    hardware: () => new Promise(resolve => setTimeout(() => { hardwareAnswered = true; resolve(HARDWARE); }, 200)),
+    contextSize: async () => 4096,
+    toolSupport: async () => { checkedBeforeHardware.push(!hardwareAnswered); return 'yes'; },
+    search: async () => [model('owner/a'), model('owner/b'), model('owner/c')],
+    variants: async (id: string) => [variant(`${id.split('/')[1]}-Q4`)],
+  });
+  const view = await service.list({});
+  assert.deepEqual(checkedBeforeHardware, [true, true, true], 'every check was asked for while the hardware was still awaited');
+  assert.equal(view.toolChecksCut, false);
+});
+
+test('CatalogueService (final review I3): checks cut by the budget are said to the page, the listing is not kept, and a second look answers', async () => {
+  const answers = new Map<string, 'yes'>();
+  let searches = 0;
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const service = new CatalogueService({
+    baseUrl: 'http://127.0.0.1:1', token: async () => undefined, hardware: async () => HARDWARE, contextSize: async () => 4096,
+    // The first check of each template is slow (still running at the budget), as on a first opening; it is kept.
+    toolSupport: async (template: string | null) => {
+      const known = answers.get(String(template));
+      if (known) return known;
+      await slow;
+      answers.set(String(template), 'yes');
+      return 'yes';
+    },
+    listBudgetMs: 150,
+    search: async () => { searches++; return [model('owner/a')]; },
+    variants: async () => [variant('a-Q4')],
+  });
+  const first = await service.list({});
+  assert.equal(first.toolChecksCut, true, 'the page is told the checks were cut');
+  assert.equal(first.items[0].score.tools, 'unknown');
+  release();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const second = await service.list({});
+  assert.equal(searches, 2, 'a cut listing is not kept: the second look asks again');
+  assert.equal(second.toolChecksCut, false);
+  assert.equal(second.items[0].score.tools, 'yes');
 });
 
 test('ToolSupportChecker: a template whose Jinja never ends is « unknown » at the time limit, off this thread, and cached', { timeout: 120_000 }, async t => {
@@ -297,7 +343,7 @@ test('worker catalogue-list offline: error offline and recommendation none/offli
   await new Promise(resolve => closed.close(resolve));
   const { worker } = await setup(t, { hfBaseUrl: `http://127.0.0.1:${port}` });
   const view = await callWorker(worker, 'catalogue-list', {});
-  assert.deepEqual(view, { recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline' });
+  assert.deepEqual(view, { recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline', toolChecksCut: false });
 });
 
 test('worker: a repository id with a dot segment or a bad shape is refused before any request', { timeout: 60_000 }, async t => {

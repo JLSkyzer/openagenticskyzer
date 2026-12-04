@@ -1,8 +1,47 @@
 import { useEffect, useState } from 'react';
-import { getModelStatus, onEstimateEvent, onModelEvent, onSettingsChanged, type ModelStatus } from '../../ipc/bridge';
+import {
+  catalogueDownloads, getModelStatus, onCatalogueDownload, onEstimateEvent, onModelEvent, onSettingsChanged, type DownloadJob, type ModelStatus,
+} from '../../ipc/bridge';
 import { useRegisterAction } from '../../state/ActionRegistry';
+import { downloadBadge, isActiveJob } from './catalogue-view';
 import { ModelDialog } from './ModelDialog';
 import { placementLabel } from './placement';
+
+const badgeClass: Record<'running' | 'done' | 'error', string> = {
+  running: 'text-gray-400 hover:text-purple-300',
+  done: 'text-green-500 hover:text-green-400',
+  error: 'text-red-400 hover:text-red-300',
+};
+
+/**
+ * The catalogue's downloads, followed whether the model dialog is open or not (final review I1): one resumed at start
+ * is read at mount, then every 'catalogue-download' event. A finished one calls `onDone` (the status is read again:
+ * « Installer et utiliser » changed the active model without a settings event).
+ */
+function useCatalogueDownloads(onDone: () => void): DownloadJob[] {
+  const [jobs, setJobs] = useState<Map<string, DownloadJob>>(new Map());
+  useEffect(() => {
+    let cancelled = false;
+    const off = onCatalogueDownload(job => {
+      setJobs(previous => new Map(previous).set(job.id, job));
+      if (job.state === 'done') onDone();
+    });
+    catalogueDownloads()
+      .then(list => {
+        if (cancelled) return;
+        setJobs(previous => {
+          const next = new Map(previous);
+          for (const job of list) if (!next.has(job.id) && (isActiveJob(job) || job.state === 'error')) next.set(job.id, job);
+          return next;
+        });
+      })
+      .catch(() => { /* no sign beside the button; the dialog still lists them */ });
+    return () => { cancelled = true; off(); };
+    // onDone only bumps a counter: the subscription is made once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return [...jobs.values()];
+}
 
 // input_bar.py::model_button — "● name (20 chars max…) ▾", full name as a tooltip. It opens the model selector and
 // shows the .gguf the chat will actually use (model-status); none, or one whose file is gone: « Aucun modèle ».
@@ -17,6 +56,15 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
   // The button never starts an estimate (ruling F3d: only the model dialog does, while it is open). A finished one
   // is cached by the worker, so reading the status again shows its placement.
   useEffect(() => onEstimateEvent(event => { if (event.state === 'done') setVersion(v => v + 1); }), []);
+  const jobs = useCatalogueDownloads(() => setVersion(v => v + 1));
+  // The ends (done, failed) the user has seen: in the dialog, opened from the sign or not.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const badge = downloadBadge(jobs, seen);
+  const markEndsSeen = () => setSeen(previous => {
+    const next = new Set(previous);
+    for (const job of jobs) if (job.state === 'done' || job.state === 'error') next.add(job.id);
+    return next;
+  });
 
   // The model a send in this folder would run on: its project's own model, else the default one.
   useEffect(() => {
@@ -48,6 +96,21 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
       >
         {label}
       </button>
+      {/* A catalogue download, its end or its failure, seen from the main screen: a click opens the dialog, where it can
+          be followed, cancelled or tried again. */}
+      {badge && (
+        <button
+          type="button"
+          data-testid="oa-model-download"
+          data-kind={badge.kind}
+          data-job={badge.jobId}
+          title={badge.title}
+          onClick={() => setOpen(true)}
+          className={'shrink-0 self-center text-xs ' + badgeClass[badge.kind]}
+        >
+          {badge.text}
+        </button>
+      )}
       {/* The project's own model is gone: the default one answers, and the user is told how to choose again. */}
       {status?.fallback && (
         <span
@@ -75,8 +138,9 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
           {placementLabel(status.placement)}
         </span>
       )}
-      {/* Closing re-reads the status: a cached estimate answers the dialog at once, with no event. */}
-      {open && <ModelDialog activeFolder={activeFolder} onClose={() => { setOpen(false); setVersion(v => v + 1); }} />}
+      {/* Closing re-reads the status: a cached estimate answers the dialog at once, with no event. The ends of downloads
+          were shown in the dialog: they leave the sign. */}
+      {open && <ModelDialog activeFolder={activeFolder} onClose={() => { setOpen(false); markEndsSeen(); setVersion(v => v + 1); }} />}
     </>
   );
 }

@@ -19,6 +19,7 @@ const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const { capturePng } = require('./capture-helper.cjs');
+const { endWorker } = require('./end-worker.cjs');
 
 function flush() {
   return Promise.all([
@@ -46,6 +47,7 @@ app.whenReady().then(async () => {
   await mkdir(screenshotDir, { recursive: true });
   let win;
   let worker;
+  let workerStuck = null;
   let hf;
   try {
     const { startFakeHf } = await import(pathToFileURL(join(__dirname, 'support', 'fake-hf.mts')).href);
@@ -232,7 +234,7 @@ app.whenReady().then(async () => {
     await click('[data-testid="oa-catalogue-try-btn"]');
     await waitFor(() => exists('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-install-btn"]'), { timeout: 30000, what: 'the versions of the model to try' });
     assert.equal(await text('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-install-btn"]'), 'Installer et essayer');
-    assert.match(await text('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-tools"]'), /tu pourras revenir à ton modèle actuel/);
+    assert.match(await text('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-tools"]'), /s’il ne convient pas, choisis un autre modèle/);
 
     // ── 7. « none »: only a gated model found, its message and no install button ─────────────────────────────────
     hf.setModels([entry('owner/Restreint-GGUF', toolsYes, { downloads: 800, gated: 'manual' })]);
@@ -248,11 +250,15 @@ app.whenReady().then(async () => {
     process.stdout.write(`PASS catalogue: recommendation, versions, progress and cancel, install and use, project model, try and none (Electron ${process.versions.electron})\n`);
     process.stdout.write(`Screenshots: ${screenshotDir}\n`);
   } finally {
+    // The shutdown op, never terminate(): the dialog may still be estimating a model natively (final review Job 4).
+    // Before the window goes: the worker's last messages are still relayed to a live page.
+    workerStuck = await endWorker(worker);
     win?.destroy();
-    await worker?.terminate();
     await hf?.close();
     await rm(root, { recursive: true, force: true }).catch(() => {});
   }
+  // A worker that does not end is a failure even when every assertion passed.
+  if (workerStuck) throw new Error(`the worker did not end within 60 s of the shutdown op (${workerStuck})`);
 }).then(() => flush()).then(() => app.exit(0)).catch(async error => {
   process.stderr.write(`FAIL catalogue visual: ${error.stack || error}\n`);
   await flush();

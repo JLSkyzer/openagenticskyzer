@@ -9,4 +9,6 @@ const result = spawnSync(executable, [join(__dirname, 'catalogue-visual.cjs')], 
 process.stdout.write(result.stdout || '');
 process.stderr.write(result.stderr || '');
 if (result.error) process.stderr.write(`Electron test process: ${result.error.code}\n`);
+// How the process ended, so an exit after PASS names itself (a crash code, a signal).
+process.stderr.write(`Electron test process ended: status ${result.status}, signal ${result.signal}\n`);
 process.exit(result.status === 0 && result.stdout?.includes('PASS catalogue') ? 0 : 1);

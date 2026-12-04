@@ -184,7 +184,9 @@ export class ToolSupportChecker {
   }
 }
 
-export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | null }
+/** `toolChecksCut`: some tool checks were still running at the listing's budget, so their « unknown » may only mean
+ * « not checked yet ». They go on and are kept: the page looks again a few seconds later (final review I3). */
+export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | null; toolChecksCut: boolean }
 /** A variant as the model's detail shows it: its estimated fit, and whether it can be installed in one click. */
 export interface CatalogueVariant extends ModelVariant { fit: Fit; hashed: boolean }
 
@@ -195,11 +197,13 @@ export interface CatalogueDeps {
   contextSize: () => Promise<number>;
   toolSupport: (template: string | null) => Promise<ToolSupport>;
   now?: () => number;
+  /** The listing's time budget; LIST_BUDGET_MS when omitted (only tests shorten it). */
+  listBudgetMs?: number;
   search?: typeof searchModels;
   variants?: typeof modelVariants;
 }
 
-const offlineView = (): CatalogueView => ({ recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline' });
+const offlineView = (): CatalogueView => ({ recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline', toolChecksCut: false });
 const hashed = (variant: ModelVariant) => variant.files.length > 0 && variant.files.every(file => !!file.sha256);
 const smallest = (variants: ModelVariant[]) => [...variants].sort((a, b) => a.totalBytes - b.totalBytes)[0];
 
@@ -252,7 +256,7 @@ export class CatalogueService {
     const kept = this.listings.get(key);
     if (kept && this.now() - kept.at < CATALOGUE_TTL_MS) return kept.view;
 
-    const signal = AbortSignal.timeout(LIST_BUDGET_MS);
+    const signal = AbortSignal.timeout(this.deps.listBudgetMs ?? LIST_BUDGET_MS);
     const late = new Promise<null>(resolve => { signal.addEventListener('abort', () => resolve(null), { once: true }); });
     const machine = Promise.all([this.deps.hardware(), this.deps.contextSize()]);
     machine.catch(() => {});
@@ -265,12 +269,15 @@ export class CatalogueService {
       if (error instanceof HfError || signal.aborted) return offlineView();
       throw error;
     }
+    // The tool checks start now, all queued (the checker runs them one at a time and keeps each answer), not after
+    // the hardware: on a first opening the engine's start can take most of the budget (final review I3).
+    const checks = models.map(model => Promise.race([this.deps.toolSupport(model.chatTemplate).catch((): ToolSupport => 'unknown'), late]));
     const [hardware, contextSize] = await machine;
 
     let complete = true;
+    let toolChecksCut = false;
     let unreachable = 0;
-    const scored = await mapLimit(models, VARIANT_CONCURRENCY, async (model): Promise<RecommendationInput | null> => {
-      const tools = Promise.race([this.deps.toolSupport(model.chatTemplate).catch((): ToolSupport => 'unknown'), late]);
+    const scored = await mapLimit(models.map((model, index) => ({ model, tools: checks[index] })), VARIANT_CONCURRENCY, async ({ model, tools }): Promise<RecommendationInput | null> => {
       let variants: ModelVariant[] | null = null;
       let gated = false;
       try {
@@ -283,7 +290,7 @@ export class CatalogueService {
         else if (!(error instanceof HfError)) throw error;
       }
       let support = await tools;
-      if (support === null) { complete = false; support = 'unknown'; }
+      if (support === null) { complete = false; toolChecksCut = true; support = 'unknown'; }
       const code = codeQualityOf(model);
       if (gated) {
         return { model: { ...model, gated: true }, variant: null, score: { ...scoreModel({ fit: 'none', tools: support, code }), sentence: GATED_SENTENCE } };
@@ -296,7 +303,7 @@ export class CatalogueService {
     });
     if (models.length > 0 && unreachable === models.length) return offlineView();
     const items = scored.filter((item): item is RecommendationInput => item !== null);
-    const view: CatalogueView = { recommendation: recommend(items), items, error: null };
+    const view: CatalogueView = { recommendation: recommend(items), items, error: null, toolChecksCut };
     if (complete) this.keep(key, view);
     return view;
   }

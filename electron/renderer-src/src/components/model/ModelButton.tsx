@@ -83,6 +83,8 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
   const name = status?.name ?? null;
   const fullName = name ?? 'Aucun modèle';
   const label = `● ${fullName.slice(0, 20)}${fullName.length > 20 ? '…' : ''} ▾`;
+  const showPlacement = !status?.replacing && Boolean(status?.placement);
+  const hasNotes = Boolean(badge || status?.fallback || status?.replacing || showPlacement);
 
   return (
     <>
@@ -96,46 +98,52 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
       >
         {label}
       </button>
-      {/* A catalogue download, its end or its failure, seen from the main screen: a click opens the dialog, where it can
-          be followed, cancelled or tried again. */}
-      {badge && (
-        <button
-          type="button"
-          data-testid="oa-model-download"
-          data-kind={badge.kind}
-          data-job={badge.jobId}
-          title={badge.title}
-          onClick={() => setOpen(true)}
-          className={'shrink-0 self-center text-xs ' + badgeClass[badge.kind]}
-        >
-          {badge.text}
-        </button>
-      )}
-      {/* The project's own model is gone: the default one answers, and the user is told how to choose again. */}
-      {status?.fallback && (
-        <span
-          data-testid="oa-model-fallback"
-          title={`${status.notice ?? ''} Choisis-en un autre dans Réglages › Dossier.`}
-          className="shrink-0 self-center text-xs text-yellow-600"
-        >
-          ⚠ modèle du projet introuvable
-        </span>
-      )}
-      {/* Between turns, a model on the processor or with fewer layers is reloaded when the card has room again
-          (worker.mjs::maybeReplace): said here, in place of its placement, until it ends. */}
-      {status?.replacing && (
-        <span data-testid="oa-model-replacing" className="shrink-0 self-center text-xs text-gray-500">Réallocation sur la carte…</span>
-      )}
-      {/* Beside the button, never inside it: its text is asserted exactly. Shown only when the status carries a
-          placement — the loaded truth, or an estimate cached by an earlier opening of the dialog. */}
-      {!status?.replacing && status?.placement && (
-        <span
-          data-testid="oa-model-placement"
-          data-source={status.placement.source}
-          title={status.placement.source === 'estimate' ? 'Répartition estimée avant le chargement' : 'Répartition du modèle chargé'}
-          className="shrink-0 self-center text-xs text-gray-500"
-        >
-          {placementLabel(status.placement)}
+      {/* The notes beside the button, stacked in one small column with their own margin, so they never press against
+          the button or the next one (catalogue leftovers item 5). */}
+      {hasNotes && (
+        <span data-testid="oa-model-notes" className="flex h-10 shrink-0 flex-col items-start justify-center gap-0.5 whitespace-nowrap px-1 text-[11px] leading-tight">
+          {/* A catalogue download, its end or its failure, seen from the main screen: a click opens the dialog, where it
+              can be followed, cancelled or tried again. */}
+          {badge && (
+            <button
+              type="button"
+              data-testid="oa-model-download"
+              data-kind={badge.kind}
+              data-job={badge.jobId}
+              title={badge.title}
+              onClick={() => setOpen(true)}
+              className={badgeClass[badge.kind]}
+            >
+              {badge.text}
+            </button>
+          )}
+          {/* The project's own model is gone: the default one answers, and the user is told how to choose again. */}
+          {status?.fallback && (
+            <span
+              data-testid="oa-model-fallback"
+              title={`${status.notice ?? ''} Choisis-en un autre dans Réglages › Dossier.`}
+              className="text-yellow-600"
+            >
+              ⚠ modèle du projet introuvable
+            </span>
+          )}
+          {/* Between turns, a model on the processor or with fewer layers is reloaded when the card has room again
+              (worker.mjs::maybeReplace): said here, in place of its placement, until it ends. */}
+          {status?.replacing && (
+            <span data-testid="oa-model-replacing" className="text-gray-500">Réallocation sur la carte…</span>
+          )}
+          {/* Beside the button, never inside it: its text is asserted exactly. Shown only when the status carries a
+              placement — the loaded truth, or an estimate cached by an earlier opening of the dialog. */}
+          {showPlacement && status?.placement && (
+            <span
+              data-testid="oa-model-placement"
+              data-source={status.placement.source}
+              title={status.placement.source === 'estimate' ? 'Répartition estimée avant le chargement' : 'Répartition du modèle chargé'}
+              className="text-gray-500"
+            >
+              {placementLabel(status.placement)}
+            </span>
+          )}
         </span>
       )}
       {/* Closing re-reads the status: a cached estimate answers the dialog at once, with no event. The ends of downloads

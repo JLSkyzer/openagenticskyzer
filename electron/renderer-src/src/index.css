@@ -19,6 +19,12 @@ body,
   padding: 0;
 }
 
+/* Scrollbars follow the theme (inherited by every scrolling box): without this, Chromium draws its light default
+   one, a white bar in the dark model dialog (catalogue leftovers item 5). Thumb on the border token, track clear. */
+html {
+  scrollbar-color: var(--border, #475569) transparent;
+}
+
 body {
   background: var(--bg, #0d0d0d);
   color: var(--text, #e0e0e0);

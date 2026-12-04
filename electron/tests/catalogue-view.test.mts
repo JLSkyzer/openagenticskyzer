@@ -214,6 +214,20 @@ test('relookPlan (final review I3): a listing whose tool checks were cut is look
   assert.equal(toolsCutText('none'), null);
 });
 
+// Leftovers item 5 (a look, checked on the sources: the window tests are run by the controller): the scrollbars follow
+// the theme tokens, and the model button's notes sit in their own spaced column.
+test('look: themed scrollbars, and the model button notes in one column beside it', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('../renderer-src/src/index.css', import.meta.url), 'utf8');
+  assert.match(css, /html\s*\{[^}]*scrollbar-color:\s*var\(--border[^;]*\)\s+transparent;/);
+  const button = await readFile(new URL('../renderer-src/src/components/model/ModelButton.tsx', import.meta.url), 'utf8');
+  const column = button.indexOf('data-testid="oa-model-notes"');
+  assert.ok(column > 0, 'a notes column exists');
+  for (const id of ['oa-model-download', 'oa-model-fallback', 'oa-model-replacing', 'oa-model-placement']) {
+    assert.ok(button.indexOf(`data-testid="${id}"`) > column, `${id} is inside the notes column`);
+  }
+});
+
 test('final review N2-N3: a version\'s note is true before the install, with or without a current model', () => {
   assert.doesNotMatch(variantInstall('unknown').note!, /ton modèle actuel/);
   assert.match(variantInstall('no').note!, /Il sera installé sans être activé\./);

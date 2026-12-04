@@ -175,6 +175,11 @@ function openCatalogueInstalls() {
   return installs;
 }
 let catalogueInstalls = openCatalogueInstalls();
+// migrate-data-dir: one at a time, and none after a successful move until the restart.
+let migrating = false;
+let dataHomeMoved = false;
+const MIGRATION_RUNNING = 'Un déplacement du dossier de données est déjà en cours : attends qu’il se termine.';
+const DATA_HOME_MOVED = 'Le dossier de données a déjà été déplacé : redémarre openagent avant de le déplacer à nouveau.';
 // index_status (semantic search): folder (resolved absolute path) -> {state, current?, total?, message?}.
 // state.index_status in the previous NiceGUI app was a single free-form string a background thread
 // updated in place; here it is a real small state machine ('idle'|'indexing'|'ready'|'error') per
@@ -1192,22 +1197,35 @@ async function handle(message) {
     // HuggingFace API — never set outside tests.
     if (op === 'test-hf-token') result = await testHfToken(payload.token, process.env.OPENAGENT_HF_ENDPOINT ? { baseUrl: process.env.OPENAGENT_HF_ENDPOINT } : undefined);
     if (op === 'migrate-data-dir') {
-      // Pointed at the folder it already is, nothing moves: the catalogue and the log go on (M-g).
-      const moving = !samePath(String(payload.newDir), dataHome);
-      // The catalogue writes in the data home on its own (the queue resumed at startup, a download's .part and queue
-      // lines, a wish): it stops first, its last write done, so nothing races the move — a running download keeps its
-      // .part and its line, which move with the data and resume at the next start, in the new home.
-      if (moving) await catalogueInstalls.close();
+      // One migration at a time, and none once the data home has moved: `dataHome` stays the old folder until the
+      // restart, so a second move would work on it (and a refused one would reopen the catalogue there).
+      if (dataHomeMoved) throw new Error(DATA_HOME_MOVED);
+      if (migrating) throw new Error(MIGRATION_RUNNING);
+      migrating = true;
       try {
-        result = await migrateDataDir(dataHome, defaultHome, payload.newDir);
-      } catch (error) {
-        // Refused (a relative path, a target that holds data…): the data home stays where it is, and so does the queue.
-        if (moving) catalogueInstalls = openCatalogueInstalls();
-        throw error;
+        // Pointed at the folder it already is, nothing moves: the catalogue and the log go on (M-g).
+        const moving = !samePath(String(payload.newDir), dataHome);
+        // The catalogue writes in the data home on its own (the queue resumed at startup, a download's .part and queue
+        // lines, a wish): it stops first, its last write done, so nothing races the move — a running download keeps
+        // its .part and its line, which move with the data and resume at the next start, in the new home.
+        if (moving) await catalogueInstalls.close();
+        try {
+          result = await migrateDataDir(dataHome, defaultHome, payload.newDir);
+        } catch (error) {
+          // Refused before anything moved (a relative path, a target that holds data…) in the usual case: this
+          // request closed the catalogue, so it alone reopens it on the same home — never while the app closes.
+          if (moving && !shuttingDown) catalogueInstalls = openCatalogueInstalls();
+          throw error;
+        }
+        // The data home moved: a turn line or a catalogue write now would land in the old one. Nothing more until the
+        // restart: the log is suspended, the catalogue stays closed, and any further migration is refused.
+        if (moving) {
+          dataHomeMoved = true;
+          turnLog.suspend();
+        }
+      } finally {
+        migrating = false;
       }
-      // The data home moved: a turn line or a catalogue write now would land in the old one. Nothing more until the
-      // restart: the log is suspended and the catalogue stays closed (an install or a cancel is refused).
-      if (moving) turnLog.suspend();
     }
     if (op === 'init-project') result = await initializeProject(payload.folder, Boolean(payload.overwrite));
     if (op === 'plugin-list') {

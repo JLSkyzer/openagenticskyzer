@@ -414,19 +414,71 @@ test('worker migrate-data-dir: a running download stops before the data home mov
   events.stop();
 });
 
-test('worker migrate-data-dir refused (target not empty): the catalogue goes on in the same home', { timeout: 120_000 }, async t => {
+/** Waits until `path` holds exactly `size` bytes. */
+async function untilSize(path: string, size: number, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(existsSync(path) && statSync(path).size === size)) {
+    if (Date.now() > end) throw new Error(`${path} never reached ${size} bytes`);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+test('worker migrate-data-dir refused (target not empty): the held download resumes where it stopped and ends, in the same home', { timeout: 120_000 }, async t => {
   const { hf, root, home, worker } = await setup(t);
+  hf.setFile('owner/held-GGUF/held-Q4.gguf', STORIES_BYTES, { holdAfter: 1000, redirect: 'none' });
+  const events = jobEvents(worker);
+  const job = await callWorker(worker, 'catalogue-install', { repo: 'owner/held-GGUF', variantName: 'held-Q4', activate: false });
+  await untilSize(join(home, 'models', 'held-Q4.gguf.part'), 1000);
   const occupied = join(root, 'occupe');
   await mkdir(occupied);
   await writeFile(join(occupied, 'autre.txt'), 'x');
   await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir: occupied }), /contient déjà/);
-  hf.setFile('owner/tiny-GGUF/tiny-Q4.gguf', STORIES_BYTES, { redirect: 'none' });
-  const events = jobEvents(worker);
-  const job = await callWorker(worker, 'catalogue-install', { repo: 'owner/tiny-GGUF', variantName: 'tiny-Q4', activate: false });
   const done = await events.until(j => j.id === job.id && END.has(j.state));
   assert.equal(done.state, 'done', done.error);
-  assert.ok(existsSync(join(home, 'models', 'tiny-Q4.gguf')));
+  assert.ok(existsSync(join(home, 'models', 'held-Q4.gguf')));
+  assert.deepEqual(hf.hits.filter(h => h.path.includes('/resolve/')).map(h => h.range), [undefined, 'bytes=1000-'], 'resumed with a Range, not from zero');
   events.stop();
+});
+
+// Ruling (fix round 1): after a successful move, every further migration is refused until the restart — a refused
+// second move must not reopen the catalogue on the old home.
+test('worker migrate-data-dir twice after a success: the second is refused, the old home keeps the pointer only, installs stay refused', { timeout: 120_000 }, async t => {
+  const { hf, root, home, worker } = await setup(t);
+  const newDir = join(root, 'deplace');
+  assert.deepEqual((await callWorker(worker, 'migrate-data-dir', { newDir })).errors, []);
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir }), /redémarre/);
+  await assert.rejects(callWorker(worker, 'migrate-data-dir', { newDir: join(root, 'encore') }), /redémarre/);
+  hf.setFile('owner/tiny-GGUF/tiny-Q4.gguf', STORIES_BYTES, { redirect: 'none' });
+  await assert.rejects(callWorker(worker, 'catalogue-install', { repo: 'owner/tiny-GGUF', variantName: 'tiny-Q4', activate: true }), /fermé/);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
+  assert.equal(existsSync(join(root, 'encore')), false, 'the refused target is not even created');
+});
+
+// Ruling (fix round 1): one migration at a time; the request that closed the catalogue is the only one to reopen it.
+test('worker migrate-data-dir: two at once with a held download — the second is refused, the first moves everything', { timeout: 120_000 }, async t => {
+  const { hf, root, home, worker } = await setup(t);
+  hf.setFile('owner/held-GGUF/held-Q4.gguf', STORIES_BYTES, { holdAfter: 1000, redirect: 'none' });
+  const job = await callWorker(worker, 'catalogue-install', { repo: 'owner/held-GGUF', variantName: 'held-Q4', activate: false });
+  await untilSize(join(home, 'models', 'held-Q4.gguf.part'), 1000);
+  const occupied = join(root, 'occupe');
+  await mkdir(occupied);
+  await writeFile(join(occupied, 'autre.txt'), 'x');
+  const newDir = join(root, 'deplace');
+  const [first, second] = await Promise.allSettled([
+    callWorker(worker, 'migrate-data-dir', { newDir }),
+    callWorker(worker, 'migrate-data-dir', { newDir: occupied }),
+  ]);
+  assert.equal(first.status, 'fulfilled', String((first as PromiseRejectedResult).reason));
+  assert.deepEqual((first as PromiseFulfilledResult<any>).value.errors, []);
+  assert.equal(second.status, 'rejected');
+  assert.match(String((second as PromiseRejectedResult).reason), /en cours/);
+  await assert.rejects(callWorker(worker, 'catalogue-install', { repo: 'owner/held-GGUF', variantName: 'held-Q4', activate: false }), /fermé/);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(readdirSync(home), ['redirect.json'], 'the old home keeps the pointer only');
+  const stored = JSON.parse(readFileSync(join(newDir, 'model-downloads.json'), 'utf8'));
+  assert.deepEqual(stored.jobs.map((j: any) => [j.id, j.state]), [[job.id, 'downloading']]);
+  assert.equal(statSync(join(newDir, 'models', 'held-Q4.gguf.part')).size, 1000);
 });
 
 // Review Focus 3: the turn keeps the model it started with; the new one answers from the next send.

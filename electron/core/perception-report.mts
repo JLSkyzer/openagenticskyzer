@@ -9,9 +9,10 @@ export interface PerceptionReport { source: ReportSource; model: { id: string; n
 /** What an earlier turn keeps of a report, in characters. */
 export const EARLIER_REPORT_CHARS = 600;
 
-/** No `<<` nor `>>` (the block's delimiters) and no control character but the line feed — removed FIRST, so that one
- * placed between two `<` cannot leave a delimiter behind. */
-const neutral = (value: string) => value.replace(/(?!\n)\p{Cc}/gu, '').replaceAll('<<', '‹‹').replaceAll('>>', '››');
+/** No `<<` nor `>>` (the block's delimiters), no control character but the line feed and no invisible format character
+ * (zero width, soft hyphen, bidi controls; an emoji joined by ZWJ comes apart) — removed FIRST, so that one placed
+ * between two `<` can neither leave a delimiter behind nor make a look-alike of it. */
+const neutral = (value: string) => value.replace(/(?!\n)[\p{Cc}\p{Cf}]/gu, '').replaceAll('<<', '‹‹').replaceAll('>>', '››');
 /** For what sits inside one of our lines: it cannot start another. */
 const oneLine = (value: string) => neutral(value).replace(/[\n\p{Zl}\p{Zp}]+/gu, ' ');
 const unquoted = (value: string) => value.replace(/[«»]/g, '"');

@@ -182,6 +182,8 @@ export interface DownloadJob {
    */
   error: string | null;
   finalPath: string | null;
+  /** Asked with « Installer et utiliser »: kept by the worker with the job, across a restart too (T7-M9). */
+  activate: boolean;
 }
 export interface CatalogueDownloadEvent { type: 'event'; event: 'catalogue-download'; job: DownloadJob }
 

@@ -15,8 +15,8 @@ import {
 import { cleanIpcError } from '../../ipc/errors';
 import { formatBytes } from '../../../../core/units.mts';
 import {
-  closeDropsJob, doneText, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, NO_HASH_TEXT,
-  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall,
+  closeDropsJob, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, jobDoneText, NO_HASH_TEXT,
+  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, retryInstall, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall,
   type CatalogueSortChoice,
 } from './catalogue-view';
 
@@ -27,10 +27,9 @@ const buttonClass = 'rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 t
 const primaryClass = 'rounded-lg bg-purple-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-800 disabled:opacity-60';
 const fieldStyle = { background: '#1a1a1a', border: '1px solid #2a2a2a' };
 
-// Kept across openings of the dialog, for the app's session: the downloads the user closed, and those started with
-// « Installer et utiliser » (a job does not say whether it will be activated).
+// Kept across openings of the dialog, for the app's session: the downloads the user closed. Whether a job was started
+// with « Installer et utiliser » is said by the job itself (DownloadJob.activate), across a restart too.
 const dismissedJobs = new Set<string>();
-const activatingJobs = new Set<string>();
 
 function Stars({ score }: { score: Pick<ModelScore, 'stars'> }) {
   return (
@@ -95,7 +94,7 @@ function DownloadRow({ job, note, projectHasModel, onCancel, onRetry, onDismiss 
       {job.state === 'done' && (
         <div className="flex items-center gap-2">
           <span data-testid="oa-catalogue-download-done" className="text-xs text-green-500">
-            {doneText(activatingJobs.has(job.id), projectHasModel)}
+            {jobDoneText(job, projectHasModel)}
           </span>
           <button type="button" onClick={onDismiss} className={'ml-auto ' + buttonClass}>Fermer</button>
         </div>
@@ -274,7 +273,6 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
     setBusyKey(`${repo}\n${variantName}`);
     try {
       const job = await catalogueInstall(repo, variantName, activate);
-      if (activate) activatingJobs.add(job.id);
       dismissedJobs.delete(job.id);
       // An event may already have brought a later state of the same job: it is kept.
       setJobs(previous => (previous.has(job.id) ? previous : new Map(previous).set(job.id, job)));
@@ -343,7 +341,11 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
               note={notes.get(job.id) ?? null}
               projectHasModel={projectHasModel}
               onCancel={() => void cancel(job)}
-              onRetry={() => { dismiss(job); void install(job.repo, job.variantName, activatingJobs.has(job.id)); }}
+              onRetry={() => {
+                const again = retryInstall(job);
+                dismiss(job);
+                void install(again.repo, again.variantName, again.activate);
+              }}
               onDismiss={() => close(job)}
             />
           ))}

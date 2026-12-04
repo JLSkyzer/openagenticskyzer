@@ -402,7 +402,7 @@ export class CatalogueInstalls {
     const key = intentKey(repo, variant.name, dir);
     if (activate) await this.mark(key, true);
     try {
-      return await this.downloads.add(repo, variant, dir);
+      return await this.downloads.add(repo, variant, dir, activate);
     } catch (error) {
       const stillRunning = this.downloads.list().some(job => isActive(job) && intentKey(job.repo, job.variantName, job.dir) === key);
       if (activate && !stillRunning) await this.forget(key);

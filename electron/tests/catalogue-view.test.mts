@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CATALOGUE_CLOSED_TEXT, closeDropsJob, doneText, downloadBadge, fitText, relookPlan, RELOOK_LIMIT, toolsCutText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, isSuspendedJob,
-  progressOf, recommendationText, slowNote, sortItems, starParts, variantInstall,
+  jobDoneText, progressOf, recommendationText, retryInstall, slowNote, sortItems, starParts, variantInstall,
 } from '../renderer-src/src/components/model/catalogue-view.ts';
 import { readModelEvent } from '../renderer-src/src/state/model-event.ts';
 import { DOWNLOADS_CLOSED } from '../core/model-download.mts';
@@ -16,7 +16,7 @@ const score = (stars: number, extra: Partial<ModelScore> = {}): ModelScore => ({
 function job(extra: Partial<DownloadJob> = {}): DownloadJob {
   return {
     id: 'j', repo: 'owner/model-GGUF', variantName: 'model-Q4_K_M', dir: '/models', files: [], state: 'downloading',
-    receivedBytes: 0, totalBytes: 1000, bytesPerSecond: 100, error: null, finalPath: null, ...extra,
+    receivedBytes: 0, totalBytes: 1000, bytesPerSecond: 100, error: null, finalPath: null, activate: false, ...extra,
   };
 }
 
@@ -148,6 +148,15 @@ test('doneText: the end of an install says which model answers next, true in a p
   assert.equal(doneText(true, true), 'Installé et choisi comme modèle par défaut : ce projet garde son propre modèle (Réglages › Dossier).');
   assert.equal(doneText(false, false), 'Installé : il est dans tes modèles locaux, ci-dessous.');
   assert.equal(doneText(false, true), 'Installé : il est dans tes modèles locaux, ci-dessous.');
+});
+
+test('T7-M9: the done text and « Réessayer » read the wish from the job itself, so a restart does not lose it', () => {
+  const asked = job({ state: 'done', activate: true });
+  assert.equal(jobDoneText(asked, false), doneText(true, false));
+  assert.equal(jobDoneText(asked, true), doneText(true, true));
+  assert.equal(jobDoneText(job({ state: 'done' }), false), doneText(false, false));
+  assert.deepEqual(retryInstall(job({ state: 'error', error: 'Coupure.', activate: true })), { repo: 'owner/model-GGUF', variantName: 'model-Q4_K_M', activate: true });
+  assert.deepEqual(retryInstall(job({ state: 'error', error: 'Coupure.' })), { repo: 'owner/model-GGUF', variantName: 'model-Q4_K_M', activate: false });
 });
 
 test('isSuspendedJob: an active job with a reason waits for the restart and is not « en cours »', () => {

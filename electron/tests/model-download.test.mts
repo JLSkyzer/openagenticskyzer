@@ -661,6 +661,45 @@ test('after a restart the finished lines are gone, the failed one stays so its .
   assert.equal(second.manager.list()[0].error, ACCESS_DENIED);
 });
 
+// T7-M9: the page forgot after a restart which job was « Installer et utiliser ».
+test('the « use it » wish travels with the job: in its events, and in its failed line after a restart', async t => {
+  const b = await bench(t);
+  const good = randomBytes(4 * KB);
+  const bad = randomBytes(4 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, good);
+  b.hf.setFile(`${REPO}/b.gguf`, bad, { status: 403 });
+  const first = b.open();
+  const a = await first.manager.add(REPO, variantOf('a', ['a.gguf', good]), b.dir, true);
+  const c = await first.manager.add(REPO, variantOf('b', ['b.gguf', bad]), b.dir, true);
+  assert.equal(a.activate, true);
+  assert.equal((await first.settled(a.id)).activate, true);
+  assert.equal(first.done[0].activate, true, 'the done job says it');
+  assert.equal((await first.settled(c.id)).state, 'error');
+  await first.manager.close();
+
+  const second = b.open();
+  await second.manager.resume();
+  assert.deepEqual(second.manager.list().map(j => [j.id, j.state, j.activate]), [[c.id, 'error', true]]);
+
+  // A plain install says false; asked again with the wish while it runs, the running line takes it.
+  const held = randomBytes(4 * KB);
+  b.hf.setFile(`${REPO}/h.gguf`, held, { holdAfter: 1 * KB, redirect: 'none' });
+  const plain = await second.manager.add(REPO, variantOf('h', ['h.gguf', held]), b.dir);
+  assert.equal(plain.activate, false);
+  const again = await second.manager.add(REPO, variantOf('h', ['h.gguf', held]), b.dir, true);
+  assert.deepEqual([again.id, again.activate], [plain.id, true]);
+  assert.equal(second.changes.at(-1)?.activate, true, 'the page is told');
+});
+
+test('a stored line without the wish field reads as not asked', async t => {
+  const b = await bench(t);
+  const old = { id: 'old', repo: REPO, variantName: 'a', dir: b.dir, files: [], state: 'error', receivedBytes: 0, totalBytes: 0, bytesPerSecond: null, error: 'x', finalPath: null };
+  await writeFile(b.store, JSON.stringify({ jobs: [old], parts: {} }));
+  const { manager } = b.open();
+  await manager.resume();
+  assert.equal(manager.list()[0].activate, false);
+});
+
 test('resume is safe on an absent store, and add works without an explicit resume', async t => {
   const b = await bench(t);
   const { manager, settled } = b.open();

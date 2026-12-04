@@ -112,6 +112,16 @@ export function doneText(activated: boolean, projectHasModel: boolean): string {
     : 'Installé et activé : c’est lui qui répondra à ton prochain message.';
 }
 
+/** doneText for a finished job, from the wish it carries (DownloadJob.activate): true after a restart too (T7-M9). */
+export function jobDoneText(job: DownloadJob, projectHasModel: boolean): string {
+  return doneText(job.activate === true, projectHasModel);
+}
+
+/** What « Réessayer » asks for a failed job: the same model and version, with the same « use it » wish (T7-M9). */
+export function retryInstall(job: DownloadJob): { repo: string; variantName: string; activate: boolean } {
+  return { repo: job.repo, variantName: job.variantName, activate: job.activate === true };
+}
+
 /** What is left of a download, in words; what the job is doing when no time can be given; '' once it has ended. */
 export function formatEta(job: DownloadJob): string {
   if (job.state === 'queued') return 'En attente : un autre téléchargement passe avant';

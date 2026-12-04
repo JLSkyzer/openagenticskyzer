@@ -32,6 +32,11 @@ export interface DownloadJob {
    */
   error: string | null;
   finalPath: string | null;
+  /**
+   * Asked with « Installer et utiliser »: the page's done text and « Réessayer » keep that wish, across a restart too
+   * (T7-M9). Only said here; what activates the model at the end is the wish in catalogue-installs.json.
+   */
+  activate: boolean;
 }
 
 export const MODEL_DISK_MARGIN_BYTES = 1_073_741_824;
@@ -231,6 +236,7 @@ export class ModelDownloads {
     this.jobs = jobs.filter(job => job.state !== 'done' && job.state !== 'cancelled');
     this.parts = stored.parts && typeof stored.parts === 'object' ? stored.parts : {};
     for (const job of this.jobs) {
+      job.activate = job.activate === true;     // a line written before the field existed: not said, so false
       if (!isActive(job)) continue;
       job.bytesPerSecond = null;
       if (await isDirectory(job.dir)) {
@@ -245,11 +251,12 @@ export class ModelDownloads {
     this.pump();
   }
 
-  add(repo: string, variant: ModelVariant, dir: string): Promise<DownloadJob> {
-    return this.call(() => this.addNow(repo, variant, dir));
+  /** `activate`: the job is marked as asked with « Installer et utiliser » (DownloadJob.activate). */
+  add(repo: string, variant: ModelVariant, dir: string, activate = false): Promise<DownloadJob> {
+    return this.call(() => this.addNow(repo, variant, dir, activate === true));
   }
 
-  private async addNow(repo: string, variant: ModelVariant, dir: string): Promise<DownloadJob> {
+  private async addNow(repo: string, variant: ModelVariant, dir: string, activate: boolean): Promise<DownloadJob> {
     checkRepo(repo);
     checkFiles(variant?.files);
     const files = variant.files.map(file => ({ ...file }));
@@ -259,7 +266,15 @@ export class ModelDownloads {
     try { await mkdir(folder, { recursive: true }); } catch { throw new DownloadFailure(MODELS_DIR_GONE); }
 
     const same = this.jobs.find(job => isActive(job) && job.repo === repo && job.variantName === variant.name && samePath(job.dir) === samePath(folder));
-    if (same) return clone(same);
+    if (same) {
+      // Asked again, now with « Installer et utiliser »: the running line says so from now on.
+      if (activate && !same.activate) {
+        same.activate = true;
+        await this.persist();
+        this.emit(same);
+      }
+      return clone(same);
+    }
     const names = new Set(files.map(file => samePath(safeModelFileName(file.path))));
     const overlaps = (job: DownloadJob) => samePath(job.dir) === samePath(folder) && job.files.some(file => {
       try { return names.has(samePath(safeModelFileName(file.path))); } catch { return false; }
@@ -270,7 +285,7 @@ export class ModelDownloads {
     this.jobs = this.jobs.filter(job => isActive(job) || !overlaps(job));
     const job: DownloadJob = {
       id: randomUUID(), repo, variantName: variant.name, dir: folder, files, state: 'queued',
-      receivedBytes: 0, totalBytes: totalOf(files), bytesPerSecond: null, error: null, finalPath: null,
+      receivedBytes: 0, totalBytes: totalOf(files), bytesPerSecond: null, error: null, finalPath: null, activate,
     };
     this.jobs.push(job);
     const added = clone(job);

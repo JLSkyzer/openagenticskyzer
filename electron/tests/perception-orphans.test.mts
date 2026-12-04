@@ -1,0 +1,155 @@
+// The record of the running llama-server and the clean-up after a crash (perception, Task 7). The targets are real
+// `node` children of this test, described by the real system query: a process is killed only when its path AND its
+// creation time match the record. The mismatch tests pass a kill spy, so even a wrong verdict could kill nothing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, recordServer,
+} from '../core/perception-orphans.cjs';
+import { removeAtEnd } from './teardown.mts';
+
+type T = { after(fn: () => unknown): void; diagnostic?(m: string): void };
+
+async function home(t: T): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'oa-perception-orphans-'));
+  removeAtEnd(t, dir);
+  return dir;
+}
+
+/** A real idle node child, killed when the test ends whatever happened; resolves once its code runs. */
+async function idleChild(t: T): Promise<ChildProcess & { pid: number }> {
+  const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000); setTimeout(() => process.exit(4), 60000)'],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, 'exit');
+    }
+  });
+  await once(child.stdout!, 'data');
+  return child as ChildProcess & { pid: number };
+}
+
+function spyKill() {
+  const calls: number[] = [];
+  return { calls, kill: async (pid: number) => { calls.push(pid); } };
+}
+
+const running = (child: ChildProcess) => child.exitCode === null && child.signalCode === null;
+
+test('recordServer writes the record and clearServerRecord removes only its own pid', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'perception', 'server.json');
+  await recordServer(file, { pid: 4242, exe: process.execPath, startedAt: 1000 });
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { pid: 4242, exe: process.execPath, startedAt: 1000 });
+  await clearServerRecord(file, 4343);
+  assert.equal(existsSync(file), true, 'another pid leaves the record');
+  await clearServerRecord(file, 4242);
+  assert.equal(existsSync(file), false);
+  await clearServerRecord(file, 4242); // absent: nothing to do
+});
+
+test('describeProcess reads this process: its path and its start time', { skip: process.platform !== 'win32' && 'Windows query' }, async () => {
+  const found = await describeProcess(process.pid);
+  assert.ok(found);
+  assert.equal(found.path?.toLowerCase(), process.execPath.toLowerCase());
+  const startedAt = Date.now() - process.uptime() * 1000;
+  assert.ok(found.createdAt !== null && Math.abs(found.createdAt - startedAt) < 5000, `${found.createdAt} vs ${startedAt}`);
+});
+
+test('parseCreationDate reads both PowerShell forms and nothing else', () => {
+  assert.equal(parseCreationDate('/Date(1796411081325)/'), 1796411081325);
+  assert.equal(parseCreationDate('2026-12-04T10:00:00.000Z'), Date.parse('2026-12-04T10:00:00.000Z'));
+  assert.equal(parseCreationDate('later'), null);
+  assert.equal(parseCreationDate(null), null);
+});
+
+test('killRecordedServer kills a live process whose path and start time match, then clears the record', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'server.json');
+  const child = await idleChild(t);
+  await recordServer(file, { pid: child.pid, exe: process.execPath, startedAt: Date.now() });
+  const exited = once(child, 'exit');
+  assert.equal(await killRecordedServer(file), 'killed');
+  await exited;
+  assert.equal(running(child), false);
+  assert.equal(existsSync(file), false);
+});
+
+test('a live process with another path is never killed', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'server.json');
+  const child = await idleChild(t);
+  const spy = spyKill();
+  await recordServer(file, { pid: child.pid, exe: join(dir, 'llama-server.exe'), startedAt: Date.now() });
+  assert.equal(await killRecordedServer(file, { kill: spy.kill }), 'not-ours');
+  assert.deepEqual(spy.calls, []);
+  // And with the real kill, still nothing is killed.
+  await recordServer(file, { pid: child.pid, exe: join(dir, 'llama-server.exe'), startedAt: Date.now() });
+  assert.equal(await killRecordedServer(file), 'not-ours');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(running(child), true, 'the process is alive');
+  assert.equal(existsSync(file), false, 'the record is cleared anyway');
+});
+
+test('a start time 60 s away is not-ours', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'server.json');
+  const child = await idleChild(t);
+  for (const startedAt of [Date.now() - 60_000, Date.now() + 60_000]) {
+    const spy = spyKill();
+    await recordServer(file, { pid: child.pid, exe: process.execPath, startedAt });
+    assert.equal(await killRecordedServer(file, { kill: spy.kill }), 'not-ours');
+    assert.deepEqual(spy.calls, []);
+    assert.equal(existsSync(file), false);
+  }
+  assert.equal(running(child), true);
+});
+
+test('a process the system cannot describe fully is not-ours', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'server.json');
+  for (const found of [{ path: null, createdAt: Date.now() }, { path: process.execPath, createdAt: null }]) {
+    const spy = spyKill();
+    await recordServer(file, { pid: 999_999, exe: process.execPath, startedAt: Date.now() });
+    assert.equal(await killRecordedServer(file, { describe: async () => found, kill: spy.kill }), 'not-ours');
+    assert.deepEqual(spy.calls, []);
+  }
+});
+
+test('a record naming this very process, or unreadable, is not-ours and cleared', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'server.json');
+  const spy = spyKill();
+  await recordServer(file, { pid: process.pid, exe: process.execPath, startedAt: Date.now() - process.uptime() * 1000 });
+  assert.equal(await killRecordedServer(file, { kill: spy.kill }), 'not-ours');
+  await writeFile(file, '{ not json');
+  assert.equal(await killRecordedServer(file, { kill: spy.kill }), 'not-ours');
+  await writeFile(file, JSON.stringify({ pid: '12; Stop-Process', exe: process.execPath, startedAt: 1 }));
+  assert.equal(await killRecordedServer(file, { kill: spy.kill }), 'not-ours');
+  assert.deepEqual(spy.calls, []);
+  assert.equal(existsSync(file), false);
+});
+
+test('a dead pid is gone', async t => {
+  const dir = await home(t);
+  const file = join(dir, 'server.json');
+  const child = spawn(process.execPath, ['-e', ''], { windowsHide: true, stdio: 'ignore' });
+  await once(child, 'exit');
+  const spy = spyKill();
+  await recordServer(file, { pid: child.pid!, exe: process.execPath, startedAt: Date.now() });
+  assert.equal(await killRecordedServer(file, { kill: spy.kill }), 'gone');
+  assert.deepEqual(spy.calls, []);
+  assert.equal(existsSync(file), false);
+});
+
+test('no file is none', async t => {
+  const dir = await home(t);
+  assert.equal(await killRecordedServer(join(dir, 'server.json')), 'none');
+});

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DownloadJob } from '../core/model-download.mts';
 import { perceptionModel, perceptionVariant } from '../core/perception-catalogue.mts';
-import { NOT_READY_TEXT, perceptionReadiness, PerceptionStore, type InstalledPerceptionModel } from '../core/perception-store.mts';
+import { NOT_READY_TEXT, perceptionFilePaths, perceptionReadiness, PerceptionStore, type InstalledPerceptionModel } from '../core/perception-store.mts';
 import { SettingsService } from '../core/settings.mts';
 import { removeAtEnd } from './teardown.mts';
 
@@ -85,6 +85,24 @@ test('a stored entry whose file name leaves its folder is neither listed nor del
   await store.remove('gemma-4-e4b');
   assert.equal(await exists(victim), true);
   assert.deepEqual(await readJson(join(home, 'perception-models.json')), []);
+});
+
+test('a catalogue model is listed only with the catalogue’s two file names, and the server paths come from them', async t => {
+  const { root, home, store } = await fixture(t);
+  const model = perceptionModel('gemma-4-e4b')!;
+  const dir = join(root, 'models', 'renamed');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'autre.gguf'), 'xxx');
+  await writeFile(join(dir, model.mmproj.path), 'xxxxx');
+  await writeFile(join(home, 'perception-models.json'), JSON.stringify([
+    { id: model.id, dir, files: [{ name: 'autre.gguf', size: 3 }, { name: model.mmproj.path, size: 5 }], installedAt: '2026-12-04T00:00:00.000Z' },
+  ]));
+  assert.deepEqual(await store.installed(), [], 'a model file under another name is not the catalogue model');
+
+  const job = await downloaded(root);
+  await store.record(job);
+  const [entry] = await store.installed();
+  assert.deepEqual(perceptionFilePaths(model, entry), { model: join(job.dir, model.model.path), mmproj: join(job.dir, model.mmproj.path) });
 });
 
 test('remove deletes both files and the entry', async t => {

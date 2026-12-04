@@ -83,8 +83,11 @@ export function renderEntries(messages: readonly ExportMessage[], categoryOf: (n
     const perception = reportsOf(message, kind, call?.name);
     const reports = perception ? { perception } : {};
     if (kind === 'tool') {
+      // A `voir` result repeats text read from an image (a `![x](http://…)` would be fetched when the .md is opened):
+      // when its report can be read, only the report's own escaped block stands for it, in every format.
+      const seen = call?.name === 'voir' && perception !== undefined;
       entries.push({
-        kind: 'tool', content: message.content, toolName: call?.name,
+        kind: 'tool', content: seen ? '' : message.content, toolName: call?.name,
         tag: tagFor(call ? categoryOf(call.name) : undefined),
         detail: call ? detailFor(call.arguments) : undefined,
         ...reports,

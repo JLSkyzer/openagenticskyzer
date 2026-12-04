@@ -138,6 +138,10 @@ export class PerceptionServer {
 
   get pid(): number { return this.child.pid ?? 0; }
 
+  /** False once it was stopped (stop(), an answer past its delay, the caller's signal) or once the program exited:
+   * such a server answers nothing more, a caller starts another. */
+  get running(): boolean { return this.stopping === null && running(this.child); }
+
   static async start(options: StartOptions, signal?: AbortSignal): Promise<PerceptionServer> {
     signal?.throwIfAborted();
     const key = randomBytes(32).toString('hex');

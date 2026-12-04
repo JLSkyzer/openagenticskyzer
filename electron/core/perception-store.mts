@@ -48,6 +48,26 @@ function isEntry(value: unknown): value is InstalledPerceptionModel {
     && value.files.every(file => isObject(file) && isOwnFileName(file.name) && Number.isSafeInteger(file.size));
 }
 
+/** The names the download gives a catalogue model's two files: the one source of the names `installed()` requires and
+ * of the paths the server is started with (`perceptionFilePaths`). */
+function catalogueFileNames(model: PerceptionModelInfo): { model: string; mmproj: string } {
+  return { model: safeModelFileName(model.model.path), mmproj: safeModelFileName(model.mmproj.path) };
+}
+
+/** The model and projector files of an installed catalogue model, as the perception server is given them. */
+export function perceptionFilePaths(model: PerceptionModelInfo, installed: InstalledPerceptionModel): { model: string; mmproj: string } {
+  const names = catalogueFileNames(model);
+  return { model: join(installed.dir, names.model), mmproj: join(installed.dir, names.mmproj) };
+}
+
+/** A known model's entry must hold the catalogue's two file names (names only: a size is checked against the disk). */
+function hasCatalogueFiles(entry: InstalledPerceptionModel): boolean {
+  const model = perceptionModel(entry.id);
+  if (!model) return true;
+  const names = catalogueFileNames(model);
+  return [names.model, names.mmproj].every(name => entry.files.some(file => file.name === name));
+}
+
 const hasId = (value: unknown, id: string) => isObject(value) && value.id === id;
 const entriesOf = (raw: unknown): unknown[] => (Array.isArray(raw) ? raw : []);
 const choicesOf = (raw: unknown): Record<string, unknown> => (isObject(raw) ? { ...raw } : {});
@@ -74,9 +94,10 @@ export class PerceptionStore {
     this.projectsFile = join(home, 'project-perception.json');
   }
 
-  /** The recorded models whose files are all there at their recorded size. A hidden entry is kept in the file. */
+  /** The recorded models whose files are all there at their recorded size — for a catalogue model, its two files by
+   * the catalogue's names. A hidden entry is kept in the file. */
   async installed(): Promise<InstalledPerceptionModel[]> {
-    const entries = entriesOf(await this.store.read<unknown>(this.modelsFile, [])).filter(isEntry);
+    const entries = entriesOf(await this.store.read<unknown>(this.modelsFile, [])).filter(isEntry).filter(hasCatalogueFiles);
     const complete = await Promise.all(entries.map(isComplete));
     return entries.filter((_, index) => complete[index]);
   }

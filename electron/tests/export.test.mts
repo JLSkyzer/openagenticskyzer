@@ -169,7 +169,7 @@ test('markdown shows each report as a labelled quote after its user message', ()
     '\n## 👤 Utilisateur\n\nregarde\n',
     '\n> **Rapport de perception (indicatif)** — image « a.png » — Gemma — 3,2 s\n> un chat\n> \n> sur un toit\n',
     '\n> **Perception échouée** — image « b.png » : illisible\n',
-    '\n> **[READ]** `voir` —\n> rapport\n',
+    '\n> **[READ]** `voir` —\n> \n',
     '\n> **Rapport de perception (indicatif)** — image « docs/c.png » — Gemma — 12,0 s\n> un chien\n',
     '\n## 🤖 Assistant\n\nvoilà\n',
   ].join('')), markdown);
@@ -217,6 +217,38 @@ test('json carries the perception array', () => {
   ]);
   assert.deepEqual(data[1].perception, [{ name: 'docs/c.png', model: 'Gemma', durationMs: 12000, status: 'ok', text: 'un chien' }]);
   assert.equal('perception' in data[2], false);
+});
+
+test('a voir result with a readable report exports the escaped report, never its raw text', () => {
+  const read = 'texte lu : ![x](http://exemple.invalid/p.png) <img src=http://exemple.invalid/q.png>';
+  const conversation = (perception: unknown) => [
+    { role: 'assistant', content: '', tool_calls: [toolCall('v', 'voir', { question: 'q', image: 'c.png' }), toolCall('r', 'read_file', { path: 'r.md' })] },
+    { role: 'tool', tool_call_id: 'v', content: `<<RAPPORT>>\n${read}\n<<FIN>>`, perception },
+    { role: 'tool', tool_call_id: 'r', content: read },
+  ];
+  for (const status of ['ok', 'failed']) {
+    const entries = renderEntries(conversation(report({ kind: 'file', path: 'c.png' }, read, { status })), categoryOf);
+    const markdown = markdownOf(entries);
+    const voirBlock = markdown.slice(markdown.indexOf('`voir`'), markdown.indexOf('`read_file`'));
+    assert.equal(voirBlock.includes('!['), false, voirBlock);
+    assert.equal(voirBlock.includes('<img'), false, voirBlock);
+    assert.ok(voirBlock.includes('!\\[x](http://exemple.invalid/p.png) &lt;img'), voirBlock);
+    assert.equal(markdown.includes('<<RAPPORT>>'), false);
+    // Another tool's result is unchanged.
+    assert.ok(markdown.includes(`\`read_file\` —\n> ${read}\n`), markdown);
+
+    const html = htmlOf(entries);
+    assert.equal(html.includes('&lt;&lt;RAPPORT&gt;&gt;'), false, html);
+    assert.ok(html.includes("<div class='tool'>[READ] <b>voir</b> — </div>"), html);
+
+    const data = JSON.parse(buildJson(entries));
+    assert.equal(data[0].content, '');
+    assert.equal(data[0].perception[0].text, read);
+    assert.equal(data[1].content, read);
+  }
+  // No readable report: the raw content stays, as before.
+  const plain = renderEntries(conversation({ forged: true }), categoryOf);
+  assert.equal(plain[0].content, `<<RAPPORT>>\n${read}\n<<FIN>>`);
 });
 
 test('a conversation without reports exports exactly as before', () => {

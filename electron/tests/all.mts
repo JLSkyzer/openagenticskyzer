@@ -152,3 +152,4 @@ import './perception-orphans.test.mts';
 import './perception-report.test.mts';
 import './perception.test.mts';
 import './worker-perception-ops.test.mts';
+import './worker-perception-turn.test.mts';

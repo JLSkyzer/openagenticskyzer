@@ -1,5 +1,6 @@
 import type { Attachment } from '../../../core/attachments.mts';
-export type { Attachment };
+import type { PerceptionReport } from '../../../core/perception-report.mts';
+export type { Attachment, PerceptionReport };
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'tool' | 'system';
@@ -212,7 +213,12 @@ export interface ProjectSettings {
 }
 
 // A turn's phase as the worker posts it (worker.mjs::runSend's phase()), mirroring core/model-types.mts.
-export type TurnPhaseName = 'preparing' | 'loading' | 'reading' | 'thinking' | 'writing' | 'tool' | 'stopping';
+// The perception phases (core/perception.mts): preparing the images, loading the perception model, analysing image
+// `index` of `count`, and the chat model loaded again after it made room (`progress` in whole percents).
+export type TurnPhaseName = 'preparing' | 'loading' | 'reading' | 'thinking' | 'writing' | 'tool' | 'stopping'
+  | 'perception-preparing' | 'perception-loading' | 'perception-analyzing' | 'chat-reloading';
+// Mirrors core/perception-store.mts::NotReadyReason: why perception could not see a message's images.
+export type PerceptionNotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing';
 // Mirrors core/model-types.mts::LoadRetry: a second load of the turn, with fewer layers or on the processor.
 export type LoadAttempt = 'fewer-layers' | 'cpu';
 // A turn's figures, joined to its done / stopped (mirrors core/model-types.mts::TurnTiming).
@@ -255,7 +261,11 @@ export type AgentEvent = { seq?: number } & (
       arguments: Record<string, unknown>;
     }
   // `loading` carries its progress in whole percents once the load reports one, `tool` the tool's name.
-  | { type: 'event'; event: 'agent'; runId: string; kind: 'phase'; phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt }
+  | { type: 'event'; event: 'agent'; runId: string; kind: 'phase'; phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt; index?: number; count?: number }
+  // The perception reports of the user message at `index` in the conversation on screen (in the order of its images).
+  | { type: 'event'; event: 'agent'; runId: string; kind: 'perception'; index: number; reports: PerceptionReport[] }
+  // The message has images and perception is not ready: they go to the chat model unseen; `text` says why.
+  | { type: 'event'; event: 'agent'; runId: string; kind: 'perception-unavailable'; reason: PerceptionNotReadyReason; text: string }
   // `timing` is optional: older tests post them bare.
   | { type: 'event'; event: 'agent'; runId: string; kind: 'done'; timing?: TurnTiming }
   | { type: 'event'; event: 'agent'; runId: string; kind: 'stopped'; timing?: TurnTiming }
@@ -283,7 +293,7 @@ export type FolderRun =
       streamingText: string;
       streamingReasoning: string;
       liveTools: Array<{ id: string; tool: string; category?: string }>;
-      phase: { phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt } | null;
+      phase: { phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt; index?: number; count?: number } | null;
       stopping: boolean;
       pendingPermission: { requestId: string; tool: string; category?: string; arguments: Record<string, unknown> } | null;
     }

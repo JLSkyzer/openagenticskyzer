@@ -36,7 +36,7 @@ export const TURN_LOG_RETENTION_DAYS = 14;
 export const MASK = '[masqué]';
 export const SENSITIVE_FILE_MASK = '[masqué : fichier sensible]';
 /** The content keys of an event: dropped by 'metadata', truncated by 'full'. */
-export const CONTENT_FIELDS = ['text', 'reasoning', 'arguments', 'result'] as const;
+export const CONTENT_FIELDS = ['text', 'reasoning', 'arguments', 'result', 'line'] as const;
 
 const DAY_FILE = /^(\d{4})-(\d{2})-(\d{2})\.jsonl$/;
 
@@ -146,7 +146,14 @@ export type TurnLogEvent =
   // loadStages, architecture, levers (only when the bench set one away from its shipped value), promptMs, reuse,
   // and generationId are figures (no content): kept at the `metadata` level too.
   | { event: 'model-ready'; backend: string | null; gpuLayers?: number; totalLayers?: number; contextSize: number; wrapper?: string; segments?: unknown; loadMs?: number; loadStages?: LoadStage[]; architecture?: ModelArchitecture; levers?: Readonly<PerfLevers> }
-  | { event: 'phase'; phase: string; previous: string | null; previousMs: number | null; progress?: number; tool?: string }
+  | { event: 'phase'; phase: string; previous: string | null; previousMs: number | null; progress?: number; tool?: string; index?: number; count?: number }
+  // Perception (core/perception.mts): one line per analysis (`auto`, the message's images) or per `voir` call, and the
+  // perception server's own output, line by line (its key already masked by core/perception-server.mts). Never an
+  // image nor a key; `message` says why it failed.
+  | { event: 'perception'; step: 'auto' | 'voir'; model: string; regime: 'together' | 'exclusive'; images: number; loadMs: number | null; durationMs: number; ok: boolean; message?: string; text?: string }
+  | { event: 'perception-server'; line: string }
+  // The message has images and perception is not ready: why (core/perception-store.mts::NOT_READY_TEXT).
+  | { event: 'perception-unavailable'; reason: string; text: string }
   | { event: 'generation'; step: number; inputTokens: number; outputTokens: number; generationMs: number; promptMs?: number | null; reuse?: ReuseFigures; generationId?: string }
   | { event: 'tool'; tool: string; category?: string; arguments: unknown; durationMs?: number; ok: boolean; result: string }
   | { event: 'reply'; step: number; reasoning?: string; text: string; toolCalls: number }

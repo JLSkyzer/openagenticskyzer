@@ -9,7 +9,7 @@ import { Conversations } from './core/conversations.mts';
 import { FoldersService } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
-import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine } from './core/local-engine.mts';
+import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
 import { copyThenRemove } from './core/safe-move.mts';
 import { TurnLog, pruneTurnLogs, mcpSecretValues } from './core/turn-log.mts';
 import { perfLevers, SHIPPED_LEVERS } from './core/perf-levers.mts';
@@ -53,8 +53,9 @@ import { ProjectTrustService } from './core/project-trust.mts';
 import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
 import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
 import { PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
-import { PerceptionStore, perceptionReadiness, NOT_READY_TEXT } from './core/perception-store.mts';
-import { stopAllPerceptionServers } from './core/perception-server.mts';
+import { PerceptionStore, perceptionReadiness, perceptionFilePaths, NOT_READY_TEXT } from './core/perception-store.mts';
+import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
+import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
 import { killRecordedServer } from './core/perception-orphans.cjs';
 
 // The data home, resolved by core/data-home.cjs exactly as main.cjs resolves it at startup: ~/.openagent followed
@@ -857,6 +858,58 @@ async function estimateModel(payload) {
   return { estimateId: id, estimate: null };
 }
 
+// ── Perception in a turn (core/perception.mts) ─────────────────────────────────────────────────────────────────────
+// The pinned program cannot read WebP: main converts it to PNG (image-convert.cjs). A request { type: 'image-convert',
+// id, base64 } goes to the parent, whose { type: 'image-converted', id, ok, base64?, error? } is taken before `handle`
+// (parentPort listener below). Bounded: past IMAGE_CONVERT_MS, or on any refusal, the conversion has failed.
+const IMAGE_CONVERT_MS = 20_000;
+const IMAGE_CONVERT_FAILED = 'conversion de l’image impossible';
+const pendingConversions = new Map();
+function convertImage(image, signal) {
+  return new Promise((resolvePng, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const id = randomUUID();
+    let timer;
+    const onAbort = () => settle(signal.reason);
+    function settle(error, bytes) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      pendingConversions.delete(id);
+      if (error) reject(error); else resolvePng(imageFromBytes(image.name, bytes));
+    }
+    timer = setTimeout(() => settle(new Error(IMAGE_CONVERT_FAILED)), IMAGE_CONVERT_MS);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    pendingConversions.set(id, answer => {
+      if (answer.ok === true && typeof answer.base64 === 'string') { settle(null, Buffer.from(answer.base64, 'base64')); return; }
+      console.warn(`[perception] ${IMAGE_CONVERT_FAILED} : ${typeof answer.error === 'string' ? answer.error.slice(0, 300) : 'refusée'}`);
+      settle(new Error(IMAGE_CONVERT_FAILED));
+    });
+    parentPort.postMessage({ type: 'image-convert', id, base64: image.bytes.toString('base64') });
+  });
+}
+
+/** Whether a turn in `folder` may use perception (core/perception-store.mts::perceptionReadiness), from the global
+ * switch and model (`config`, null when unreadable: off), the project's choice, the program and the installed models.
+ * A state that cannot be read leaves perception out of the turn: the message goes as before. */
+async function turnPerception(folder, config) {
+  try {
+    const [runtime, installed, project] = await Promise.all([perceptionRuntime.status(), perceptionStore.installed(), perceptionStore.project(folder)]);
+    return perceptionReadiness({
+      enabled: config?.perception_enabled === true, globalModel: config?.perception_model ?? '', project, runtime: runtime.state, installed,
+    });
+  } catch (error) {
+    console.warn(`[perception] état de la perception illisible : ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
+}
+
+/** The images of a conversation's user messages, oldest first: what `voir` may name. */
+function conversationImages(messages) {
+  return messages.flatMap(message => (message.role === 'user' && Array.isArray(message.attachments)
+    ? message.attachments.filter(file => file.content_type === 'image').map(file => imageFromDataUri(file.name, file.content))
+    : []));
+}
+
 /** Runs one agent turn to completion, streaming events to the renderer via parentPort. */
 async function runSend(runId, folder, branchId, text, keep, attachments, { provider, model, engine }) {
   const controller = new AbortController();
@@ -910,7 +963,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   let loggedProgress = null;
   const phase = (name, extra = {}) => {
     if (stopping) return;
-    const key = JSON.stringify([name, extra.progress ?? null, extra.tool ?? null, extra.attempt ?? null]);
+    const key = JSON.stringify([name, extra.progress ?? null, extra.tool ?? null, extra.attempt ?? null, extra.index ?? null, extra.count ?? null]);
     if (key === lastPhase) return;
     lastPhase = key;
     if (name === 'stopping') stopping = true;
@@ -919,7 +972,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // A new phase closes the one shown (previousMs, its duration); a progress or another tool in the same phase does not.
     const now = Date.now();
     const changed = name !== shownPhase;
-    if (name === 'loading' && extra.progress !== undefined) {
+    if ((name === 'loading' || name === 'chat-reloading') && extra.progress !== undefined) {
       const step = JSON.stringify([extra.attempt ?? null, Math.floor(extra.progress / 10)]);
       if (!changed && step === loggedProgress) return;
       loggedProgress = step;
@@ -974,11 +1027,25 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   let attempt;
   // The load's stages and the model's architecture, from its `end` (none for a warm engine): logged on model-ready.
   let loadFigures = null;
+  // The turn's perception session (core/perception.mts), when perception is ready for this folder; closed in `finally`.
+  let session = null;
+  // The perception servers being started for this turn: the turn ends only once each has settled (a stopped start has
+  // killed its process by then).
+  const perceptionStarts = new Set();
+  // A load once the perception took the chat model's place in memory is the chat model coming back: « chat-reloading ».
+  const loadPhase = () => (session?.swapped ? 'chat-reloading' : 'loading');
+  // The perception server stopped, the engine given back and every start settled. Idempotent: called before the
+  // terminal event (a Stop then finds no process and no server.json left) and again in `finally`, whatever ended the
+  // turn. Only once the turn's awaited work has ended: no two session calls ever run at once.
+  const endPerception = async () => {
+    if (session) await session.close().catch(error => console.warn(`[perception] arrêt du serveur de perception : ${error instanceof Error ? error.message : error}`));
+    await Promise.all([...perceptionStarts]);
+  };
   const onLoad = event => {
     if (controller.signal.aborted) return;
-    if (event.kind === 'start') { clock.loadStart(); phase('loading'); }
-    if (event.kind === 'retry') { attempt = event.mode; phase('loading', { attempt, progress: 0 }); }
-    if (event.kind === 'progress') phase('loading', { ...(attempt ? { attempt } : {}), progress: Math.min(100, Math.max(0, Math.floor(event.progress * 100))) });
+    if (event.kind === 'start') { clock.loadStart(); phase(loadPhase()); }
+    if (event.kind === 'retry') { attempt = event.mode; phase(loadPhase(), { attempt, progress: 0 }); }
+    if (event.kind === 'progress') phase(loadPhase(), { ...(attempt ? { attempt } : {}), progress: Math.min(100, Math.max(0, Math.floor(event.progress * 100))) });
     if (event.kind === 'end') { clock.loadEnd(); loadFigures = { stages: event.stages, architecture: event.architecture }; }
   };
   // What a page that lost this run (another folder opened meanwhile) needs to show it again (op folder-runs): the
@@ -1013,12 +1080,79 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // What was typed stays in `content`; the files ride beside it and are expanded only when the model is called.
     collected = [...history, { role: 'user', content: text, ...(attachments.length ? { attachments } : {}) }];
     // A stop during « preparing » is not held up by the tools or the instructions (M-c): each wait is cut short.
-    const { effective, tools, projectTrust } = await untilAborted(registerTools(folder), controller.signal);
+    const registered = await untilAborted(registerTools(folder), controller.signal);
+    const { effective, projectTrust } = registered;
+    let { tools } = registered;
     // The turn log masks hf_token and the secrets of the MCP servers this turn runs, and never logs a file tool's
     // arguments and result on a sensitive or protected path — tested as the file tools test it, relative to the project.
     const protectedRel = protectedPathMatcher(effective.ignored_patterns);
     openLog(logLevel, [hfToken, hfToken.trim(), ...await mcpSecretsFor(folder, projectTrust)],
       path => isSensitiveFile(path) || protectedRel(relative(folder, resolve(folder, path))));
+    // Perception (core/perception.mts). The message's images are analysed by the local perception model before the chat
+    // model answers, and `voir` lets it ask again. Ruling R1: while this turn's session holds the engine exclusive (the
+    // chat model unloaded), nothing here may take the engine's shared gate before session.beforeChatWrites() — it is
+    // awaited before windowFor, before every complete (`chatProvider`) and before a permission request waits for the user.
+    const images = attachments.filter(file => file.content_type === 'image');
+    const readiness = await untilAborted(turnPerception(folder, globalConfig), controller.signal);
+    if (readiness && !readiness.ready && images.length) {
+      const reason = readiness.reason;
+      post({ kind: 'perception-unavailable', reason, text: NOT_READY_TEXT[reason] });
+      log({ event: 'perception-unavailable', reason, text: NOT_READY_TEXT[reason] });
+    }
+    if (readiness?.ready) {
+      const perceptionModel = readiness.model;
+      session = new PerceptionSession({
+        model: perceptionModel,
+        signal: controller.signal,
+        deps: {
+          startServer: signal => {
+            const start = (async () => {
+              // An uninstall or a model removal that began before this turn ends first; then both must still be there.
+              await untilAborted(Promise.all([...perceptionWrites]), signal);
+              // A cancelled estimate may still be inside the engine: the perception load waits for it.
+              await untilAborted(estimateJobs.idle(), signal);
+              const launch = await perceptionLaunch();
+              if (!launch) throw new Error(NOT_READY_TEXT['no-runtime']);
+              const installed = (await perceptionStore.installed()).find(entry => entry.id === perceptionModel.id);
+              if (!installed) throw new Error(NOT_READY_TEXT['model-missing']);
+              const paths = perceptionFilePaths(perceptionModel, installed);
+              const server = await PerceptionServer.start({
+                launch, model: paths.model, mmproj: paths.mmproj, imageTokens: perceptionModel.imageTokens,
+                recordFile: PERCEPTION_SERVER_RECORD, onLog: line => log({ event: 'perception-server', line }),
+              }, signal);
+              // Started just as the turn stopped: stopped here, so that this start settles with no process left.
+              if (signal.aborted) { await server.stop(); throw signal.reason; }
+              return server;
+            })();
+            const settled = start.then(() => undefined, () => undefined);
+            perceptionStarts.add(settled);
+            void settled.then(() => perceptionStarts.delete(settled));
+            return start;
+          },
+          chatLoaded: () => warmModelPath() !== null,
+          memory: async () => {
+            const hardware = await readHardware();
+            return { vramFree: hardware.vram?.free ?? null, ramFree: hardware.ram.free };
+          },
+          holdFreedEngine: async signal => {
+            // A cancelled estimate still running natively must end before the engine is freed for another model.
+            estimateJobs.cancelAll();
+            await untilAborted(estimateJobs.idle(), signal);
+            return holdFreedEngine(signal);
+          },
+          convert: convertImage,
+          phase: (name, extra) => phase(name, extra ?? {}),
+          log: event => log({ event: 'perception', model: perceptionModel.id, ...event }),
+          now: () => Date.now(),
+        },
+      });
+      // The built-in `voir` replaces any extension tool of that name (an MCP server's, a plugin's).
+      for (const tool of tools) if (tool.name === 'voir') console.warn('[perception] outil voir de l’extension ignoré : la perception intégrée le remplace');
+      tools = [...tools.filter(tool => tool.name !== 'voir'), voirTool({
+        session: () => session, folder, ignoredPatterns: effective.ignored_patterns,
+        attachedImages: () => conversationImages(collected), context: () => contextExcerpt(collected, text),
+      })];
+    }
     const toolCategory = new Map(tools.map(tool => [tool.name, tool.category]));
     const agentSettings = agentSettingsOf(effective);
     // The prompt names exactly the tools offered this turn, adds the mode's instruction and, under
@@ -1082,8 +1216,14 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       if (kind === 'tool-start') enriched.category = toolCategory.get(rest.tool);
       post(enriched);
     };
-    const confirm = (request, signal) => new Promise((resolve, reject) => {
-      if (sessionAllowed.has(allowKey(folder, request.tool))) { resolve(true); return; }
+    const confirm = async (request, signal) => {
+      if (sessionAllowed.has(allowKey(folder, request.tool))) return true;
+      // The user may take a while: a `voir` of this step must not keep other folders' generations waiting meanwhile.
+      if (session) await session.beforeChatWrites();
+      return askUser(request, signal);
+    };
+    const askUser = (request, signal) => new Promise((resolve, reject) => {
+      signal.throwIfAborted();
       const requestId = randomUUID();
       // `request`: what the page's banner shows, kept for a page that re-attaches to this run (op folder-runs).
       const shown = { requestId, tool: request.tool, category: toolCategory.get(request.tool), arguments: request.arguments };
@@ -1092,17 +1232,47 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       // `folder`: a page showing another folder says which one waits (Sidebar, state/waiting-permissions.ts).
       post({ kind: 'permission-request', folder, ...shown });
     });
+    if (session && images.length) {
+      // Every image of the message, in attachment order: a report's source.index is its place among them. A report
+      // kept from the message being regenerated (same text, same bytes, same perception model) is not made again.
+      const allImages = images.map(file => imageFromDataUri(file.name, file.content));
+      const previous = keep === undefined || saved[keep] === undefined ? undefined : servedMessages([saved[keep]])[0];
+      // Awaited as it is, never cut short: the session is closed (finally) only once the analysis has ended.
+      const reports = await session.analyzeAll(allImages, perceptionQuestion(text), contextExcerpt(history, text),
+        reusableReports(previous, text, allImages, readiness.model.id));
+      collected[collected.length - 1] = { ...collected.at(-1), perception: reports };
+      post({ kind: 'perception', index: collected.length - 1, reports });
+    }
+    // The perception server stopped and the engine given back, when the chat model had to make room (Ruling R1).
+    if (session) await session.beforeChatWrites();
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
     postModelStatus(model, folder, runId);
     logModelReady(model, contextTokens, clock.timing().loadMs, log, loadFigures);
+    // Before every answer of the chat model: the perception server a `voir` started gives the engine back first; a
+    // reload of the chat model then shows as « chat-reloading ».
+    const chatProvider = !session ? provider : {
+      ...provider,
+      complete: async options => {
+        await session.beforeChatWrites();
+        return provider.complete({
+          ...options,
+          onLoad: event => {
+            if (controller.signal.aborted) return;
+            if (event.kind === 'start') phase('chat-reloading');
+            if (event.kind === 'progress') phase('chat-reloading', { progress: Math.min(100, Math.max(0, Math.floor(event.progress * 100))) });
+          },
+        });
+      },
+    };
     const result = await runAgent({
-      provider, messages: collected, instructions, tools, contextWindow: contextTokens,
+      provider: chatProvider, messages: collected, instructions, tools, contextWindow: contextTokens,
       settings: agentSettings,
       signal: controller.signal, confirm, emit,
     });
     const timing = clock.timing();
     withTiming(result, collected.length, timing);
     await conversations.save(folder, branchId, result);
+    await endPerception();
     await endLog({ event: 'end', kind: 'done', timing });
     finish('done', { summary: lastAssistantSummary(result), timing });
   } catch (error) {
@@ -1146,6 +1316,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // screen shows them. Only a conversation file that could not be read leaves `collected` empty: saving []
     // would empty the branch, or overwrite a file deliberately kept because it could not be read.
     if (collected.length) await conversations.save(folder, branchId, [...collected, ...produced]).catch(() => {});
+    // A Stop during the perception ends with no perception process and no server record left, before it is said.
+    await endPerception();
     // The stop latency: from the user's stop to here (a stop by the app closing has none). An error logs the turn's
     // figures too (ruling T3-m1); its event carries none.
     const stopRequestedAt = active.get(runId)?.stopRequestedAt;
@@ -1157,6 +1329,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     if (aborted) post({ kind: 'stopped', timing });
     else finish('error', { message });
   } finally {
+    // Whatever ended the turn (an exception in the closing steps included), before the run leaves `active`.
+    await endPerception();
     active.delete(runId);
     // Between turns only, and never awaited by the turn: it is over for the page. The shutdown op waits for it.
     track(maybeReplace(model, folder), 'réallocation entre deux tours');
@@ -1901,6 +2075,8 @@ function shutdownWorker(id) {
   });
 }
 parentPort?.on('message', message => {
+  // The answer to a WebP conversion this worker asked for (convertImage): never an op.
+  if (message?.type === 'image-converted') { pendingConversions.get(message.id)?.(message); return; }
   if (message?.op === 'shutdown' && message.id) { shutdownWorker(message.id); return; }
   if (shuttingDown) { if (message?.id) reply(message.id, false, null, APP_CLOSING); return; }
   track(handle(message), `op ${typeof message?.op === 'string' ? message.op : '?'}`);

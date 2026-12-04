@@ -3,7 +3,7 @@
 import type { ChatMessage, LoadAttempt, TurnPhaseName, TurnTiming } from '../ipc/bridge';
 
 /** `attempt`: a second load of the same turn — fewer layers on the card, or the processor (core/model-types.mts::LoadRetry). */
-export interface TurnPhase { phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt }
+export interface TurnPhase { phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt; index?: number; count?: number }
 
 export function phaseLabel(phase: TurnPhase): string {
   switch (phase.phase) {
@@ -17,6 +17,13 @@ export function phaseLabel(phase: TurnPhase): string {
     case 'writing': return 'Écriture…';
     case 'tool': return `Outil : ${phase.tool ?? ''}…`;
     case 'stopping': return 'Arrêt en cours…';
+    // Perception (worker.mjs::runSend): the labels of the plan's Task 15.
+    case 'perception-preparing': return 'Préparation de la perception…';
+    case 'perception-loading': return 'Chargement de la perception…';
+    case 'perception-analyzing':
+      return phase.count !== undefined && phase.count > 1 && phase.index !== undefined ? `Analyse de l’image ${phase.index} sur ${phase.count}…` : 'Analyse de l’image…';
+    case 'chat-reloading':
+      return phase.progress === undefined ? 'Rechargement du modèle de discussion…' : `Rechargement du modèle de discussion… ${phase.progress} %`;
   }
 }
 

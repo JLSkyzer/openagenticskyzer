@@ -50,6 +50,38 @@ test('edit_file edits a file that starts with a UTF-8 BOM and keeps the BOM on d
   assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.from('﻿ALPHA\nBETA\n', 'utf8'), 'the first line too, BOM kept once');
 });
 
+// read_file never shows a `\r`, so the model writes old_string and new_string with `\n` alone.
+test('edit_file on a CRLF file: a multi-line old_string matches, and the file stays CRLF throughout', async t => {
+  const { a, invoke } = await fixture(t);
+  const file = join(a, 'crlf.txt');
+  await writeFile(file, 'un\r\ndeux\r\ntrois\r\n');
+  assert.equal(await invoke('read_file', { path: 'crlf.txt' }), '1|un\n2|deux\n3|trois');
+  await invoke('edit_file', { path: 'crlf.txt', old_string: 'un\ndeux', new_string: 'UN\nDEUX\nDEUX-BIS' });
+  assert.equal(await readFile(file, 'utf8'), 'UN\r\nDEUX\r\nDEUX-BIS\r\ntrois\r\n');
+  await invoke('edit_file', { path: 'crlf.txt', old_string: 'trois', new_string: 'trois\nquatre' });
+  assert.equal(await readFile(file, 'utf8'), 'UN\r\nDEUX\r\nDEUX-BIS\r\ntrois\r\nquatre\r\n', 'a single-line match gets the file\'s CRLF too');
+  await writeFile(file, 'x\r\ny\r\nx\r\ny\r\n');
+  await assert.rejects(invoke('edit_file', { path: 'crlf.txt', old_string: 'x\ny', new_string: 'z' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' });
+  assert.equal(await readFile(file, 'utf8'), 'x\r\ny\r\nx\r\ny\r\n', 'two matches whatever the line endings: refused, nothing written');
+});
+
+test('edit_file keeps an LF file LF, and touches a mixed file only inside the replaced region', async t => {
+  const { a, invoke } = await fixture(t);
+  const lf = join(a, 'lf.txt');
+  await writeFile(lf, 'a\nb\nc\n');
+  await invoke('edit_file', { path: 'lf.txt', old_string: 'a\r\nb', new_string: 'A\r\nB' });
+  assert.equal(await readFile(lf, 'utf8'), 'A\nB\nc\n');
+  const mixed = join(a, 'mixed.txt');
+  await writeFile(mixed, 'a\r\nb\nc\r\nd\ne\n');
+  await invoke('edit_file', { path: 'mixed.txt', old_string: 'c\nd', new_string: 'C\nD\nD2' });
+  // The new lines take the ending of the text they replace (CRLF here); every ending outside it is left as it was.
+  assert.equal(await readFile(mixed, 'utf8'), 'a\r\nb\nC\r\nD\r\nD2\ne\n');
+  // An exact match is taken as it is, even where a line-ending-blind one would find a second place.
+  await writeFile(mixed, 'p\nq\r\np\r\nq\n');
+  await invoke('edit_file', { path: 'mixed.txt', old_string: 'p\nq', new_string: 'P\nQ' });
+  assert.equal(await readFile(mixed, 'utf8'), 'P\nQ\r\np\r\nq\n');
+});
+
 test('edit_file refuses to replace a file changed on disk while the edit was being written', async t => {
   const { a, invoke } = await fixture(t);
   const file = join(a, 'race.txt');

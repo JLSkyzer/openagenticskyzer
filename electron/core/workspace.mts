@@ -44,6 +44,25 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
     if (lines.length > 1 && lines.at(-1) === '') lines.pop();
     return lines;
   };
+  /**
+   * The one place `old` stands in `text`, for edit_file. read_file never shows a `\r`, so a model copies a CRLF file's
+   * lines with `\n` alone: when `old` is not there as written, each of its line breaks matches `\n` or `\r\n`. An exact
+   * match is taken first; null when there is none or more than one.
+   */
+  const onlyOccurrence = (text: string, old: string): { index: number; text: string } | null => {
+    if (!old) return null;
+    const parts = text.split(old);
+    if (parts.length === 2) return { index: parts[0].length, text: old };
+    if (parts.length > 2 || !/\r?\n/.test(old)) return null;
+    const blind = new RegExp(old.split(/\r?\n/).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\r?\\n'), 'g');
+    const matches = [...text.matchAll(blind)];
+    return matches.length === 1 ? { index: matches[0].index, text: matches[0][0] } : null;
+  };
+  /** CRLF when the text has more CRLF line breaks than LF ones, else LF. */
+  const usualLineEnding = (text: string) => {
+    const crlf = text.split('\r\n').length - 1;
+    return crlf > text.split('\n').length - 1 - crlf ? '\r\n' : '\n';
+  };
   const pathField: ParamRule = { type: 'string', description: 'Chemin dans le projet actif' };
   // read_file's cap, header and resume marker included: agent.mts's own 50 000-character cut must never
   // swallow the marker that tells the model where to resume.
@@ -175,9 +194,13 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
     }),
     make('edit_file', 'Remplacer une occurrence exacte et non ambiguë dans un fichier.', 'write', { path: pathField, old_string: { type: 'string' }, new_string: { type: 'string' } }, ['path', 'old_string', 'new_string'], async (args, signal) => {
       const { file, text, raw, bom } = await textFile(args.path as string, signal);
-      const old = args.old_string as string;
-      if (!old || text.split(old).length !== 2) throw new Error('Le texte à remplacer doit avoir exactement une occurrence');
-      const next = text.replace(old, () => args.new_string as string);
+      const found = onlyOccurrence(text, args.old_string as string);
+      if (!found) throw new Error('Le texte à remplacer doit avoir exactement une occurrence');
+      // The new lines take the ending of the text they replace, else the file's own: a CRLF file stays CRLF, an LF
+      // file LF, and the endings outside the replaced region are never touched.
+      const eol = /\r?\n/.exec(found.text)?.[0] ?? usualLineEnding(text);
+      const replacement = (args.new_string as string).replace(/\r?\n/g, eol);
+      const next = text.slice(0, found.index) + replacement + text.slice(found.index + found.text.length);
       const temp = join(dirname(file), '.' + basename(file) + '.' + randomUUID() + '.tmp');
       try {
         const handle = await open(temp, 'wx', 0o600);

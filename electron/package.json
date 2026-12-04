@@ -52,6 +52,7 @@
     "test:trust": "node tests/run-trust-visual.cjs",
     "test:update-ui": "node tests/run-update-visual.cjs",
     "test:restorefolder": "node tests/run-restore-folder-visual.cjs",
+    "test:perception": "node tests/run-perception-visual.cjs",
     "package:win": "npm run renderer:build && electron-builder --win nsis --publish never",
     "release:win": "node scripts/release-win.cjs",
     "test:package": "node tests/package-smoke.cjs",

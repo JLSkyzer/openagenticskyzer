@@ -1,5 +1,7 @@
 'use strict';
-// The record of the running llama-server (perception), and the clean-up of the one a crash left behind.
+// The records of the running llama-servers (perception), and the clean-up of those a crash left behind. Turns in two
+// folders can each run a server at once: every launch has its own record file in <dataHome>/perception/servers/
+// (serverRecordFile), removed by that server alone, and killRecordedServers handles them all.
 // CommonJS on purpose, like core/data-home.cjs: main.cjs requires it (worker exit, last-resort exit) and the worker
 // imports it at start. Packaged by the `core/**/*` entry of build.files.
 //
@@ -8,7 +10,8 @@
 // BOTH its executable path equals the recorded one (case ignored) AND its creation time is within 10 s of the
 // recorded start. Anything else, including "could not tell", is 'not-ours' and is left alone.
 const { execFile, spawn } = require('node:child_process');
-const { mkdir, readFile, readlink, rename, rm, writeFile } = require('node:fs/promises');
+const { randomUUID } = require('node:crypto');
+const { lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 
 const START_TOLERANCE_MS = 10_000;
@@ -160,6 +163,39 @@ async function killRecordedServer(file, options = {}) {
   }
 }
 
+/** The name of a record file in the servers folder: one per launched server, never shared (`<uuid>.json`). */
+const RECORD_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i;
+
+/** A new record file for one server launch, inside `dir` (each server writes and removes only its own). */
+function serverRecordFile(dir) {
+  return path.join(dir, `${randomUUID()}.json`);
+}
+
+/**
+ * killRecordedServer for every record file of `dir` (the servers folder: several folders' turns may each run a server).
+ * Anything else in it (a temp file of an interrupted write, a foreign file) is ignored. Never throws: a missing folder,
+ * or one that is a link or a junction, gives []; a record that cannot be handled gives 'error' and the others go on.
+ * One result per record file, in name order.
+ */
+async function killRecordedServers(dir, options = {}) {
+  let names;
+  try {
+    const info = await lstat(dir);
+    if (info.isSymbolicLink() || !info.isDirectory()) return [];
+    names = (await readdir(dir, { withFileTypes: true })).filter(entry => entry.isFile() && RECORD_NAME.test(entry.name)).map(entry => entry.name).sort();
+  } catch {
+    return [];
+  }
+  const results = [];
+  for (const name of names) {
+    let result;
+    try { result = await killRecordedServer(path.join(dir, name), options); } catch { result = 'error'; }
+    results.push({ file: name, result });
+  }
+  return results;
+}
+
 module.exports = {
-  recordServer, clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, parseDescribeOutput, START_TOLERANCE_MS,
+  recordServer, clearServerRecord, describeProcess, killRecordedServer, killRecordedServers, serverRecordFile,
+  parseCreationDate, parseDescribeOutput, START_TOLERANCE_MS,
 };

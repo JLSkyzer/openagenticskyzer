@@ -8,7 +8,7 @@
 // estimates.v3.json (offload-estimate.mts), redirect.json (data-home.cjs, data-dir.mts), knowledge/ (knowledge-base.mts),
 // tools/ (plugin-loader.mts), models/ (catalogue-service.mts modelsDir), model-downloads.json (model-download.mts),
 // catalogue-installs.json (catalogue-service.mts), project-models.json (project-models.mts), cuda-pack/ (cuda-pack.mts),
-// perception/ (perception-runtime.mts for runtime/, perception-server.mts and perception-orphans.cjs for server.json),
+// perception/ (perception-runtime.mts for runtime/, perception-server.mts and perception-orphans.cjs for servers/),
 // perception-models.json and project-perception.json (perception-store.mts), models/perception/ (catalogue-service.mts
 // perceptionModelsDir), retention-archive/ (cleanup.mts), logs/turns/ (turn-log.mts),
 // and per project .openagent/ (json-store.mts::metadataDirectory and the same modules, workspace.mts for trash/,
@@ -41,7 +41,7 @@ export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = 
   { name: 'catalogue-installs.json', role: 'Les téléchargements lancés par « Installer et utiliser » : le modèle est activé à la fin, même si l’app a été redémarrée entre-temps.' },
   { name: 'project-models.json', role: 'Le modèle choisi pour chaque projet (Réglages › Dossier), quand il diffère du modèle par défaut. Il est gardé ici, jamais dans le projet.' },
   { name: 'cuda-pack/', role: 'Le pack CUDA optionnel, installé et retiré par son installeur (Réglages › Matériel). Ne le modifiez pas à la main.' },
-  { name: 'perception/', role: 'La perception des images (Réglages › Perception). runtime/ contient le programme llama.cpp, téléchargé depuis GitHub seulement quand vous cliquez sur Installer, et retiré par le bouton Supprimer. server.json n’existe que pendant qu’un modèle de perception tourne : il permet d’arrêter ce programme au démarrage suivant si l’app s’est fermée brutalement. Ne le modifiez pas à la main.' },
+  { name: 'perception/', role: 'La perception des images (Réglages › Perception). runtime/ contient le programme llama.cpp, téléchargé depuis GitHub seulement quand vous cliquez sur Installer, et retiré par le bouton Supprimer. servers/ ne contient un fichier que pendant qu’un modèle de perception tourne (un par programme lancé) : il permet d’arrêter ce programme au démarrage suivant si l’app s’est fermée brutalement. Ne le modifiez pas à la main.' },
   { name: 'perception-models.json', role: 'Les modèles de perception téléchargés, et le dossier où se trouvent leurs fichiers.' },
   { name: 'project-perception.json', role: 'Le choix de perception de chaque projet (Réglages › Perception › Ce projet) : hériter du réglage global, activée ou désactivée, et son modèle. Il est gardé ici, jamais dans le projet.' },
   { name: 'models/perception/', role: 'Les modèles de perception, rangés par dépôt Hugging Face : chacun a deux fichiers, le modèle et son projecteur d’images. Ils vont dans le « Dossier des modèles » choisi, sinon dans models/ ici. Ils ne font pas partie de la bibliothèque des modèles de discussion ; Supprimer, dans Réglages › Perception, efface leurs fichiers.' },

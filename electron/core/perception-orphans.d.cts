@@ -13,3 +13,8 @@ export function killRecordedServer(
   file: string,
   options?: { describe?: typeof describeProcess; kill?: (pid: number) => Promise<void> },
 ): Promise<'none' | 'gone' | 'killed' | 'not-ours'>;
+export function serverRecordFile(dir: string): string;
+export function killRecordedServers(
+  dir: string,
+  options?: { describe?: typeof describeProcess; kill?: (pid: number) => Promise<void> },
+): Promise<{ file: string; result: 'none' | 'gone' | 'killed' | 'not-ours' | 'error' }[]>;

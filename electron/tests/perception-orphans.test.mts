@@ -10,7 +10,8 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  clearServerRecord, describeProcess, killRecordedServer, parseCreationDate, parseDescribeOutput, recordServer,
+  clearServerRecord, describeProcess, killRecordedServer, killRecordedServers, parseCreationDate, parseDescribeOutput, recordServer,
+  serverRecordFile, START_TOLERANCE_MS,
 } from '../core/perception-orphans.cjs';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 
@@ -190,4 +191,44 @@ test('a dead pid is gone', async t => {
 test('no file is none', async t => {
   const dir = await home(t);
   assert.equal(await killRecordedServer(join(dir, 'server.json')), 'none');
+});
+
+test('serverRecordFile gives a new <uuid>.json in the folder at each call', () => {
+  const a = serverRecordFile(join('C:\\d', 'servers'));
+  const b = serverRecordFile(join('C:\\d', 'servers'));
+  assert.notEqual(a, b);
+  for (const file of [a, b]) assert.match(file, /servers[\\/][0-9a-f-]{36}\.json$/);
+});
+
+test('killRecordedServers: every record of the folder, ours killed, a mismatched one left alive, a corrupt one does not stop the others, other files ignored', async t => {
+  const dir = join(await home(t), 'servers');
+  const ours = await idleChild(t);
+  const foreign = await idleChild(t);
+  const oursFile = serverRecordFile(dir);
+  const foreignFile = serverRecordFile(dir);
+  const corruptFile = serverRecordFile(dir);
+  await recordServer(oursFile, { pid: ours.pid, exe: process.execPath, startedAt: Date.now() });
+  // Its pid is live and runs node, but it was not created when the record says: never ours.
+  await recordServer(foreignFile, { pid: foreign.pid, exe: process.execPath, startedAt: Date.now() - 10 * START_TOLERANCE_MS });
+  await writeFile(corruptFile, '{ pas du json');
+  await writeFile(join(dir, 'notes.txt'), 'pas un enregistrement');
+  await writeFile(`${oursFile}.123.456.tmp`, 'écriture interrompue');
+  const calls: number[] = [];
+  const exited = once(ours, 'exit');
+  const results = await killRecordedServers(dir, { kill: async pid => { calls.push(pid); process.kill(pid); } });
+  const byFile = Object.fromEntries(results.map(entry => [join(dir, entry.file), entry.result]));
+  assert.deepEqual(byFile, { [oursFile]: 'killed', [foreignFile]: 'not-ours', [corruptFile]: 'not-ours' });
+  assert.deepEqual(calls, [ours.pid], 'only ours is killed');
+  await exited;
+  assert.equal(running(foreign), true, 'the mismatched process is left alone');
+  for (const file of [oursFile, foreignFile, corruptFile]) assert.equal(existsSync(file), false, 'every record handled is removed');
+  assert.equal(existsSync(join(dir, 'notes.txt')), true, 'a file that is no record is not touched');
+  assert.equal(existsSync(`${oursFile}.123.456.tmp`), true);
+});
+
+test('killRecordedServers never throws: a missing folder gives no result', async t => {
+  const dir = await home(t);
+  assert.deepEqual(await killRecordedServers(join(dir, 'absent')), []);
+  await writeFile(join(dir, 'fichier'), 'x');
+  assert.deepEqual(await killRecordedServers(join(dir, 'fichier')), [], 'a file instead of the folder');
 });

@@ -13,7 +13,7 @@ import { buildMessageContent, type Attachment } from '../core/attachments.mts';
 import { EngineGate, holdEngineFreed, type Release } from '../core/engine-gate.mts';
 import type { ChatMessage } from '../core/model-types.mts';
 import { perceptionMemory, perceptionModel } from '../core/perception-catalogue.mts';
-import { START_TOLERANCE_MS, describeProcess } from '../core/perception-orphans.cjs';
+import { START_TOLERANCE_MS, describeProcess, serverRecordFile } from '../core/perception-orphans.cjs';
 import type { PerceptionReport } from '../core/perception-report.mts';
 import { ANSWER_FAILED, ANSWER_TOO_LONG, PerceptionServer, SERVER_EXITED, stopAllPerceptionServers, type StartOptions } from '../core/perception-server.mts';
 import {
@@ -98,7 +98,7 @@ async function harness(t: T, p: { vars?: Record<string, string>; chatLoaded?: bo
   removeAtEnd(t, dir);
   const options = (extra?: Partial<StartOptions>): StartOptions => ({
     launch: LAUNCH, model: join(dir, 'model.gguf'), mmproj: join(dir, 'mmproj.gguf'), imageTokens: MODEL.imageTokens,
-    recordFile: join(dir, 'perception', 'server.json'), ...extra,
+    recordFile: serverRecordFile(join(dir, 'perception', 'servers')), ...extra,
   });
   const gate = new EngineGate();
   const chat = { loaded: p.chatLoaded ?? true };

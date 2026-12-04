@@ -60,7 +60,7 @@ async function roots(t: T, options: { enabled?: boolean } = {}) {
     id: MODEL.id, dir, files: [{ name: MODEL.model.path, size: 2 }, { name: MODEL.mmproj.path, size: 3 }], installedAt: '2026-12-04T00:00:00.000Z',
   }]));
   await writeFile(join(home, 'config.json'), JSON.stringify({ perception_enabled: options.enabled ?? true, perception_model: MODEL.id }));
-  return { root, home, folder, other, record: join(root, 'fake-llama.jsonl'), serverRecord: join(home, 'perception', 'server.json') };
+  return { root, home, folder, other, record: join(root, 'fake-llama.jsonl'), servers: join(home, 'perception', 'servers') };
 }
 
 function startWorker(t: T, home: string, record: string, env: Record<string, string> = {}, options: { stderr?: boolean } = {}): Worker {
@@ -119,10 +119,15 @@ async function turn(worker: Worker, payload: Record<string, unknown>) {
 }
 
 /** After a test: no fake perception server it started is still alive, and none is recorded. */
-async function noServerLeft(record: string, serverRecord: string): Promise<void> {
+async function noServerLeft(record: string, servers: string): Promise<void> {
   const pids = [...new Set((await fakeRecord(record)).filter(line => line.kind === 'start').map(line => line.pid as number))];
   await until('every fake perception server gone', () => pids.every(pid => !alive(pid)));
-  assert.equal(existsSync(serverRecord), false, 'no server.json left');
+  assert.deepEqual(await serverRecords(servers), [], 'no server record left');
+}
+
+/** The record files of perception/servers/ (one per running server); none when the folder is absent. */
+async function serverRecords(servers: string): Promise<string[]> {
+  return existsSync(servers) ? readdir(servers) : [];
 }
 
 test('an image is analysed before the chat model answers: phases in order, the chat request holds the labelled report and no image part, the saved user message keeps perception', { timeout: 90_000 }, async t => {
@@ -161,7 +166,7 @@ test('an image is analysed before the chat model answers: phases in order, the c
   assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: PNG_URI.length, head: PNG_URI.slice(0, 16) });
   assert.match(request.body.messages[0].content[1].text, /Question : Question de l’utilisateur à propos de cette image : décris$/);
   assert.match(request.body.messages[0].content[1].text, /\[UTILISATEUR\] décris/);
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('two images: one server start (FAKE_LLAMA_RECORD shows both requests, one pid)', { timeout: 90_000 }, async t => {
@@ -183,7 +188,7 @@ test('two images: one server start (FAKE_LLAMA_RECORD shows both requests, one p
   const sent = lastUser(chat.seen[0]).content;
   assert.equal(typeof sent, 'string');
   assert.equal(sent, [wireReport(user.perception[0]), '--- notes.txt ---\nNOTES\n---', wireReport(user.perception[1]), 'compare'].join('\n\n'));
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('perception off: perception-unavailable « la perception est désactivée », the chat request is as before, nothing saved', { timeout: 90_000 }, async t => {
@@ -222,7 +227,7 @@ test('regenerate (keep) with the same image and text reuses the saved report: no
   assert.equal(messages.length, 2, 'the first turn was replaced');
   assert.deepEqual(messages[0].perception, first.perception, 'the saved report is kept as it was');
   assert.equal(lastUser(chat.seen[1]).content, `${wireReport(first.perception[0])}\n\ndécris`);
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('edit with another text makes a new report', { timeout: 90_000 }, async t => {
@@ -235,7 +240,7 @@ test('edit with another text makes a new report', { timeout: 90_000 }, async t =
   assert.equal((await fakeRecord(paths.record)).filter(line => line.kind === 'start').length, 2, 'analysed again');
   const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.equal(user.perception[0].question, 'Question de l’utilisateur à propos de cette image : quelle couleur ?');
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('exit-at-start: the report is failed, the chat model is told it did not see the image, the turn ends done', { timeout: 90_000 }, async t => {
@@ -251,10 +256,10 @@ test('exit-at-start: the report is failed, the chat model is told it did not see
   assert.equal(report.source.index, 0);
   assert.equal(lastUser(chat.seen[0]).content, `${notSeen('p.png', report.text)}\n\ndécris`);
   assert.equal(JSON.stringify(chat.seen[0]).includes(PNG_B64), false);
-  assert.equal(existsSync(paths.serverRecord), false);
+  assert.deepEqual(await serverRecords(paths.servers), []);
 });
 
-test('stop during perception-loading: stopped event, no llama process left (pid of the fake gone), no server.json, a send in another folder then runs', { timeout: 120_000 }, async t => {
+test('stop during perception-loading: stopped event, no llama process left (pid of the fake gone), no server record, a send in another folder then runs', { timeout: 120_000 }, async t => {
   const paths = await roots(t);
   const chat = await chatModel(t);
   // The fake never says healthy within the test: the turn stays in « perception-loading » until stopped.
@@ -267,14 +272,14 @@ test('stop during perception-loading: stopped event, no llama process left (pid 
     await runs.first(runId, event => event.kind === 'phase' && event.phase === 'perception-loading', 30_000);
     // The fake is listening (its start line) and its record is written: a real process to be killed.
     await until('the fake server started', async () => (await fakeRecord(paths.record)).filter(line => line.kind === 'start').length > before);
-    await until('server.json written', () => existsSync(paths.serverRecord));
+    await until('its server record written', async () => (await serverRecords(paths.servers)).length === 1);
     const { pid } = (await fakeRecord(paths.record)).filter(line => line.kind === 'start').at(-1);
     assert.ok(alive(pid));
     await callWorker(worker, 'stop', { runId });
     const events = await runs.until(runId, { timeoutMs: 30_000 });
     assert.equal(events.at(-1).kind, 'stopped', JSON.stringify(events.at(-1)));
     await until('the fake server killed', () => !alive(pid));
-    assert.equal(existsSync(paths.serverRecord), false, 'no server.json');
+    assert.deepEqual(await serverRecords(paths.servers), [], 'no server record');
     const saved = await callWorker(worker, 'messages', { folder, branchId: 'main' });
     assert.deepEqual(saved.map((message: any) => [message.role, message.content]), [['user', 'décris']], 'the conversation is saved, as on any stop');
     assert.equal('perception' in saved[0], false);
@@ -286,7 +291,7 @@ test('stop during perception-loading: stopped event, no llama process left (pid 
   // And an ordinary send runs to its end.
   const events = await turn(worker, { folder: paths.folder, text: 'merci', testModel: chat.testModel });
   assert.equal(events.at(-1).kind, 'done');
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('voir is offered only when ready, and an MCP-like tool named voir is dropped', { timeout: 90_000 }, async t => {
@@ -359,7 +364,7 @@ test('the scripted model calls voir on an attached image: the tool message saves
   assert.equal(/[0-9a-f]{64}/.test(log), false, 'no key in the log');
   assert.equal(log.includes(PNG_B64), false, 'no image in the log');
   assert.ok(entries.some(entry => entry.event === 'phase' && entry.phase === 'perception-analyzing' && entry.index === 1 && entry.count === 1));
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('voir then a tool that asks the user: the perception server stops and the engine is given back before the question, so another folder runs meanwhile', { timeout: 90_000 }, async t => {
@@ -378,7 +383,7 @@ test('voir then a tool that asks the user: the perception server stops and the e
   const starts = (await fakeRecord(paths.record)).filter(line => line.kind === 'start');
   assert.equal(starts.length, 2);
   await until('the voir server stopped', () => !alive(starts[1].pid));
-  assert.equal(existsSync(paths.serverRecord), false);
+  assert.deepEqual(await serverRecords(paths.servers), []);
   // Another folder's perception turn takes the engine and ends while the user has not answered.
   const other = await turn(worker, { folder: paths.other, text: 'décris', attachments: [image('p.png')], testModel: elsewhere.testModel });
   assert.equal(other.at(-1).kind, 'done', JSON.stringify(other.at(-1)));
@@ -387,7 +392,7 @@ test('voir then a tool that asks the user: the perception server stops and the e
   assert.equal(events.at(-1).kind, 'done', JSON.stringify(events.at(-1)));
   const messages = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.equal(messages.find((message: any) => message.tool_call_id === 'call-voir').perception.status, 'ok');
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });
 
 test('a WebP attachment is sent for conversion and the server receives the PNG the test answered', { timeout: 90_000 }, async t => {
@@ -410,5 +415,5 @@ test('a WebP attachment is sent for conversion and the server receives the PNG t
   const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.equal(user.perception[0].status, 'ok');
   assert.equal(user.perception[0].source.name, 'photo.webp');
-  await noServerLeft(paths.record, paths.serverRecord);
+  await noServerLeft(paths.record, paths.servers);
 });

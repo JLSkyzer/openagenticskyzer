@@ -4,11 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { START_TOLERANCE_MS, describeProcess } from '../core/perception-orphans.cjs';
+import { START_TOLERANCE_MS, describeProcess, killRecordedServers, serverRecordFile } from '../core/perception-orphans.cjs';
 import {
   ANSWER_FAILED, ANSWER_TOO_LONG, LOAD_TOO_LONG, PerceptionServer, SERVER_EXITED, serverArgs, serverEnv,
   stopAllPerceptionServers, type StartOptions,
@@ -74,7 +74,8 @@ async function setup(t: T, vars: Record<string, string> = {}): Promise<Setup> {
   });
   removeAtEnd(t, dir); // registered after: the processes are gone before the dir is removed
   const logs: string[] = [];
-  const recordFile = join(dir, 'perception', 'server.json');
+  // As the worker names it: one record file per launch in perception/servers/.
+  const recordFile = serverRecordFile(join(dir, 'perception', 'servers'));
   return {
     dir, recordFile, fakeRecord, logs,
     options: extra => ({
@@ -240,4 +241,35 @@ test('stopAllPerceptionServers ends every live server', async t => {
   assert.equal(await goneWithin(second.pid), true);
   assert.equal(existsSync(s.recordFile), false);
   assert.equal(existsSync(join(s.dir, 'other', 'server.json')), false);
+});
+
+test('two servers alive at once (two folders) leave two records; killRecordedServers ends both after a crash', async t => {
+  const s = await setup(t);
+  const servers = join(s.dir, 'perception', 'servers');
+  const first = await PerceptionServer.start(s.options({ recordFile: serverRecordFile(servers) }));
+  const second = await PerceptionServer.start(s.options({ recordFile: serverRecordFile(servers) }));
+  t.after(() => Promise.all([first.stop(), second.stop()]));
+  const recorded = await Promise.all((await readdir(servers)).map(async name => JSON.parse(await readFile(join(servers, name), 'utf8')).pid));
+  assert.deepEqual(recorded.sort(), [first.pid, second.pid].sort(), 'one record each: the second never overwrote the first');
+  // As the next start (or main, at the worker's death) would after a crash: both are ours, both are killed.
+  const results = await killRecordedServers(servers);
+  assert.deepEqual(results.map(entry => entry.result), ['killed', 'killed']);
+  assert.equal(await goneWithin(first.pid), true);
+  assert.equal(await goneWithin(second.pid), true);
+  assert.deepEqual(await readdir(servers), []);
+});
+
+test('each server removes only its own record', async t => {
+  const s = await setup(t);
+  const servers = join(s.dir, 'perception', 'servers');
+  const firstFile = serverRecordFile(servers);
+  const secondFile = serverRecordFile(servers);
+  const first = await PerceptionServer.start(s.options({ recordFile: firstFile }));
+  const second = await PerceptionServer.start(s.options({ recordFile: secondFile }));
+  t.after(() => Promise.all([first.stop(), second.stop()]));
+  await first.stop();
+  assert.equal(existsSync(firstFile), false);
+  assert.equal(JSON.parse(await readFile(secondFile, 'utf8')).pid, second.pid, 'the other folder’s record stays');
+  await second.stop();
+  assert.deepEqual(await readdir(servers), []);
 });

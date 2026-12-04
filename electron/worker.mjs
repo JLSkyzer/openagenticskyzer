@@ -56,7 +56,7 @@ import { PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
 import { PerceptionStore, perceptionReadiness, perceptionFilePaths, NOT_READY_TEXT } from './core/perception-store.mts';
 import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
 import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
-import { killRecordedServer } from './core/perception-orphans.cjs';
+import { killRecordedServer, killRecordedServers, serverRecordFile } from './core/perception-orphans.cjs';
 
 // The data home, resolved by core/data-home.cjs exactly as main.cjs resolves it at startup: ~/.openagent followed
 // through its redirect.json. OPENAGENT_HOME lets integration tests replace ~/.openagent with a temp directory — its
@@ -122,13 +122,21 @@ const perceptionRuntime = new PerceptionRuntime({
   ...(testPerception?.runtimeBaseUrl == null ? {} : { baseUrl: testPerception.runtimeBaseUrl }),
 });
 const perceptionStore = new PerceptionStore(dataHome);
-// Where a running llama-server is recorded (core/perception-orphans.cjs): one a crash left behind is killed here, before
-// any op, only if it is still ours; the outcome is logged. Then what an earlier install or uninstall left is finished.
-const PERCEPTION_SERVER_RECORD = join(dataHome, 'perception', 'server.json');
-try {
-  console.info(`[perception] serveur de perception laissé par un arrêt précédent : ${await killRecordedServer(PERCEPTION_SERVER_RECORD)}`);
-} catch (error) {
-  console.warn(`[perception] serveur de perception laissé par un arrêt précédent : vérification impossible : ${error instanceof Error ? error.message : error}`);
+// Where the running llama-servers are recorded (core/perception-orphans.cjs): one file per server in perception/servers/
+// (two folders' turns may each run one). Those a crash left behind are killed here, before any op, only if still ours;
+// each outcome is logged. The single perception/server.json of earlier builds is handled the same way. Then what an
+// earlier install or uninstall left is finished.
+const PERCEPTION_SERVERS_DIR = join(dataHome, 'perception', 'servers');
+const LEGACY_SERVER_RECORD = join(dataHome, 'perception', 'server.json');
+{
+  const outcomes = (await killRecordedServers(PERCEPTION_SERVERS_DIR)).map(entry => entry.result);
+  try {
+    const legacy = await killRecordedServer(LEGACY_SERVER_RECORD);
+    if (legacy !== 'none') outcomes.push(legacy);
+  } catch (error) {
+    outcomes.push(`vérification impossible : ${error instanceof Error ? error.message : error}`);
+  }
+  for (const outcome of outcomes.length ? outcomes : ['none']) console.info(`[perception] serveur de perception laissé par un arrêt précédent : ${outcome}`);
 }
 await perceptionRuntime.finishPendingRemoval();
 /** How a perception server is started: the installed program, or under the test seam the fake server script run by this
@@ -1035,7 +1043,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   // A load once the perception took the chat model's place in memory is the chat model coming back: « chat-reloading ».
   const loadPhase = () => (session?.swapped ? 'chat-reloading' : 'loading');
   // The perception server stopped, the engine given back and every start settled. Idempotent: called before the
-  // terminal event (a Stop then finds no process and no server.json left) and again in `finally`, whatever ended the
+  // terminal event (a Stop then finds no process and no server record left) and again in `finally`, whatever ended the
   // turn. Only once the turn's awaited work has ended: no two session calls ever run at once.
   const endPerception = async () => {
     if (session) await session.close().catch(error => console.warn(`[perception] arrêt du serveur de perception : ${error instanceof Error ? error.message : error}`));
@@ -1118,7 +1126,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
               const paths = perceptionFilePaths(perceptionModel, installed);
               const server = await PerceptionServer.start({
                 launch, model: paths.model, mmproj: paths.mmproj, imageTokens: perceptionModel.imageTokens,
-                recordFile: PERCEPTION_SERVER_RECORD, onLog: line => log({ event: 'perception-server', line }),
+                // Its own record file: another folder's server, running at the same time, keeps its own.
+                recordFile: serverRecordFile(PERCEPTION_SERVERS_DIR), onLog: line => log({ event: 'perception-server', line }),
               }, signal);
               // Started just as the turn stopped: stopped here, so that this start settles with no process left.
               if (signal.aborted) { await server.stop(); throw signal.reason; }

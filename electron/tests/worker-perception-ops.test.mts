@@ -354,22 +354,33 @@ test('after a data-home move, a perception download it stopped is said suspended
   assert.deepEqual(seen.seen.filter(e => e.event === 'catalogue-download'), []);
 });
 
-test('a stale server.json naming a dead pid is cleared at start', { timeout: 60_000 }, async t => {
+test('stale server records naming dead pids are cleared at start: every file of perception/servers/ and an old server.json', { timeout: 60_000 }, async t => {
   const { home } = await roots(t);
-  // A process that has ended: its pid names nothing now.
-  const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
-  const [code] = await once(child, 'exit');
-  assert.equal(code, 0);
-  const record = join(home, 'perception', 'server.json');
-  await mkdir(join(home, 'perception'));
-  await writeFile(record, JSON.stringify({ pid: child.pid, exe: process.execPath, startedAt: Date.now() - 1000 }));
+  // Processes that have ended: their pids name nothing now.
+  const dead: number[] = [];
+  for (let i = 0; i < 2; i += 1) {
+    const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+    const [code] = await once(child, 'exit');
+    assert.equal(code, 0);
+    dead.push(child.pid!);
+  }
+  const servers = join(home, 'perception', 'servers');
+  await mkdir(servers, { recursive: true });
+  const record = join(servers, '0b6c3a52-7f0e-4a59-9d1c-2f3e4a5b6c7d.json');
+  const legacy = join(home, 'perception', 'server.json');
+  const other = join(servers, 'notes.txt');
+  await writeFile(record, JSON.stringify({ pid: dead[0], exe: process.execPath, startedAt: Date.now() - 1000 }));
+  await writeFile(legacy, JSON.stringify({ pid: dead[1], exe: process.execPath, startedAt: Date.now() - 1000 }));
+  await writeFile(other, 'pas un enregistrement');
   const worker = startWorker(t, home, {}, { stdout: true });
   let out = '';
   worker.stdout.on('data', chunk => { out += chunk; });
   // The worker answers only once its start-up is done.
   await callWorker(worker, 'global-settings');
   assert.equal(existsSync(record), false, 'the record is removed');
-  assert.match(out, /\[perception\] serveur de perception laissé par un arrêt précédent : gone/);
+  assert.equal(existsSync(legacy), false, 'the old single record too');
+  assert.equal(existsSync(other), true, 'a file that is no record is left');
+  assert.equal(out.match(/\[perception\] serveur de perception laissé par un arrêt précédent : gone/g)?.length, 2, out);
 });
 
 test('the perception seam is refused at start unless its URL is loopback and its script is fake-llama-server.mjs', { timeout: 60_000 }, async t => {

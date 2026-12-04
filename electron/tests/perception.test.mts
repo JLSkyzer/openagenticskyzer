@@ -482,6 +482,44 @@ test('a reply cut by the length limit is marked, an empty one is a failure', asy
   assert.equal(EMPTY_ANSWER, 'réponse vide du modèle de perception');
 });
 
+test('I1: close() while image 1 is answered — image 2 starts nothing, the gate is free and no server runs', async t => {
+  const h = await harness(t, { vars: { FAKE_LLAMA_MODE: 'slow-answer' }, vramFree: 0 });
+  let closing: Promise<void> | null = null;
+  const phase = h.deps.phase;
+  h.deps.phase = (name, extra) => {
+    phase(name, extra);
+    if (name === 'perception-analyzing' && extra?.index === 1) setTimeout(() => { closing = h.session().close(); }, 300);
+  };
+  const outcome = await h.session().analyzeAll([png('a.png'), png('b.png')], 'q', '').then(() => 'resolved', (e: Error) => e.message);
+  await closing;
+  assert.equal(outcome, SESSION_CLOSED, 'a closed session does not return reports as if it had finished');
+  assert.equal(h.calls.holds, 1, 'no second reservation after close()');
+  assert.equal(h.calls.starts, 1, 'no second server after close()');
+  await delay(300);
+  free(h.gate);
+  for (const start of await h.starts()) assert.equal(await goneWithin(start.pid), true, `server ${start.pid} still runs`);
+});
+
+test('I1: a hold or a start that resolves after close() is disposed of', async t => {
+  for (const pendingStep of ['hold', 'start'] as const) {
+    const h = await harness(t, { vramFree: 0 });
+    let resolved = false;
+    if (pendingStep === 'hold') {
+      h.deps.holdFreedEngine = () => delay(300).then(() => h.gate.acquireExclusive()).then(release => { resolved = true; return release; });
+    } else {
+      h.deps.startServer = () => { h.calls.starts += 1; return delay(300).then(() => PerceptionServer.start(h.options())).then(s => { resolved = true; return s; }); };
+    }
+    const phase = h.deps.phase;
+    h.deps.phase = (name, extra) => { phase(name, extra); if (name === 'perception-preparing') setTimeout(() => void h.session().close(), 100); };
+    await assert.rejects(h.session().analyzeAll([png('a.png')], 'q', ''), new RegExp(SESSION_CLOSED));
+    for (let i = 0; i < 100 && !resolved; i++) await delay(50);
+    assert.equal(resolved, true);
+    await delay(300);
+    free(h.gate);
+    for (const start of await h.starts()) assert.equal(await goneWithin(start.pid), true, `${pendingStep}: server still runs`);
+  }
+});
+
 test('a closed session refuses to start again', async t => {
   const h = await harness(t, { vramFree: ENOUGH });
   await h.session().close();

@@ -218,7 +218,8 @@ export class PerceptionSession {
    * The message's images, in order (all of them: `index` is the position among the message's image attachments).
    * `reused[i]`, when given, is kept for image i and that image is not analysed. One server start for all; an image
    * that fails gives a `failed` report and the others go on; a start that fails gives a `failed` report, with its
-   * message, to every image still to analyse. A stop closes the session and rejects with the signal's reason.
+   * message, to every image still to analyse. A stop closes the session and rejects with the signal's reason; a close()
+   * that comes while it runs makes it reject with SESSION_CLOSED, and nothing is started after it.
    */
   async analyzeAll(images: readonly PerceptionImage[], question: string, context: string, reused: readonly (PerceptionReport | null)[] = []): Promise<PerceptionReport[]> {
     const reports = images.map((image, index): PerceptionReport | null => {
@@ -250,7 +251,7 @@ export class PerceptionSession {
           server = started.server;
           if (started.loadMs !== null) loadMs = (loadMs ?? 0) + started.loadMs;
         } catch (error) {
-          if (this.#signal.aborted) throw error;
+          if (this.#signal.aborted || this.#closed) throw error;
           startFailure = messageOf(error);
           await this.#shutdown();
           reports[index] = this.#failed(source(index), question, startFailure, 0);
@@ -290,7 +291,7 @@ export class PerceptionSession {
           server = started.server;
           loadMs = started.loadMs;
         } catch (error) {
-          if (this.#signal.aborted) throw error;
+          if (this.#signal.aborted || this.#closed) throw error;
           await this.#shutdown();
           report = this.#failed(from, question, messageOf(error), 0);
         }
@@ -373,11 +374,14 @@ export class PerceptionSession {
 
   /** The running server of this cycle, or one started now (the regime decided first when the cycle begins). */
   async #ensureServer(): Promise<{ server: PerceptionServer; loadMs: number | null }> {
+    // close() ends the session for good: nothing under way may take the engine or start a server after it.
+    if (this.#closed) throw new Error(SESSION_CLOSED);
     if (this.#server?.running) return { server: this.#server, loadMs: null };
     if (this.#server) {
       const dead = this.#server;
       this.#server = null;
       await dead.stop();
+      if (this.#closed) throw new Error(SESSION_CLOSED);
     }
     const epoch = this.#epoch;
     if (this.#regime === null) {
@@ -411,8 +415,8 @@ export class PerceptionSession {
     return Number.isFinite(free) && free >= perceptionMemory(this.#model).vramBytes + TOGETHER_MARGIN_BYTES ? 'together' : 'exclusive';
   }
 
-  /** `pending`'s value, unless the turn stops first or the cycle ended meanwhile: then whatever it gives — now or
-   * later — is disposed of (a reservation given back, a server stopped), and the wait rejects. */
+  /** `pending`'s value, unless the turn stops first, the cycle ended or the session was closed meanwhile: then whatever
+   * it gives — now or later — is disposed of (a reservation given back, a server stopped), and the wait rejects. */
   async #keep<T>(pending: Promise<T>, epoch: number, dispose: (value: T) => unknown): Promise<T> {
     let value: T;
     try {
@@ -421,7 +425,7 @@ export class PerceptionSession {
       pending.then(late => dispose(late)).catch(() => undefined);
       throw error;
     }
-    if (epoch !== this.#epoch) {
+    if (epoch !== this.#epoch || this.#closed) {
       await dispose(value);
       throw new Error(SESSION_CLOSED);
     }

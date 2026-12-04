@@ -253,8 +253,8 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
   }, [state.currentBranchId, state.branches, onBranchChange]);
 
   const usage = useMemo(
-    () => computeContext(state.messages, { contextWindow: contextSettings.contextWindow, max_tokens: contextSettings.max_tokens, reserved_tokens: contextSettings.reserved_tokens }),
-    [state.messages, contextSettings],
+    () => computeContext(state.messages, { contextWindow: contextSettings.contextWindow, max_tokens: contextSettings.max_tokens, reserved_tokens: contextSettings.reserved_tokens }, state.agentRunning),
+    [state.messages, state.agentRunning, contextSettings],
   );
 
   const compact = useCallback(async (options?: { auto?: boolean }) => {

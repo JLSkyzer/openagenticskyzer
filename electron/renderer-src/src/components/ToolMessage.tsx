@@ -34,12 +34,14 @@ interface ToolMessageProps {
   // The call's path, command, query or URL (state/tool-cards.ts), already cut to 120 characters.
   detail?: string;
   content: string;
-  // The report a `voir` result carries, folded under it.
+  // The report a `voir` result carries, folded under the call; `rawBody` false: it stands for the body
+  // (state/perception-reports.ts::toolCardParts).
   reports?: readonly PerceptionReport[];
+  rawBody?: boolean;
   pending?: boolean;
 }
 
-export function ToolMessage({ tool, category, detail, content, reports, pending = false }: ToolMessageProps) {
+export function ToolMessage({ tool, category, detail, content, reports, rawBody = true, pending = false }: ToolMessageProps) {
   const known = category ? CATEGORY_STYLE[category] : undefined;
   const style = known ?? NEUTRAL_STYLE;
   const isDiff = !pending && looksLikeDiff(content);
@@ -63,17 +65,19 @@ export function ToolMessage({ tool, category, detail, content, reports, pending 
         )}
         {pending && <span className="ml-auto animate-pulse text-gray-600">…</span>}
       </div>
-      <div className="max-h-[400px] overflow-y-auto bg-[#0f1117] py-1">
-        {isDiff ? (
-          lines.map((line, index) => (
-            <pre key={index} className={`whitespace-pre-wrap px-2 font-mono text-[11px] ${DIFF_LINE_STYLE[kinds[index]]}`}>
-              {line || ' '}
-            </pre>
-          ))
-        ) : (
-          <pre className="whitespace-pre-wrap px-2 font-mono text-[11px] text-gray-300">{content}</pre>
-        )}
-      </div>
+      {rawBody && (
+        <div className="max-h-[400px] overflow-y-auto bg-[#0f1117] py-1">
+          {isDiff ? (
+            lines.map((line, index) => (
+              <pre key={index} className={`whitespace-pre-wrap px-2 font-mono text-[11px] ${DIFF_LINE_STYLE[kinds[index]]}`}>
+                {line || ' '}
+              </pre>
+            ))
+          ) : (
+            <pre className="whitespace-pre-wrap px-2 font-mono text-[11px] text-gray-300">{content}</pre>
+          )}
+        </div>
+      )}
       {reports && reports.length > 0 && (
         <div className="flex border-t border-gray-800 bg-[#0f1117] p-1">
           <PerceptionReports reports={reports} />

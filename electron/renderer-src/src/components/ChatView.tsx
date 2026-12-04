@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useChat } from '../state/ChatProvider';
 import { lastAssistantIndex } from '../state/editing';
 import { assistantDisplay } from '../state/turn-status';
-import { reportsOf } from '../state/perception-reports';
+import { reportsOf, toolCardParts } from '../state/perception-reports';
 import { openSettings } from '../ipc/bridge';
 import { AssistantBubble, ReplyTiming, UserBubble } from './MessageBubble';
 import { ToolMessage } from './ToolMessage';
@@ -99,7 +99,7 @@ export function ChatView() {
               );
             }
             if (message.role === 'tool') {
-              return <ToolMessage key={index} tool={message._tool} category={message._category} detail={message._detail} content={message.content} reports={reportsOf(message)} />;
+              return <ToolMessage key={index} tool={message._tool} category={message._category} detail={message._detail} content={message.content} {...toolCardParts(message)} />;
             }
             return null;
           })}

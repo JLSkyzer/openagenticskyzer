@@ -38,10 +38,11 @@ function reportCharacters(message: RoleContent, current: boolean): number {
 
 // storage.py::compute_context_pct: user + assistant text, 4 characters per token. Since 2026-10-03 this is also
 // what the next request sends of the earlier turns (core/request-context.mts drops their tool calls and results),
-// their files' name lines aside. The last user message is counted as the turn in progress, its perception reports in
-// full. The system prompt and the tool schemas, sent on top of it, are not counted here.
-export function estimateTokens(messages: readonly RoleContent[]): number {
-  const current = lastUserIndex(messages);
+// their files' name lines aside. While a turn runs (`running`), the last user message is the turn in progress, its
+// perception reports counted in full; once it has ended, it is an earlier one for the next request — what the automatic
+// compaction judges. The system prompt and the tool schemas, sent on top of it, are not counted here.
+export function estimateTokens(messages: readonly RoleContent[], running = false): number {
+  const current = running ? lastUserIndex(messages) : -1;
   let total = 0;
   messages.forEach((message, index) => {
     if (message.role === 'user' || message.role === 'assistant' || message.role === 'human' || message.role === 'ai') {
@@ -61,8 +62,9 @@ export function contextLimit(contextWindow: number, maxTokens: number | null, re
 export function computeContext(
   messages: readonly RoleContent[],
   settings: { contextWindow: number; max_tokens: number | null; reserved_tokens: number },
+  running = false,
 ): ContextUsage {
-  const tokens = estimateTokens(messages);
+  const tokens = estimateTokens(messages, running);
   const limit = contextLimit(settings.contextWindow, settings.max_tokens, settings.reserved_tokens);
   return { tokens, pct: Math.min(100, (tokens / limit) * 100) };
 }

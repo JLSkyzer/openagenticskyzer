@@ -42,17 +42,36 @@ test('estimateTokens counts a message’s perception reports as they are sent: w
   const long = 'r'.repeat(3000);
   const failed = report(1, 'failed', 'délai dépassé');
   const message = { role: 'user', content: 'regarde', attachments: [image('a.png'), notes, image('b.png')], perception: [report(0, 'ok', long), failed] };
-  // The turn in progress: each report in full, a failed one as the « not seen » statement.
+  // The turn in progress (running): each report in full, a failed one as the « not seen » statement.
   const current = characters(message.content) + characters(wireReport(message.perception[0] as PerceptionReport)) + characters(notSeen('b.png', failed.text));
-  assert.equal(estimateTokens([message]), Math.floor(current / 4));
+  assert.equal(estimateTokens([message], true), Math.floor(current / 4));
+  assert.equal(estimateTokens([message, { role: 'assistant', content: 'vu' }], true), Math.floor((current + 2) / 4), 'its reply streaming in changes nothing');
   // Earlier: only a report that succeeded stays, shortened.
   const next = { role: 'user', content: 'et ensuite ?' };
   const earlier = characters(message.content) + characters(earlierReport('a.png', message.perception[0] as PerceptionReport)) + characters(next.content);
   assert.equal(estimateTokens([message, next]), Math.floor(earlier / 4));
   // A damaged saved value counts for nothing and breaks nothing.
   for (const damaged of [{ attachments: 'x', perception: [report(0, 'ok', long)] }, { attachments: [null, image('a.png')], perception: 'x' }, { attachments: [image('a.png')], perception: [null, {}] }]) {
-    assert.equal(estimateTokens([{ role: 'user', content: 'abcd', ...damaged }]), 1);
+    assert.equal(estimateTokens([{ role: 'user', content: 'abcd', ...damaged }], true), 1);
   }
+});
+
+test('once the turn has ended, the last message’s reports are counted shortened, as the next request sends them: no early compaction', () => {
+  const report = (index: number) =>
+    ({ source: { kind: 'attachment' as const, index, name: `${index}.png`, sha256: 's' }, model: { id: 'm', name: 'M' }, question: 'q', status: 'ok' as const, text: 'r'.repeat(2800), durationMs: 1 });
+  const reports = [report(0), report(1), report(2)];
+  const message = { role: 'user', content: 'regarde', attachments: reports.map(r => ({ name: r.source.name, content_type: 'image', content: 'data:image/png;base64,AAAA' })), perception: reports };
+  const finished = [message, { role: 'assistant', content: 'vu' }];
+  const sent = characters('regarde') + reports.reduce((total, r) => total + characters(earlierReport(r.source.name, r)), 0) + characters('vu');
+  assert.equal(estimateTokens(finished), Math.floor(sent / 4));
+  const settings = { contextWindow: 4096, max_tokens: null, reserved_tokens: 1024 };
+  const after = computeContext(finished, settings);
+  assert.equal(after.tokens, Math.floor(sent / 4));
+  assert.equal(shouldAutoCompact({ auto_compact: true, compact_threshold: 70 }, after.pct), false);
+  // While the turn runs, the same message is sent with its reports in full.
+  const running = computeContext(finished, settings, true);
+  assert.equal(running.tokens, Math.floor((characters('regarde') + reports.reduce((total, r) => total + characters(wireReport(r)), 0) + characters('vu')) / 4));
+  assert.equal(shouldAutoCompact({ auto_compact: true, compact_threshold: 70 }, running.pct), true);
 });
 
 test('contextLimit: the engine window, capped by max_tokens (never raised by it); reserved tokens are deducted', () => {

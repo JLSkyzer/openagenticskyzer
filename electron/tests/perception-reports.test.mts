@@ -2,7 +2,7 @@
 // is untrusted: it is read by core/perception-report.mts, the reader the worker and the export use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reportName, reportSummary, reportsOf, unseenNotice } from '../renderer-src/src/state/perception-reports.ts';
+import { reportName, reportSummary, reportsOf, toolCardParts, unseenNotice } from '../renderer-src/src/state/perception-reports.ts';
 import { chatReducer, initialChatState } from '../renderer-src/src/state/reducer.ts';
 import type { PerceptionReport } from '../core/perception-report.mts';
 
@@ -29,15 +29,35 @@ test('reportsOf reads a user message’s list and a voir result’s single repor
   const second = report({ source: { kind: 'attachment', index: 1, name: 'b.png', sha256: 'bb' } });
   const bad = [null, 'texte', 12, {}, { ...first, status: 'maybe' }, { ...first, model: null }, { ...first, source: { kind: 'file' } }, { ...first, durationMs: 'x' }, { ...first, text: {} }];
   assert.deepEqual(reportsOf({ role: 'user', content: '', perception: [first, ...bad, second] }), [first, second]);
-  assert.deepEqual(reportsOf({ role: 'tool', content: '', perception: first }), [first]);
-  for (const value of bad) assert.deepEqual(reportsOf({ role: 'tool', content: '', perception: value }), []);
+  assert.deepEqual(reportsOf({ role: 'tool', name: 'voir', content: '', perception: first }), [first]);
+  for (const value of bad) assert.deepEqual(reportsOf({ role: 'tool', name: 'voir', content: '', perception: value }), []);
   // Each role has its own saved shape.
   assert.deepEqual(reportsOf({ role: 'user', content: '', perception: first }), []);
-  assert.deepEqual(reportsOf({ role: 'tool', content: '', perception: [first] }), []);
+  assert.deepEqual(reportsOf({ role: 'tool', name: 'voir', content: '', perception: [first] }), []);
   assert.deepEqual(reportsOf({ role: 'assistant', content: '', perception: [first] }), []);
   assert.deepEqual(reportsOf({ role: 'user', content: '' }), []);
   // A legacy role is a user message too; only the known fields come out.
   assert.deepEqual(reportsOf({ role: 'human' as 'user', content: '', perception: [{ ...first, html: '<img onerror=x>' }] }), [first]);
+});
+
+test('toolCardParts: a voir result with a readable report shows it folded in place of its body, which repeats it', () => {
+  const result = { role: 'tool' as const, tool_call_id: 'c1', name: 'voir', content: '<<RAPPORT DE PERCEPTION…>>', perception: report() };
+  assert.deepEqual(toolCardParts(result), { reports: [report()], rawBody: false });
+  const failed = report({ status: 'failed', text: 'délai dépassé' });
+  assert.deepEqual(toolCardParts({ ...result, perception: failed }), { reports: [failed], rawBody: false });
+  // An older result without its name: the card's name, read from the call.
+  const { name: _name, ...unnamed } = result;
+  assert.deepEqual(toolCardParts({ ...unnamed, _tool: 'voir' }), { reports: [report()], rawBody: false });
+  // No report that can be read: the body is all there is.
+  for (const perception of [undefined, null, {}, 'x', [report()]]) assert.deepEqual(toolCardParts({ ...result, perception }), { reports: [], rawBody: true });
+});
+
+test('toolCardParts: another tool that saves `perception` (MCP, plugin) gets no report and keeps its body', () => {
+  for (const name of ['mcp__x__voir', 'read_file', 'Voir', undefined]) {
+    const result = { role: 'tool' as const, content: 'sortie', ...(name === undefined ? {} : { name, _tool: name }), perception: report() };
+    assert.deepEqual(toolCardParts(result), { reports: [], rawBody: true }, String(name));
+    assert.deepEqual(reportsOf(result), [], String(name));
+  }
 });
 
 test('unseenNotice: the exact sentence, and the action that opens Réglages › Perception', () => {

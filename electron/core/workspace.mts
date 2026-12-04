@@ -45,18 +45,28 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
     return lines;
   };
   /**
-   * The one place `old` stands in `text`, for edit_file. read_file never shows a `\r`, so a model copies a CRLF file's
-   * lines with `\n` alone: when `old` is not there as written, each of its line breaks matches `\n` or `\r\n`. An exact
-   * match is taken first; null when there is none or more than one.
+   * The one place `old` stands in `text`, for edit_file, judged on the text as read_file shows it: each `\r\n` folded to
+   * `\n` (in the file and in `old`, since the model never sees a `\r`). Overlapping occurrences count: two places the
+   * model cannot tell apart are ambiguous. The match is mapped back to the raw text, a CRLF pair always whole (a match
+   * starting or ending on its `\n` takes the `\r` too). Linear: one pass to fold, two indexOf. Null when there is none
+   * or more than one.
    */
   const onlyOccurrence = (text: string, old: string): { index: number; text: string } | null => {
-    if (!old) return null;
-    const parts = text.split(old);
-    if (parts.length === 2) return { index: parts[0].length, text: old };
-    if (parts.length > 2 || !/\r?\n/.test(old)) return null;
-    const blind = new RegExp(old.split(/\r?\n/).map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\r?\\n'), 'g');
-    const matches = [...text.matchAll(blind)];
-    return matches.length === 1 ? { index: matches[0].index, text: matches[0][0] } : null;
+    const wanted = old.replace(/\r\n/g, '\n');
+    if (!wanted) return null;
+    const visible = text.replace(/\r\n/g, '\n');
+    const first = visible.indexOf(wanted);
+    if (first < 0 || visible.indexOf(wanted, first + 1) >= 0) return null;
+    // rawAt[i]: where the raw text of visible character i starts (a folded \n starts at its \r); rawAt[length] = end.
+    const rawAt = new Int32Array(visible.length + 1);
+    for (let raw = 0, shown = 0; raw < text.length; raw++, shown++) {
+      rawAt[shown] = raw;
+      if (text.charCodeAt(raw) === 13 && text.charCodeAt(raw + 1) === 10) raw++;
+    }
+    rawAt[visible.length] = text.length;
+    const start = rawAt[first];
+    const end = rawAt[first + wanted.length];
+    return { index: start, text: text.slice(start, end) };
   };
   /** CRLF when the text has more CRLF line breaks than LF ones, else LF. */
   const usualLineEnding = (text: string) => {
@@ -204,7 +214,7 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
       const temp = join(dirname(file), '.' + basename(file) + '.' + randomUUID() + '.tmp');
       try {
         const handle = await open(temp, 'wx', 0o600);
-        try { await handle.writeFile((bom ? '﻿' : '') + next, { encoding: 'utf8', signal }); await handle.sync(); } finally { await handle.close(); }
+        try { await handle.writeFile((bom ? String.fromCharCode(0xfeff) : '') + next, { encoding: 'utf8', signal }); await handle.sync(); } finally { await handle.close(); }
         await safePath(args.path as string);
         if (!(await readFile(file)).equals(raw)) throw new Error('Fichier modifié entre-temps : relire avant de réessayer');
         signal.throwIfAborted(); await rename(temp, file);

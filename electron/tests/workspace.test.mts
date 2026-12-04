@@ -42,12 +42,13 @@ test('read_file with the offset and limit a local model is forced to write (0, 0
 
 test('edit_file edits a file that starts with a UTF-8 BOM and keeps the BOM on disk', async t => {
   const { a, invoke } = await fixture(t);
-  await writeFile(join(a, 'bom.txt'), '﻿alpha\nbeta\n', 'utf8');
+  const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+  await writeFile(join(a, 'bom.txt'), Buffer.concat([BOM, Buffer.from('alpha\nbeta\n')]));
   assert.equal(await invoke('read_file', { path: 'bom.txt' }), '1|alpha\n2|beta', 'the BOM is never shown to the model');
   await invoke('edit_file', { path: 'bom.txt', old_string: 'beta', new_string: 'BETA' });
-  assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.from('﻿alpha\nBETA\n', 'utf8'));
+  assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.concat([BOM, Buffer.from('alpha\nBETA\n')]));
   await invoke('edit_file', { path: 'bom.txt', old_string: 'alpha', new_string: 'ALPHA' });
-  assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.from('﻿ALPHA\nBETA\n', 'utf8'), 'the first line too, BOM kept once');
+  assert.deepEqual(await readFile(join(a, 'bom.txt')), Buffer.concat([BOM, Buffer.from('ALPHA\nBETA\n')]), 'the first line too, BOM kept once');
 });
 
 // read_file never shows a `\r`, so the model writes old_string and new_string with `\n` alone.
@@ -76,10 +77,45 @@ test('edit_file keeps an LF file LF, and touches a mixed file only inside the re
   await invoke('edit_file', { path: 'mixed.txt', old_string: 'c\nd', new_string: 'C\nD\nD2' });
   // The new lines take the ending of the text they replace (CRLF here); every ending outside it is left as it was.
   assert.equal(await readFile(mixed, 'utf8'), 'a\r\nb\nC\r\nD\r\nD2\ne\n');
-  // An exact match is taken as it is, even where a line-ending-blind one would find a second place.
+  // Two places the model sees as the same text (read_file shows 1|p 2|q 3|p 4|q) are ambiguous, whatever their endings.
   await writeFile(mixed, 'p\nq\r\np\r\nq\n');
-  await invoke('edit_file', { path: 'mixed.txt', old_string: 'p\nq', new_string: 'P\nQ' });
-  assert.equal(await readFile(mixed, 'utf8'), 'P\nQ\r\np\r\nq\n');
+  await assert.rejects(invoke('edit_file', { path: 'mixed.txt', old_string: 'p\nq', new_string: 'P\nQ' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' });
+  assert.equal(await readFile(mixed, 'utf8'), 'p\nq\r\np\r\nq\n');
+});
+
+test('edit_file refuses overlapping occurrences: the model cannot tell them apart', async t => {
+  const { a, invoke } = await fixture(t);
+  for (const content of ['  }\n}\n}\n', 'x\nx\nx\n', 'x\r\nx\r\nx\r\n']) {
+    await writeFile(join(a, 'o.txt'), content);
+    const old = content.includes('}') ? '}\n}' : 'x\nx';
+    await assert.rejects(invoke('edit_file', { path: 'o.txt', old_string: old, new_string: 'Z' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' }, JSON.stringify(content));
+    assert.equal(await readFile(join(a, 'o.txt'), 'utf8'), content);
+  }
+});
+
+test('edit_file: a match that starts or ends on a CRLF line break moves the whole pair, never a lone \\r', async t => {
+  const { a, invoke } = await fixture(t);
+  const file = join(a, 'pair.txt');
+  for (const [old, next, expected] of [
+    ['\nfoo', 'X', 'aX\r\nb\r\n'],
+    ['\nfoo', '\nFOO\nBAR', 'a\r\nFOO\r\nBAR\r\nb\r\n'],
+    ['foo\n', 'FOO\n', 'a\r\nFOO\r\nb\r\n'],
+    ['a\nfoo\n', 'Z', 'Zb\r\n'],
+  ] as const) {
+    await writeFile(file, 'a\r\nfoo\r\nb\r\n');
+    await invoke('edit_file', { path: 'pair.txt', old_string: old, new_string: next });
+    assert.equal(await readFile(file, 'utf8'), expected, JSON.stringify([old, next]));
+  }
+});
+
+test('edit_file: a long old_string on a large repetitive file is judged quickly, with the plain refusal', async t => {
+  const { a, invoke } = await fixture(t);
+  const line = 'const x = value;  \r\n';
+  await writeFile(join(a, 'big.txt'), line.repeat(100000));
+  const old = 'const x = value;  \n'.repeat(5000) + 'b';
+  const started = Date.now();
+  await assert.rejects(invoke('edit_file', { path: 'big.txt', old_string: old, new_string: 'Z' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' });
+  assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
 });
 
 test('edit_file refuses to replace a file changed on disk while the edit was being written', async t => {

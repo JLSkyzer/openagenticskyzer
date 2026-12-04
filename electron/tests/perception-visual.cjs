@@ -139,6 +139,35 @@ async function fakeRecord(file) {
   return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/**
+ * Whether `pid` is still the fake perception server a record's start line names: alive, and its command line runs
+ * fake-llama-server.mjs with that line's port. A pid reused since by another process (a game, Java, another node) is
+ * not it. The runner uses the same check before killing anything.
+ */
+function isRunFake(pid, port) {
+  if (!alive(pid)) return false;
+  const { spawnSync } = require('node:child_process');
+  const query = process.platform === 'win32'
+    ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CommandLine`], { encoding: 'utf8', timeout: 20000, windowsHide: true })
+    : spawnSync('ps', ['-o', 'args=', '-p', String(Number(pid))], { encoding: 'utf8', timeout: 20000 });
+  const line = query.stdout || '';
+  return line.includes('fake-llama-server.mjs') && new RegExp(`--port\\s+${Number(port)}(\\s|$)`).test(line);
+}
+
+/** Resolves once none of the record's fake servers is still itself (dead, or its pid now someone else's); bounded. */
+async function fakesGone(record, timeoutMs = 15000) {
+  const starts = (await fakeRecord(record)).filter(line => line.kind === 'start');
+  const gone = new Set();
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    for (const line of starts) if (!gone.has(line.pid) && !isRunFake(line.pid, line.port)) gone.add(line.pid);
+    const left = starts.filter(line => !gone.has(line.pid));
+    if (left.length === 0) return { started: starts.length, left: [] };
+    if (Date.now() > end) return { started: starts.length, left: left.map(line => line.pid) };
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+}
 /** The image a recorded perception request carried: { length, head } of its data URI (fake-llama-server.mjs). */
 const requestImage = line => line.body.messages[0].content.find(part => part.type === 'image_url').image_url.url;
 
@@ -265,7 +294,7 @@ function openFirstReportsAndMeasure() {
 }
 
 module.exports = {
-  seedHome, typedText, replyFor, startChatServer, workerOptions, fakeRecord, requestImage, pngInfo, isJpeg, uriOf, comparePixels,
+  seedHome, typedText, replyFor, startChatServer, workerOptions, fakeRecord, isRunFake, fakesGone, requestImage, pngInfo, isJpeg, uriOf, comparePixels,
   makePhotoWebp, watchTurnLabels, readReportGroups, openFirstReportsAndMeasure,
   FIXTURES, LOSSLESS_RGB, ALPHA_OF, PHOTO, SAY, ANSWER, VOIR_CALL, REPORT_TEXT, MODEL_ID, SLOW_MS,
 };
@@ -290,10 +319,39 @@ function flush() {
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const info = line => process.stdout.write(`INFO ${line}\n`);
 
+/** Ends the worker the way main.cjs quits (op shutdown: it waits for its native calls, frees the Llama, stops its
+ * perception servers, then exits itself), as tests/hardware-visual.cjs does: Worker.terminate() during a native call
+ * crashes the process (0xC0000409). 60 s for the worker to end by itself, then terminate() for at most 5 s. Resolves
+ * null once the thread is gone, or what it was still waiting for. */
+async function endWorker(worker) {
+  if (worker.threadId === -1) return null;
+  let timer;
+  let last = null;
+  const onReport = message => { if (message?.type === 'quit-wait') last = { at: Date.now(), ...message }; };
+  worker.on('message', onReport);
+  const exited = new Promise(resolve => worker.once('exit', () => resolve('exited')));
+  worker.postMessage({ op: 'shutdown', id: 'test-shutdown' });
+  const outcome = await Promise.race([exited, new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), 60000); })]);
+  clearTimeout(timer);
+  worker.off('message', onReport);
+  if (outcome === 'exited') return null;
+  const detail = last
+    ? `last report ${Math.round((Date.now() - last.at) / 1000)} s ago, phase « ${last.phase} », waiting for: ${(last.waiting ?? []).join(', ') || 'nothing tracked'}`
+    : 'no report at all since the shutdown op: its thread is blocked in a synchronous native call';
+  process.stderr.write(`note: the worker did not end within 60 s of shutdown (${detail}): terminate() for at most 5 s\n`);
+  await withTimeout(worker.terminate(), 5000, 'Worker.terminate()').catch(error => process.stderr.write(`note: ${error.message}\n`));
+  return detail;
+}
+
 function main() {
   const { app, BrowserWindow, ipcMain, session, nativeImage } = electron;
   const { buildCsp, interceptImageConvert, killPerceptionServers } = require('../main.cjs');
   const { convertWebpToPng, closeImageConversions } = require('../image-convert.cjs');
+  // Chromium's own profile in this run's folder (the runner removes it), never the user's.
+  const { mkdtempSync, mkdirSync } = require('node:fs');
+  const userData = join(process.env.OPENAGENT_PERCEPTION_RUN_DIR || mkdtempSync(join(tmpdir(), 'openagent-perception-profile-')), 'electron-user-data');
+  mkdirSync(userData, { recursive: true });
+  app.setPath('userData', userData);
   app.disableHardwareAcceleration();
   app.on('window-all-closed', () => {});
 
@@ -315,7 +373,8 @@ function main() {
     const files = join(root, 'files');
     const record = join(root, 'fake-llama.jsonl');
     await Promise.all([mkdir(home), mkdir(folder), mkdir(files)]);
-    const screenshotDir = process.env.OPENAGENT_PERCEPTION_SCREENSHOT_DIR || join(root, 'captures');
+    // Outside the run root (removed by `finally`): the captures outlive the run.
+    const screenshotDir = process.env.OPENAGENT_PERCEPTION_SCREENSHOT_DIR || await mkdtemp(join(tmpdir(), 'openagent-perception-captures-'));
     await mkdir(screenshotDir, { recursive: true });
     await seedHome(home);
     const paths = {};
@@ -493,7 +552,8 @@ function main() {
       await waitFor(() => js(`(() => {
         const lines = [...document.querySelectorAll('[data-testid="oa-perception-card-line"]')].map(l => l.textContent);
         return lines.length > 0 && !lines.some(l => l.includes('lecture du matériel en cours'));
-      })()`), { timeout: 80000, what: 'the fit of the models read' });
+      })()`), { timeout: 150000, what: 'the fit of the models read' });
+      // 150 s: the tab gives up after 12 retries 5 s apart, and each status read may itself wait up to 20 s for the engine.
       assert.deepEqual(await js(`[...document.querySelectorAll('[data-testid="oa-perception-level"]')].map(e => e.dataset.level)`), ['light', 'medium', 'strong', 'very-strong'], 'four levels');
       const cards = await js(`[...document.querySelectorAll('[data-testid="oa-perception-card"]')].map(card => ({
         model: card.dataset.model, level: card.closest('[data-testid="oa-perception-level"]')?.dataset.level,
@@ -713,18 +773,18 @@ function main() {
       await send(SAY.after, ANSWER.after);
       assert.equal(await exists('[data-testid="oa-perception-unseen"]'), false, 'gone after the next send');
 
-      // ── The end: no fake server alive, no record, no other window, nothing asked off loopback ──────────────────────
-      const pids = [...new Set((await fakeRecord(record)).filter(line => line.kind === 'start').map(line => line.pid))];
-      assert.ok(pids.length >= 2, `fake servers started (${pids.length})`);
-      await waitFor(() => pids.every(pid => !alive(pid)), { what: 'every fake perception server gone' });
+      // ── The end: no fake server of this run left, no record, no other window, nothing off loopback from the page ────
+      const fakes = await fakesGone(record);
+      assert.ok(fakes.started >= 2, `fake servers started (${fakes.started})`);
+      assert.deepEqual(fakes.left, [], 'every fake perception server of this run gone (a pid reused since by another process does not count)');
       const servers = join(home, 'perception', 'servers');
       assert.deepEqual(existsSync(servers) ? await readdir(servers) : [], [], 'no server record left');
       assert.equal(BrowserWindow.getAllWindows().length, 1);
-      assert.deepEqual(offLoopback, [], 'no request off loopback');
+      assert.deepEqual(offLoopback, [], 'no request off loopback from the page (the default session; the worker and the conversion partition are not observed here)');
       assert.deepEqual(ops.filter(op => DOWNLOAD_OPS.includes(op)), [], 'no download asked during the whole run');
       assert.equal(chat.seen.some(body => replyFor(body).content === ANSWER.unexpected), false, 'every chat request was one the script expected');
 
-      process.stdout.write(`PASS perception visual: Réglages › Perception (installed program, licence, five cards in four levels, switch kept, draft kept, project block, no download), a PNG and a real WebP analysed with live phases and folded literal reports kept after reload, the voir card, lossless/alpha/photo WebP really converted (JPEG fallback), the unseen notice and its button (Electron ${process.versions.electron})\n`);
+      process.stdout.write(`PASS perception visual: Réglages › Perception (installed program, licence, five cards in four levels, switch kept, draft kept, project block, no download), a PNG and a real WebP analysed with live phases and folded literal reports kept after reload, the voir card, lossless/alpha/photo WebP really converted (JPEG fallback), the unseen notice and its button, no request off loopback from the page's default session (Electron ${process.versions.electron})\n`);
       process.stdout.write(`Screenshots: ${screenshotDir}\n`);
     } catch (error) {
       try {
@@ -744,13 +804,12 @@ function main() {
     } finally {
       if (win && !win.isDestroyed()) win.destroy();
       closeImageConversions();
-      if (worker) await worker.terminate();
-      // What the worker could not stop itself: the recorded servers still ours (main.cjs's own path), then any fake
-      // of this run still alive (its pid read from this run's record, seconds old).
+      // The worker runs the real engine (perception-status starts the Llama): it ends the way main.cjs quits it, never
+      // by a bare terminate() during a native call (lesson 2026-10-24).
+      if (worker) await endWorker(worker);
+      // What the worker could not stop itself: the recorded servers still ours, identity checked (main.cjs's own path).
+      // Any other leftover is the runner's, after its command-line check. Nothing here kills a bare pid.
       await killPerceptionServers(home);
-      for (const line of (await fakeRecord(record).catch(() => [])).filter(entry => entry.kind === 'start')) {
-        if (alive(line.pid)) { try { process.kill(line.pid); } catch { /* gone meanwhile */ } }
-      }
       chat?.server.closeAllConnections?.();
       chat?.server.close();
       await rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(error => process.stderr.write(`(temp folder not removed: ${error.message})\n`));

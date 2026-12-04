@@ -49,13 +49,64 @@ export function compactSchema(schema: unknown): unknown {
   return kept;
 }
 
+/** The largest length, item or property bound handed to the grammar. node-llama-cpp writes a bound as a llama.cpp
+ * repetition (`{0,2000}`, `{0,1999}` for items after the first), and llama.cpp refuses a repetition of 2000 or more
+ * (llama-grammar.cpp, MAX_REPETITION_THRESHOLD in node-llama-cpp 3.21.1): the params grammar of the function then fails
+ * to build once the model names it, and the whole generation with it. Kept well below, with room to spare. */
+export const GRAMMAR_MAX_BOUND = 1000;
+/** The bounds node-llama-cpp turns into repetitions, and how the model is told one kept out of the grammar. */
+const GRAMMAR_BOUNDS: Readonly<Record<string, (n: number) => string>> = {
+  maxLength: n => `${n} caractères au plus`, minLength: n => `${n} caractères au moins`,
+  maxItems: n => `${n} éléments au plus`, minItems: n => `${n} éléments au moins`,
+  maxProperties: n => `${n} propriétés au plus`, minProperties: n => `${n} propriétés au moins`,
+};
+
+/** `schema` as the grammar can take it, recursively: a length, item or property bound above GRAMMAR_MAX_BOUND is
+ * removed and stated in the description instead (node-llama-cpp renders a bound it keeps as « maximum length: N »).
+ * The tool keeps its own schema: validate() still enforces the bound. Returns `schema` itself when nothing changes. */
+export function grammarSafeSchema(schema: unknown): unknown {
+  if (Array.isArray(schema)) {
+    const items = schema.map(grammarSafeSchema);
+    return items.some((item, index) => item !== schema[index]) ? items : schema;
+  }
+  if (!schema || typeof schema !== 'object') return schema;
+  const kept: Record<string, unknown> = {};
+  const notes: string[] = [];
+  let changed = false;
+  for (const [key, value] of Object.entries(schema)) {
+    let next: unknown;
+    if (Object.hasOwn(GRAMMAR_BOUNDS, key) && typeof value === 'number' && value > GRAMMAR_MAX_BOUND) {
+      notes.push(GRAMMAR_BOUNDS[key](value));
+      changed = true;
+      continue;
+    }
+    if (SCHEMA_DATA.has(key)) next = value;
+    else if (SCHEMA_MAPS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+      const entries = Object.entries(value).map(([name, inner]) => [name, grammarSafeSchema(inner)] as const);
+      next = entries.some(([name, inner]) => inner !== (value as Record<string, unknown>)[name]) ? Object.fromEntries(entries) : value;
+    } else next = grammarSafeSchema(value);
+    if (next !== value) changed = true;
+    kept[key] = next;
+  }
+  if (!changed) return schema;
+  if (notes.length) {
+    const said = typeof kept.description === 'string' && kept.description ? `${kept.description} ` : '';
+    kept.description = `${said}(${notes.join(', ')})`;
+  }
+  return kept;
+}
+
 /** OpenAI tool schemas → node-llama-cpp's `functions` option. `undefined` (not `{}`) when there are none:
  * an empty object still turns function-calling grammar ON with nothing to call. `compact` (the slimToolDefinitions
- * lever by default, shipped on) passes every tool's parameters through compactSchema, MCP tools included. */
+ * lever by default, shipped on) passes every tool's parameters through compactSchema, MCP tools included. Every
+ * schema, built-in, MCP or plugin, goes through grammarSafeSchema: one oversized bound must not fail a turn. */
 export function toGgufFunctions(tools: readonly ToolSchema[], compact: boolean = perfLevers().slimToolDefinitions): GgufFunctions | undefined {
   if (tools.length === 0) return undefined;
   const functions: GgufFunctions = {};
-  for (const tool of tools) functions[tool.function.name] = { description: tool.function.description, params: compact ? compactSchema(tool.function.parameters) : tool.function.parameters };
+  for (const tool of tools) {
+    const params = compact ? compactSchema(tool.function.parameters) : tool.function.parameters;
+    functions[tool.function.name] = { description: tool.function.description, params: grammarSafeSchema(params) };
+  }
   return functions;
 }
 

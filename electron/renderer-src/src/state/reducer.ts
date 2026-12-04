@@ -1,4 +1,4 @@
-import type { AgentEvent, Attachment, BranchInfo, ChatMessage, TurnTiming } from '../ipc/bridge';
+import type { AgentEvent, Attachment, BranchInfo, ChatMessage, FolderRun, TurnTiming } from '../ipc/bridge';
 // Explicit `.ts`: the unit tests load this file with Node itself (type stripping), which does not resolve
 // extension-less imports the way Vite does.
 import { extractArtifact, type Artifact } from './artifacts.ts';
@@ -69,6 +69,9 @@ export interface ChatState {
   // message will take (messages.length), so a choice made while the model reasons stays with the saved reply. Cleared
   // whenever the indices may change meaning (another conversation, branch, cut view, summary).
   reasoningChoices: Record<number, boolean>;
+  // The `seq` of the last event of the running turn applied (or held by the snapshot it was re-attached from): an event
+  // at or below it is one the page already has. 0 for a turn followed from its send.
+  runSeq: number;
 }
 
 export const initialChatState: ChatState = {
@@ -94,10 +97,13 @@ export const initialChatState: ChatState = {
   phaseBeforeStop: null,
   runStartIndex: null,
   reasoningChoices: {},
+  runSeq: 0,
 };
 
 export type ChatAction =
   | { type: 'folder-loaded'; messages: ChatMessage[] }
+  // A run still going in the folder just opened (op folder-runs), whose id the page lost when it left the folder.
+  | { type: 'run-attached'; run: FolderRun }
   | { type: 'branches-loaded'; branches: BranchInfo[] }
   | { type: 'branch-created'; id: string; label: string; branches: BranchInfo[]; messages: ChatMessage[] }
   | { type: 'branch-switched'; id: string; messages: ChatMessage[] }
@@ -132,11 +138,55 @@ function withRunTiming(messages: RenderedMessage[], timing: TurnTiming | undefin
   return messages;
 }
 
+/** Which of a folder's running runs the page shows: the latest turn, else the compaction (the worker refuses a turn
+ * and a compaction together in one folder), else none. */
+export function runToAttach(runs: readonly FolderRun[]): FolderRun | null {
+  let chosen: FolderRun | null = null;
+  for (const run of runs) {
+    if (run.kind === 'send' ? chosen?.kind !== 'send' || run.startedAt > chosen.startedAt : chosen === null) chosen = run;
+  }
+  return chosen;
+}
+
+/** The view of a run the page re-attaches to: its branch and conversation as the worker holds them, then for a turn
+ * its id (Stop, the permission decision), streams, running tools with their cards, phase, stop and permission request. */
+function attached(state: ChatState, run: FolderRun): ChatState {
+  const messages = withToolCards(run.messages);
+  const view = { ...state, currentBranchId: run.branchId, messages, truncatedTo: null, reasoningChoices: {} };
+  if (run.kind === 'compact') return { ...view, compacting: true, compactionId: run.runId };
+  const calls = callsById(messages);
+  const liveToolStarts: Record<string, ToolMeta> = {};
+  for (const live of run.liveTools) {
+    const detail = toolDetail(live.tool, calls.get(live.id)?.arguments);
+    liveToolStarts[live.id] = { tool: live.tool, ...(live.category ? { category: live.category } : {}), ...(detail ? { detail } : {}) };
+  }
+  return {
+    ...view,
+    agentRunning: true,
+    runId: run.runId,
+    runSeq: run.seq,
+    runStartIndex: run.runStartIndex,
+    streamingText: run.streamingText,
+    streamingReasoning: run.streamingReasoning,
+    liveToolStarts,
+    pendingPermission: run.pendingPermission,
+    phase: run.phase ?? { phase: 'preparing' },
+    turnStartedAt: run.startedAt,
+    stopping: run.stopping,
+    phaseBeforeStop: null,
+  };
+}
+
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case 'folder-loaded':
       // A new folder always opens on main: its fork list arrives separately ('branches-loaded').
       return { ...initialChatState, messages: withToolCards(action.messages) };
+
+    // Never over a run or a summary the page already follows (the same turn, seen from its own send, included).
+    case 'run-attached':
+      if (state.agentRunning || state.compacting) return state;
+      return attached(state, action.run);
 
     case 'branches-loaded':
       return { ...state, branches: action.branches };
@@ -204,6 +254,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         truncatedTo: null,
         agentRunning: true,
         runId: action.runId,
+        runSeq: 0,
         streamingText: '',
         streamingReasoning: '',
         liveToolStarts: {},
@@ -256,6 +307,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // A stale event from a run that Stop already superseded — ignore it rather than
       // corrupting the view of the (now different) active run.
       if (event.runId !== state.runId) return state;
+      // Already held by the snapshot this run was re-attached from (or applied): skipped, so nothing is shown twice.
+      if (typeof event.seq === 'number') {
+        if (event.seq <= state.runSeq) return state;
+        state = { ...state, runSeq: event.seq };
+      }
       switch (event.kind) {
         case 'turn':
           return state;

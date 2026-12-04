@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   compactConversation,
   decidePermission,
+  folderRuns,
   forkBranch,
   getGlobalSettings,
   getIndexStatus,
@@ -24,7 +25,12 @@ import { canForkAt, currentBranchLabel, nextBranchLabel } from './branches';
 import { computeContext, shouldAutoCompact, type ContextUsage } from './context';
 import { MIN_LOCAL_CONTEXT } from '../../../core/context-budget.mts';
 import { lastUserIndex } from './editing';
-import { chatReducer, initialChatState, type ChatState } from './reducer';
+import { chatReducer, initialChatState, runToAttach, type ChatState } from './reducer';
+import { UnsentMessages, type Unsent } from './unsent';
+
+// How many recent turn events are kept for a re-attach (see the folder effect): far more than can arrive between the
+// worker's snapshot and the page applying it.
+const RECENT_EVENTS = 500;
 
 // What the gauge needs from the settings (all global) and from the active model: the window its engine runs with
 // (the worker caps it by max_tokens itself — the gauge applies the same rule, state/context.ts).
@@ -75,6 +81,10 @@ interface ChatContextValue {
   // editing the same text twice still refills a box the user emptied in between.
   editMessage(index: number): Promise<void>;
   draft: { text: string; attachments: Attachment[]; nonce: number } | null;
+  // A message the worker refused (review finding I1) comes back to the box of the folder it was typed in: `unsentVersion`
+  // changes when one is waiting; `takeUnsent` hands over the one of the folder on screen, once (state/unsent.ts).
+  unsentVersion: number;
+  takeUnsent(): Unsent | null;
   // 🔄 (input_bar.py::regenerate): drop the last user+AI turn and send that user message again.
   regenerate(): Promise<void>;
   // ✕ of the side preview (artifact_panel.py::_close_artifact).
@@ -117,9 +127,23 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
   const activeFolderRef = useRef(activeFolder);
   activeFolderRef.current = activeFolder;
 
+  // The end of a compaction can be delivered before compact() has seen the answer that names it:
+  // keep it, compact() replays it right after registering the compaction, so the chat is never left
+  // waiting for an event that already went by.
+  const endedCompactions = useRef(new Map<string, AgentEvent>());
+  // The last turn events, whatever their run: a re-attach replays those of its run, so an event that reached the page
+  // before the snapshot's answer is not lost (the reducer skips, by `seq`, those the snapshot already holds).
+  const recentEvents = useRef<AgentEvent[]>([]);
+  // Refused messages waiting for their folder (I1).
+  const unsent = useRef(new UnsentMessages());
+  const [unsentVersion, setUnsentVersion] = useState(0);
+
   useEffect(() => {
     if (!activeFolder) return;
     dispatch({ type: 'folder-loaded', messages: initialMessagesRef.current });
+    // A send refused after the user had left this folder: its message is back in the box (InputBar), its reason here.
+    const refusal = unsent.current.takeError(activeFolder);
+    if (refusal) dispatch({ type: 'send-failed', error: refusal });
     // The saved forks live on disk (unlike the NiceGUI app, which lost them at restart): list them
     // for this folder. `cancelled` drops the answer if the user already moved to another folder.
     let cancelled = false;
@@ -128,6 +152,19 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
       .catch(error => {
         if (!cancelled) dispatch({ type: 'branch-failed', error: error instanceof Error ? error.message : 'Branches illisibles' });
       });
+    // A turn or a summary still running here since the user left the folder (review finding I2): leaving reset the
+    // chat, and with it the run's id. Shown again as it is now, so Stop, its permission request and its end work; never
+    // over a run this page already follows (the reducer checks). No turn is interrupted by a folder switch.
+    folderRuns(activeFolder)
+      .then(runs => {
+        const run = runToAttach(runs);
+        if (cancelled || !run) return;
+        dispatch({ type: 'run-attached', run });
+        for (const event of recentEvents.current) if (event.runId === run.runId) dispatch({ type: 'agent-event', event });
+        const early = run.kind === 'compact' ? endedCompactions.current.get(run.runId) : undefined;
+        if (early) dispatch({ type: 'agent-event', event: early });
+      })
+      .catch(() => { /* an older worker, or one shutting down: the folder opens as before, without the run */ });
     return () => { cancelled = true; };
     // Intentionally keyed on activeFolder alone: this must fire exactly once per folder
     // switch, reading whichever initialMessages the Sidebar handed over for that same
@@ -135,14 +172,14 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeFolder]);
 
-  // The end of a compaction can be delivered before compact() has seen the answer that names it:
-  // keep it, compact() replays it right after registering the compaction, so the chat is never left
-  // waiting for an event that already went by.
-  const endedCompactions = useRef(new Map<string, AgentEvent>());
   useEffect(
     () =>
       onAgentEvent(event => {
         if (event.kind === 'compacted' || event.kind === 'compact-failed') endedCompactions.current.set(event.runId, event);
+        if (typeof event.seq === 'number') {
+          recentEvents.current.push(event);
+          if (recentEvents.current.length > RECENT_EVENTS) recentEvents.current.splice(0, recentEvents.current.length - RECENT_EVENTS);
+        }
         dispatch({ type: 'agent-event', event });
       }),
     [],
@@ -328,8 +365,12 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
       // The timer runs from the click, not from the worker's reply (which comes after the model is checked).
       const startedAt = Date.now();
       const { runId } = await sendMessage(folder, now.currentBranchId, text, index, attachments);
+      // As for send: another folder opened meanwhile, the run is re-attached when this one is opened again.
+      if (activeFolderRef.current !== folder) return;
       dispatch({ type: 'send-started', runId, text, keep: index, attachments, startedAt });
     } catch (error) {
+      // Nothing was cut (the view is cut by send-started only): a refusal loses no text.
+      if (activeFolderRef.current !== folder) return;
       dispatch({ type: 'show-error', error: error instanceof Error ? error.message : 'Impossible de régénérer la réponse' });
     }
   }, [viewMatchesSaved]);
@@ -340,22 +381,34 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
 
   const send = useCallback(
     async (text: string, attachments?: Attachment[]) => {
-      if (!activeFolder || !text.trim()) return;
+      const folder = activeFolder;
+      if (!folder || !text.trim()) return;
       // After ✏️ the view is shorter than what is saved: hand the cut over so the worker applies it.
       const keep = state.truncatedTo ?? undefined;
       try {
         const startedAt = Date.now();
-        const { runId } = await sendMessage(activeFolder, state.currentBranchId, text, keep, attachments);
+        const { runId } = await sendMessage(folder, state.currentBranchId, text, keep, attachments);
+        // Another folder opened meanwhile: this chat is not the run's. The run goes on; coming back re-attaches it.
+        if (activeFolderRef.current !== folder) return;
         dispatch({ type: 'send-started', runId, text, keep, attachments, startedAt });
       } catch (error) {
-        // Without this, a rejected IPC call (e.g. no .gguf active, or its file gone) left the
-        // send silently doing nothing — no message, no error, no way out of the input box
-        // short of restarting the app.
-        dispatch({ type: 'send-failed', error: error instanceof Error ? cleanIpcError(error) : 'Échec de l’envoi du message' });
+        // Without this, a rejected IPC call (e.g. no .gguf active, or its file gone, or another model running) left
+        // the send silently doing nothing. The box was emptied when the message left: the text and its files come
+        // back to the folder they were typed in (I1), the reason is shown there, now or when it is opened again.
+        const reason = error instanceof Error ? cleanIpcError(error) : 'Échec de l’envoi du message';
+        const onScreen = activeFolderRef.current === folder;
+        unsent.current.refused(folder, { text, attachments: attachments ?? [] }, onScreen ? undefined : reason);
+        if (onScreen) dispatch({ type: 'send-failed', error: reason });
+        setUnsentVersion(version => version + 1);
       }
     },
     [activeFolder, state.currentBranchId, state.truncatedTo],
   );
+
+  const takeUnsent = useCallback(() => {
+    const folder = activeFolderRef.current;
+    return folder ? unsent.current.take(folder) : null;
+  }, []);
 
   // « Arrêt en cours… » and a disabled button at once, until the turn's stopped (or done) arrives. A stop that never
   // reached the worker gives the button back with the reason, rather than a button stuck disabled.
@@ -381,7 +434,7 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
 
   return (
     <ChatContext.Provider
-      value={{ state, activeFolder, context: { usage, settings: contextSettings }, indexStatus, compact, send, stopRun, decide, forkFrom, switchBranch, editMessage, draft, regenerate, closeArtifact, dismissNotice, chooseReasoning }}
+      value={{ state, activeFolder, context: { usage, settings: contextSettings }, indexStatus, compact, send, stopRun, decide, forkFrom, switchBranch, editMessage, draft, unsentVersion, takeUnsent, regenerate, closeArtifact, dismissNotice, chooseReasoning }}
     >
       {children}
     </ChatContext.Provider>

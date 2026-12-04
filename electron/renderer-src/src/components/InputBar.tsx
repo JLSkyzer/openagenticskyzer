@@ -6,12 +6,13 @@ import { AttachmentChips } from './AttachmentChips';
 import { useRegisterAction } from '../state/ActionRegistry';
 import { useToast } from '../state/ToastProvider';
 import { ACCEPT_ATTRIBUTE, processUpload } from '../state/upload';
+import { withUnsent } from '../state/unsent';
 import type { Attachment } from '../ipc/bridge';
 
 // Uncontrolled textarea (ref, not useState) — matches input_bar.py's intent (plain text
 // box, no per-keystroke React state) and avoids re-rendering the whole bar on every key.
 export function InputBar() {
-  const { state, activeFolder, send, stopRun, draft } = useChat();
+  const { state, activeFolder, send, stopRun, draft, unsentVersion, takeUnsent } = useChat();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -30,6 +31,18 @@ export function InputBar() {
     el.focus();
     el.setSelectionRange(draft.text.length, draft.text.length);
   }, [draft?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A message the worker refused comes back here once its folder is on screen (at once, or when that folder is opened
+  // again): unlike ✏️ it never replaces what was typed since — it goes first, the new text and files stay (state/unsent.ts).
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const back = takeUnsent();
+    if (!back) return;
+    el.value = withUnsent({ text: el.value, attachments: [] }, back).text;
+    setAttachments(current => withUnsent({ text: '', attachments: current }, back).attachments);
+    el.focus();
+  }, [unsentVersion, activeFolder, takeUnsent]);
 
   // input_bar.py::_handle_upload, for a chosen, pasted or dropped file: processed here, added to what will be
   // sent, and reported the same three ways (added / unsupported / error).
@@ -87,7 +100,7 @@ export function InputBar() {
     const files = attachments;
     sendingRef.current = true;
     el.value = '';
-    setAttachments([]); // the files leave with the message (state.attached_files.clear())
+    setAttachments([]); // the files leave with the message (state.attached_files.clear()); a refusal gives both back
     try {
       await send(text, files);
     } finally {

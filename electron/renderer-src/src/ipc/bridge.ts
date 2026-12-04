@@ -11,6 +11,7 @@ import type {
   DownloadJob,
   EstimateEvent,
   FolderListItem,
+  FolderRun,
   GpuBackendChoice,
   EngineEvent,
   EngineState,
@@ -62,6 +63,12 @@ export function decidePermission(
   always: boolean,
 ): Promise<{ ok: boolean }> {
   return request('permission-decision', { runId, requestId, allow, always });
+}
+
+// The turns and compactions still running in `folder` (worker.mjs::folderRuns): what the chat re-attaches to when the
+// folder is opened again.
+export function folderRuns(folder: string): Promise<FolderRun[]> {
+  return request('folder-runs', { folder });
 }
 
 export function onAgentEvent(callback: (event: AgentEvent) => void): () => void {
@@ -451,6 +458,7 @@ export type {
   DownloadState,
   EstimateEvent,
   FolderListItem,
+  FolderRun,
   GpuBackendChoice,
   EngineEvent,
   EngineState,

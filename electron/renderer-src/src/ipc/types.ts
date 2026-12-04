@@ -207,8 +207,9 @@ export interface TurnTiming { loadMs?: number; readMs?: number; firstTextMs?: nu
 
 // Mirrors the events worker.mjs posts on the existing `backend-message` channel for an
 // agent run (agent.mts::runAgent's `emit` option, enriched with runId/category) — see
-// the "Canal IPC streaming" section of the socle plan.
-export type AgentEvent =
+// the "Canal IPC streaming" section of the socle plan. A turn numbers its events (`seq`, from 1): a page that
+// re-attached to it (FolderRun) skips those its snapshot already holds. A compaction's events carry none.
+export type AgentEvent = { seq?: number } & (
   | { type: 'event'; event: 'agent'; runId: string; kind: 'turn'; step: number }
   | { type: 'event'; event: 'agent'; runId: string; kind: 'delta'; text: string }
   // The reasoning as it streams (core/model-types.mts::onReasoning): `moved` takes back the text streamed so far as
@@ -247,7 +248,31 @@ export type AgentEvent =
   // A compaction reuses the agent event channel with its own id in `runId`: `messages` is the whole
   // conversation as saved, summary first.
   | { type: 'event'; event: 'agent'; runId: string; kind: 'compacted'; messages: ChatMessage[] }
-  | { type: 'event'; event: 'agent'; runId: string; kind: 'compact-failed'; message: string };
+  | { type: 'event'; event: 'agent'; runId: string; kind: 'compact-failed'; message: string }
+);
+
+// Mirrors worker.mjs::folderRuns: a turn or a compaction still running in a folder, for the page that opened another
+// folder meanwhile (and so lost its id) to show it again. A turn comes with the conversation as the screen must hold
+// it (`messages`: history, its user message, what it produced so far; its own messages start at `runStartIndex`),
+// the streams, the running tools, its phase, a stop in progress, its waiting permission request, and the `seq` of the
+// last event this covers. A compaction comes with the branch it is summarising, as saved.
+export type FolderRun =
+  | {
+      kind: 'send';
+      runId: string;
+      branchId: string;
+      startedAt: number;
+      seq: number;
+      messages: ChatMessage[];
+      runStartIndex: number;
+      streamingText: string;
+      streamingReasoning: string;
+      liveTools: Array<{ id: string; tool: string; category?: string }>;
+      phase: { phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt } | null;
+      stopping: boolean;
+      pendingPermission: { requestId: string; tool: string; category?: string; arguments: Record<string, unknown> } | null;
+    }
+  | { kind: 'compact'; runId: string; branchId: string; messages: ChatMessage[] };
 
 // index_status (semantic search): mirrors worker.mjs::postIndexEvent, one per folder. 'error' is a
 // real state the original NiceGUI app never had (it silently fell back to an empty string).

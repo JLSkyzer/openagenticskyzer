@@ -258,7 +258,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -278,6 +278,36 @@ function compactingIn(folder) {
 function engineTaken(engine) {
   if (!engine) return false;
   return [...active.values()].some(run => run.engine && (run.engine.path !== engine.path || run.engine.contextSize !== engine.contextSize));
+}
+
+/** Op folder-runs (review finding I2): the turns and compactions running in `folder`, for a page that opened another
+ * folder meanwhile and lost their ids. Each is what the page needs to show it again (runSend's and the compact op's
+ * `view`): Stop, the pending permission request and the later events then work as if it had never left. A run is
+ * listed from the moment its request was answered until its end; a turn still « preparing » (its transcript not
+ * assembled yet) is shown with the saved history cut at `keep` plus its message, which is what it will assemble. */
+async function folderRuns(folder) {
+  const target = resolve(String(folder));
+  const runs = [];
+  for (const [id, run] of [...active]) {
+    if (!run.view || resolve(String(run.folder)) !== target) continue;
+    let view = run.view();
+    if (view.kind === 'send' && view.messages === null) {
+      const saved = await conversations.messages(run.folder, view.branchId).catch(() => null);
+      // Ended during the read: its terminal event is gone by, it must not be shown as running.
+      if (!active.has(id)) continue;
+      view = run.view();
+      if (view.messages === null) {
+        // An unreadable conversation also fails the turn itself, at once: nothing to show.
+        if (!saved) continue;
+        const history = servedMessages(view.keep === undefined ? saved : saved.slice(0, view.keep));
+        const message = { role: 'user', content: view.text, ...(view.attachments.length ? { attachments: view.attachments } : {}) };
+        view = { ...view, messages: [...history, message], runStartIndex: history.length + 1 };
+      }
+    }
+    const { keep: _keep, text: _text, attachments: _attachments, ...shown } = view;
+    runs.push(shown);
+  }
+  return runs;
 }
 
 /** The window a request must fit in (H3): the engine's real context size, capped by max_tokens when the user set
@@ -721,7 +751,19 @@ async function estimateModel(payload) {
 async function runSend(runId, folder, branchId, text, keep, attachments, { provider, model, engine }) {
   const controller = new AbortController();
   const accumulated = [];
-  const post = message => parentPort.postMessage({ type: 'event', event: 'agent', runId, ...message });
+  // `seq` numbers the run's events: a page that re-attaches (op folder-runs) skips those its snapshot already holds.
+  // `posted`: every message event sent to the page, in order (the agent's, then the closing ones of a stop or an error).
+  // `liveTools`: the tools started and not answered yet ({ tool, category } by call id), as the page's cards show them.
+  let seq = 0;
+  const posted = [];
+  const liveTools = new Map();
+  const post = message => {
+    if (message.kind === 'message') {
+      posted.push(message.message);
+      if (message.message.role === 'tool') liveTools.delete(message.message.tool_call_id);
+    }
+    parentPort.postMessage({ type: 'event', event: 'agent', runId, seq: ++seq, ...message });
+  };
   const startedAt = Date.now();
   // The turn's figures (core/turn-clock.mts), joined to done, to stopped and to the saved reply.
   const clock = new TurnClock(startedAt);
@@ -751,6 +793,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   // The phase shown now and since when, for each phase line's `previous` and `previousMs`.
   let shownPhase = null;
   let shownSince = 0;
+  // The last phase posted, as the page shows it (with its progress, tool and attempt): what a re-attach redraws.
+  let postedPhase = null;
   // The last load progress logged, as [attempt, tens of percent]: the page gets every percent, the turn log one line
   // per 10 % (about 100 lines per load before).
   let loggedProgress = null;
@@ -761,6 +805,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     lastPhase = key;
     if (name === 'stopping') stopping = true;
     post({ kind: 'phase', phase: name, ...extra });
+    postedPhase = { phase: name, ...extra };
     // A new phase closes the one shown (previousMs, its duration); a progress or another tool in the same phase does not.
     const now = Date.now();
     const changed = name !== shownPhase;
@@ -826,6 +871,22 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     if (event.kind === 'progress') phase('loading', { ...(attempt ? { attempt } : {}), progress: Math.min(100, Math.max(0, Math.floor(event.progress * 100))) });
     if (event.kind === 'end') { clock.loadEnd(); loadFigures = { stages: event.stages, architecture: event.architecture }; }
   };
+  // What a page that lost this run (another folder opened meanwhile) needs to show it again (op folder-runs): the
+  // conversation as the screen holds it (history, the user message, every message posted since, closing ones
+  // included), the text and the reasoning streaming, the tools running, the phase, a stop in progress and the permission request waiting, with
+  // the `seq` of the last event this covers. `messages` is null until the turn is assembled (« preparing »).
+  active.get(runId).view = () => {
+    const waiting = [...pendingPermissions.values()].find(pending => pending.runId === runId);
+    return {
+      kind: 'send', runId, branchId, keep, text, attachments, startedAt, seq,
+      messages: collected.length ? [...collected, ...posted] : null,
+      runStartIndex: collected.length || null,
+      streamingText: partialText, streamingReasoning: partialReasoning,
+      liveTools: [...liveTools].map(([id, tool]) => ({ id, ...tool })),
+      phase: postedPhase, stopping,
+      pendingPermission: waiting ? waiting.request : null,
+    };
+  };
   try {
     phase('preparing');
     const globalConfig = await settings.global().catch(() => null);
@@ -888,7 +949,11 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
         partialText += rest.text;
         phase('writing');
       }
-      if (kind === 'tool-start') { toolStarts.set(rest.id, Date.now()); phase('tool', { tool: rest.tool }); }
+      if (kind === 'tool-start') {
+        toolStarts.set(rest.id, Date.now());
+        liveTools.set(rest.id, { tool: rest.tool, ...(toolCategory.has(rest.tool) ? { category: toolCategory.get(rest.tool) } : {}) });
+        phase('tool', { tool: rest.tool });
+      }
       if (kind === 'message') {
         accumulated.push(rest.message);
         if (rest.message.role === 'assistant') {
@@ -910,9 +975,11 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     const confirm = (request, signal) => new Promise((resolve, reject) => {
       if (sessionAllowed.has(allowKey(folder, request.tool))) { resolve(true); return; }
       const requestId = randomUUID();
-      pendingPermissions.set(requestId, { resolve, folder, tool: request.tool });
+      // `request`: what the page's banner shows, kept for a page that re-attaches to this run (op folder-runs).
+      const shown = { requestId, tool: request.tool, category: toolCategory.get(request.tool), arguments: request.arguments };
+      pendingPermissions.set(requestId, { resolve, folder, tool: request.tool, runId, request: shown });
       signal.addEventListener('abort', () => { pendingPermissions.delete(requestId); reject(signal.reason); }, { once: true });
-      post({ kind: 'permission-request', requestId, tool: request.tool, category: toolCategory.get(request.tool), arguments: request.arguments });
+      post({ kind: 'permission-request', ...shown });
     });
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
     postModelStatus(model);
@@ -956,6 +1023,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       produced.push(partial);
       post({ kind: 'message', message: partial });
       log({ event: 'reply', step, ...(partial.reasoning ? { reasoning: partial.reasoning } : {}), text: partialText, toolCalls: 0 });
+      // Now a message on screen: a re-attach must not also show it as streaming (the page clears it the same way).
+      partialText = ''; partialReasoning = '';
     }
     // A stop's figures go on the last reply this run produced; a run stopped before any reply saves none.
     const timing = aborted ? clock.timing() : null;
@@ -1316,6 +1385,9 @@ async function handle(message) {
         active.delete(compactionId);
         throw error;
       }
+      // Listed by folder-runs only from here: a compaction still refusable must never be shown as running.
+      const summarised = servedMessages(before);
+      active.get(compactionId).view = () => ({ kind: 'compact', runId: compactionId, branchId, messages: summarised });
       reply(id, true, { compactionId });
       track(runCompaction(compactionId, folder, branchId, before, turn), 'compaction');
       return;
@@ -1369,6 +1441,7 @@ async function handle(message) {
       run?.controller.abort();
       result = { stopped: true };
     }
+    if (op === 'folder-runs') result = await folderRuns(payload.folder);
     if (op === 'permission-decision') {
       const pending = pendingPermissions.get(payload.requestId);
       if (pending) {

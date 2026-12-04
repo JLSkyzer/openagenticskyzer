@@ -118,6 +118,12 @@ test('main no longer answers any connection op', async () => {
   assert.equal(main.createConnections, undefined, 'no vault is opened at startup');
 });
 
+test('final review I2: every worker op is capped at 30 s except the data-folder move, which can take minutes', () => {
+  assert.equal(main.IPC_CAP_MS, 30_000);
+  assert.equal(main.ipcCapFor('migrate-data-dir'), null, 'a move across drives copies and hashes gigabytes');
+  for (const op of ['send', 'model-status', 'catalogue-list', 'catalogue-install', 'compact', 'gguf-add']) assert.equal(main.ipcCapFor(op), 30_000, op);
+});
+
 test('isExportFilename accepts exactly the pattern the exporter itself generates, nothing else', () => {
   assert.equal(main.isExportFilename('conversation_20260923_090503.md'), true);
   assert.equal(main.isExportFilename('conversation_20260923_090503.html'), true);

@@ -12,6 +12,9 @@ const button = 'self-start rounded-lg border border-gray-700 bg-gray-900 px-3 py
 // A migration wrote the redirect: the new folder is used only after a real restart (both processes resolve the data
 // home at startup). Kept at module level, not in the tab's state, so closing and reopening Réglages still offers it.
 let restartPending = false;
+// The move in flight, kept at module level too: across drives it copies and checks every file, models included, for
+// minutes (main.cjs gives this op no time cap). Reopening Réglages meanwhile shows it running and cannot start another.
+let migrationInFlight: Promise<unknown> | null = null;
 
 function updateText(update: UpdateStatus): string {
   if (!update.enabled) return update.packaged ? 'Mises à jour désactivées' : 'Mises à jour désactivées (version de développement)';
@@ -33,8 +36,15 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
   const [testing, setTesting] = useState(false);
   const [editingDataDir, setEditingDataDir] = useState(false);
   const [newDataDir, setNewDataDir] = useState('');
-  const [migrating, setMigrating] = useState(false);
+  const [migrating, setMigrating] = useState(migrationInFlight !== null);
   const [needsRestart, setNeedsRestart] = useState(restartPending);
+  // A move started before this tab was (re)opened: its end is followed here too.
+  useEffect(() => {
+    if (!migrationInFlight) return;
+    let alive = true;
+    void migrationInFlight.finally(() => { if (alive) { setMigrating(false); setNeedsRestart(restartPending); } });
+    return () => { alive = false; };
+  }, []);
   const [restarting, setRestarting] = useState(false);
   // « Ouvrir le dossier des journaux » in flight: a double click opens the folder once. The ref blocks a second click
   // before React has re-rendered the disabled button.
@@ -69,12 +79,15 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
   const applyDataDir = async () => {
     const target = newDataDir.trim();
     if (!target) { notify('Chemin vide.', 'warning'); return; }
+    if (migrationInFlight) return; // one move at a time: a second click, or a tab reopened meanwhile
     setMigrating(true);
+    // restartPending is set by the move itself, so a tab reopened meanwhile sees it at the end as well.
+    const run = migrateDataDir(target).then(result => { restartPending = true; return result; });
+    migrationInFlight = run.catch(() => {}).finally(() => { migrationInFlight = null; });
     try {
-      const result = await migrateDataDir(target);
+      const result = await run;
       const summary = migrationSummary(result);
       notify(summary.text, summary.kind);
-      restartPending = true;
       setNeedsRestart(true);
       setEditingDataDir(false);
     } catch (error) {
@@ -163,6 +176,12 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
             >
               {dataHome || '~/.openagent'}
             </div>
+            {migrating && (
+              <span data-testid="oa-data-dir-migrating" className="text-xs text-yellow-600">
+                Déplacement des données en cours… Vers un autre disque, cela peut prendre plusieurs minutes (les modèles
+                sont copiés puis vérifiés). Ne quitte pas l’app : un message dira quand c’est fini.
+              </span>
+            )}
             {needsRestart && (
               <div data-testid="oa-restart-pending" className="flex flex-col gap-2 rounded border border-yellow-900 p-2" style={{ background: '#1a1200' }}>
                 <span className="text-xs text-yellow-600">

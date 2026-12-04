@@ -1318,8 +1318,11 @@ async function handle(message) {
         if (testReplacement?.migrateDelayMs > 0) await new Promise(resolve => setTimeout(resolve, testReplacement.migrateDelayMs));
         // The model left loaded by the last turn holds its file open: across drives, removing models/ would stop
         // partway. A re-placement gives way first (it would reload it), then the engine frees the model.
+        // No generation may still be inside the engine when it is disposed (a native crash): none is expected here,
+        // turns being refused above, but the invariant is kept as everywhere else (final review R5-B).
         if (moving) {
           cancelReplacement();
+          await generationsIdle();
           await disposeEngine();
         }
         // The catalogue writes in the data home on its own (the queue resumed at startup, a download's .part and queue

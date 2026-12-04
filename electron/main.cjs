@@ -196,6 +196,13 @@ function startBackend() {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('backend-message', message);
   });
   backend.on('error', error => { for (const item of pending.values()) item.reject(error); pending.clear(); });
+  // An op with no cap (migrate-data-dir) must not wait for a worker that is gone.
+  const started = backend;
+  backend.on('exit', () => {
+    if (backend && backend !== started) return; // a newer worker owns what is pending now
+    for (const item of pending.values()) item.reject(new Error('Moteur Node arrêté'));
+    pending.clear();
+  });
 }
 
 // The longest main waits for the worker to end on quit. The worker never ends while a native call runs (that crashed
@@ -385,6 +392,16 @@ async function openTurnLogs(dataHome, openPath, currentHome) {
   return { opened: true, dir };
 }
 
+// A worker op unanswered after IPC_CAP_MS is refused to the page (« Délai IPC dépassé »). The data-folder move alone
+// has no cap (final review I2): across drives it copies then hashes the models, gigabytes, for minutes, and a false
+// failure there would hide a move that succeeds. The worker answers it once, success or refusal; the page shows it
+// running until then.
+const IPC_CAP_MS = 30000;
+const UNCAPPED_OPS = new Set(['migrate-data-dir']);
+function ipcCapFor(op) {
+  return UNCAPPED_OPS.has(op) ? null : IPC_CAP_MS;
+}
+
 async function handleBackendRequest(event, request) {
   if (event.sender !== mainWindow?.webContents || !request || typeof request.op !== 'string') throw new Error('Requête IPC invalide');
   if (request.op === 'open-folder') { const picked = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] }); return picked.canceled ? null : picked.filePaths[0]; }
@@ -430,8 +447,9 @@ async function handleBackendRequest(event, request) {
   if (!allowed.has(request.op)) throw new Error('Opération IPC inconnue');
   if (!backend) throw new Error('Moteur Node indisponible');
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const cap = ipcCapFor(request.op);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('Délai IPC dépassé')); }, 30000);
+    const timer = cap === null ? null : setTimeout(() => { pending.delete(id); reject(new Error('Délai IPC dépassé')); }, cap);
     pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
     backend.postMessage({ ...request, id });
   });
@@ -521,4 +539,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, isBackendOp, isExportFilename, notificationBodyFor };
+module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor };

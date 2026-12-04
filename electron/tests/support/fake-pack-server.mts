@@ -3,18 +3,22 @@
 //   bytesPerTick: throttles a part to one write of that many bytes every 50 ms (for cancel tests);
 //   tamper:       the name of a part served with one byte flipped;
 //   redirectTo:   every request is answered 302 with this Location (absolute, or relative to the request);
-//   stallAfter:   sends that many bytes of each part, then nothing more, the connection held open (idle tests).
-import { createServer } from 'node:http';
+//   stallAfter:   sends that many bytes of each part, then nothing more, the connection held open (idle tests);
+//   range:        answers a `Range: bytes=N-` request 206 with the bytes from N on (any other Range is ignored: 200).
+// Every request's headers are kept in `headers`, in order, beside its name in `requests`.
+import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 
-export async function startFakePackServer(dir: string, options: { bytesPerTick?: number; tamper?: string; redirectTo?: string; stallAfter?: number } = {}): Promise<{ url: string; requests: string[]; close(): Promise<void> }> {
+export async function startFakePackServer(dir: string, options: { bytesPerTick?: number; tamper?: string; redirectTo?: string; stallAfter?: number; range?: boolean } = {}): Promise<{ url: string; requests: string[]; headers: IncomingHttpHeaders[]; close(): Promise<void> }> {
   const requests: string[] = [];
+  const headers: IncomingHttpHeaders[] = [];
   const timers = new Set<NodeJS.Timeout>();
   const server = createServer(async (req, res) => {
     const name = decodeURIComponent((req.url ?? '/').replace(/^\//, ''));
     requests.push(name);
+    headers.push(req.headers);
     if (options.redirectTo !== undefined) {
       res.writeHead(302, { location: options.redirectTo });
       res.end();
@@ -28,7 +32,14 @@ export async function startFakePackServer(dir: string, options: { bytesPerTick?:
       bytes = Buffer.from(bytes);
       bytes[bytes.length >> 1] ^= 0xff;
     }
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': bytes.length });
+    const from = options.range ? /^bytes=(\d+)-$/.exec(req.headers.range ?? '') : null;
+    if (from && Number(from[1]) < bytes.length) {
+      const start = Number(from[1]);
+      res.writeHead(206, { 'content-type': 'application/octet-stream', 'content-length': bytes.length - start, 'content-range': `bytes ${start}-${bytes.length - 1}/${bytes.length}` });
+      bytes = bytes.subarray(start);
+    } else {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': bytes.length });
+    }
     if (options.stallAfter !== undefined) { res.write(bytes.subarray(0, options.stallAfter)); return; }
     const step = options.bytesPerTick;
     if (!step) { res.end(bytes); return; }
@@ -48,6 +59,7 @@ export async function startFakePackServer(dir: string, options: { bytesPerTick?:
   return {
     url: `http://127.0.0.1:${port}/`,
     requests,
+    headers,
     async close() {
       for (const timer of timers) clearTimeout(timer);
       server.closeAllConnections();

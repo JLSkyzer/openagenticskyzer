@@ -144,3 +144,4 @@ import './waiting-permissions.test.mts';
 import './theme-save.test.mts';
 import './zip-reader.test.mts';
 import './perception-catalogue.test.mts';
+import './perception-runtime.test.mts';

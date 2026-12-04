@@ -16,6 +16,39 @@ export function starParts(stars: number): StarPart[] {
 
 export const isActiveJob = (job: DownloadJob) => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
 
+/**
+ * An active job that carries a reason: stopped by a data-folder move until the restart, where it resumes (worker.mjs
+ * suspendedDownloads). Not « en cours »: no progress comes, and a new install is refused until the restart.
+ */
+export const isSuspendedJob = (job: DownloadJob) => isActiveJob(job) && job.error !== null;
+
+/** What an install button of a version does, for the model's tool support (T7 review I1). */
+export function variantInstall(tools: ModelScore['tools']): { label: string; activate: boolean; primary: boolean; note: string | null } {
+  if (tools === 'yes') return { label: 'Installer et utiliser', activate: true, primary: true, note: null };
+  if (tools === 'unknown') {
+    return {
+      label: 'Installer et essayer',
+      activate: true,
+      primary: true,
+      note: 'On ne sait pas encore s’il sait utiliser les outils : essaie-le, tu pourras revenir à ton modèle actuel dans la liste ci-dessous.',
+    };
+  }
+  return {
+    label: 'Installer sans l’activer',
+    activate: false,
+    primary: false,
+    note: 'Ce modèle ne sait pas utiliser les outils : il pourra discuter mais pas travailler dans ton projet. Il est installé sans être activé.',
+  };
+}
+
+/** The end of an install, in words: activated, the default model answers next, unless this project has its own (I2). */
+export function doneText(activated: boolean, projectHasModel: boolean): string {
+  if (!activated) return 'Installé : il est dans tes modèles locaux, ci-dessous.';
+  return projectHasModel
+    ? 'Installé et choisi comme modèle par défaut : ce projet garde son propre modèle (Réglages › Dossier).'
+    : 'Installé et activé : c’est lui qui répondra à ton prochain message.';
+}
+
 /** What is left of a download, in words; what the job is doing when no time can be given; '' once it has ended. */
 export function formatEta(job: DownloadJob): string {
   if (job.state === 'queued') return 'En attente : un autre téléchargement passe avant';

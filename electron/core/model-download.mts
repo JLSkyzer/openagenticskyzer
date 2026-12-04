@@ -26,6 +26,10 @@ export interface DownloadJob {
   receivedBytes: number;
   totalBytes: number;
   bytesPerSecond: number | null;
+  /**
+   * Why it failed (state 'error'); always null on the jobs of this module while active. worker.mjs
+   * (suspendedDownloads) sets it on an active job's copy to say it is suspended until the restart after a data-folder move.
+   */
   error: string | null;
   finalPath: string | null;
 }
@@ -157,6 +161,9 @@ interface Run {
   finished: Promise<void>;
   lastProgressAt: number;
   lastProgressBytes: number;
+  /** The next chunk is the first of a transfer: reported at once, whatever the interval (a burst then a stall must not
+   * leave the page at 0 %). */
+  reportNext: boolean;
 }
 
 interface Stored { jobs: DownloadJob[]; parts: Record<string, string> }
@@ -333,7 +340,7 @@ export class ModelDownloads {
     if (!job) return;
     const run: Run = {
       job, control: new AbortController(), cancelled: false, committing: false, finished: Promise.resolve(),
-      lastProgressAt: performance.now(), lastProgressBytes: 0,
+      lastProgressAt: performance.now(), lastProgressBytes: 0, reportNext: true,
     };
     this.current = run;
     run.finished = this.execute(run).finally(() => {
@@ -488,11 +495,15 @@ export class ModelDownloads {
     const arm = () => { clearTimeout(timer); timer = setTimeout(() => idle.abort(), this.idleTimeoutMs); };
     try {
       arm();
+      const requestedAt = performance.now();
       const response = await this.follow(target.url, offset, signal);
       let position = await this.positionOf(response, target, offset);
       // 'a' never rewinds what is kept; 'w' empties the file when the server starts again from byte 0.
       const handle = await open(target.part, position > 0 ? 'a' : 'w');
       run.job.receivedBytes = before + position;
+      run.reportNext = true;
+      run.lastProgressAt = requestedAt;
+      run.lastProgressBytes = run.job.receivedBytes;
       try {
         const reader = response.body!.getReader();
         try {
@@ -569,10 +580,13 @@ export class ModelDownloads {
 
   private progress(run: Run): void {
     const now = performance.now();
-    const elapsed = now - run.lastProgressAt;
-    if (elapsed < PROGRESS_INTERVAL_MS) return;
     const { job } = run;
-    const speed = Math.max(0, job.receivedBytes - run.lastProgressBytes) / (elapsed / 1000);
+    const elapsed = now - run.lastProgressAt;
+    const first = run.reportNext;
+    run.reportNext = false;
+    // The first chunk of a transfer is reported at once, its speed measured from the request (set at its start).
+    if (!first && elapsed < PROGRESS_INTERVAL_MS) return;
+    const speed = Math.max(0, job.receivedBytes - run.lastProgressBytes) / (Math.max(elapsed, 1) / 1000);
     job.bytesPerSecond = job.bytesPerSecond === null ? speed : job.bytesPerSecond * 0.7 + speed * 0.3;
     run.lastProgressAt = now;
     run.lastProgressBytes = job.receivedBytes;

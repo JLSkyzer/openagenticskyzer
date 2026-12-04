@@ -143,6 +143,19 @@ test('a connection cut mid-stream is retried with the right Range and the file i
   assert.equal(done.length, 1);
 });
 
+// Task 7 review C1: the progress was reported only once 250 ms had passed since the job started AND a chunk arrived; a
+// transfer whose first burst lands at once then stalls stayed at « 0 % / Temps restant inconnu » on the page.
+test('the first bytes of a transfer are reported at once, even when nothing follows them', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(150 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { holdAfter: 60 * KB, redirect: 'none' });
+  const { manager, changes } = b.open();
+  await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir);
+  await until('the first bytes on disk', () => sizeOf(join(b.dir, 'a.gguf.part')) === 60 * KB);
+  await until('a progress report with them', () => changes.some(job => job.state === 'downloading' && job.receivedBytes > 0), 2000);
+  await manager.close();
+});
+
 test('close() during a download, then a new manager and resume() finishes it from where it stopped', async t => {
   const b = await bench(t);
   const bytes = randomBytes(150 * KB);

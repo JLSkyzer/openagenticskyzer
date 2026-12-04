@@ -193,7 +193,9 @@ test('3. turn_log metadata keeps no content; off writes no file; an expired day 
   assert.equal((await logLines(home)).length, lines.length, 'off adds no line');
 });
 
-test('4. after a data-folder migration, a turn writes nothing into the old home', { timeout: 60000 }, async t => {
+// Since Task 7 (carry item 10, ruled in progress.md): after a move a send is refused in French until the restart, so no
+// turn can write into either home.
+test('4. after a data-folder migration, a send is refused until the restart and nothing is written into the old home', { timeout: 60000 }, async t => {
   const { root, home, project } = await dirs(t, 'openagent-turn-log-migrated-');
   const newDir = join(root, 'new-data-home');
   const testModel = await scripted(t, [textReply('après la migration')]);
@@ -201,10 +203,11 @@ test('4. after a data-folder migration, a turn writes nothing into the old home'
   terminateAtEnd(t, worker);
   const result = await callWorker(worker, 'migrate-data-dir', { newDir });
   assert.deepEqual(result.errors, []);
-  const rec = recordAgentEvents(worker);
-  t.after(() => rec.stop());
-  const { runId } = await callWorker(worker, 'send', { folder: project, branchId: 'main', text: 'bonjour', testModel });
-  assert.equal((await rec.until(runId, { timeoutMs: 50000 })).at(-1).kind, 'done');
+  await assert.rejects(
+    callWorker(worker, 'send', { folder: project, branchId: 'main', text: 'bonjour', testModel }),
+    { message: 'Le dossier de données a été déplacé : redémarre openagent pour continuer à discuter.' },
+  );
+  await new Promise(resolve => setTimeout(resolve, 300));
   assert.deepEqual(await readdir(home), ['redirect.json']);
   assert.equal(existsSync(turnLogDir(newDir)), false, 'nor into the new one before the restart');
 });

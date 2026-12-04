@@ -139,11 +139,13 @@ function ProjectModelGroup({ folder }: { folder: string }) {
           <select
             data-testid="oa-project-model"
             disabled={entries === null || saving}
-            value={gone || chosen === null ? '' : chosen}
+            value={chosen ?? ''}
             onChange={event => void choose(event.target.value)}
             className="w-56 rounded px-2 py-1 text-xs text-gray-200 outline-none"
             style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
           >
+            {/* The gone choice stays selected, so picking « Par défaut » is a change and clears it (T7 review I3). */}
+            {gone && <option value={chosen!} disabled>Modèle introuvable</option>}
             <option value="">Par défaut</option>
             {(entries ?? []).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
           </select>

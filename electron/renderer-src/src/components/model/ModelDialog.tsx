@@ -294,7 +294,7 @@ export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void;
         </div>
       )}
 
-      <CatalogueSection onInstalled={installed} />
+      <CatalogueSection onInstalled={installed} projectHasModel={status?.project === true} />
 
       <LocalModelsSection activeId={defaultId} onActivate={refresh} version={libraryVersion} />
 

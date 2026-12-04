@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CATALOGUE_CLOSED_TEXT, fitText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, progressOf,
-  recommendationText, slowNote, sortItems, starParts,
+  CATALOGUE_CLOSED_TEXT, doneText, fitText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, isSuspendedJob,
+  progressOf, recommendationText, slowNote, sortItems, starParts, variantInstall,
 } from '../renderer-src/src/components/model/catalogue-view.ts';
 import { readModelEvent } from '../renderer-src/src/state/model-event.ts';
 import { DOWNLOADS_CLOSED } from '../core/model-download.mts';
@@ -125,4 +125,33 @@ test('readModelEvent: another folder\'s model event changes nothing here; a fall
 test('model-score: a code reputation that rests on the publisher\'s claim says « annoncé »', () => {
   assert.match(scoreModel({ fit: 'full', tools: 'yes', code: 'strong' }).sentence, /Annoncé fort en code par son éditeur\./);
   assert.doesNotMatch(scoreModel({ fit: 'full', tools: 'yes', code: 'strong' }).sentence, /Réputé/);
+});
+
+test('variantInstall: a version\'s button says what it does for its tool support; one that cannot use tools is not activated', () => {
+  assert.deepEqual(variantInstall('yes'), { label: 'Installer et utiliser', activate: true, primary: true, note: null });
+  assert.deepEqual(variantInstall('unknown'), {
+    label: 'Installer et essayer',
+    activate: true,
+    primary: true,
+    note: 'On ne sait pas encore s’il sait utiliser les outils : essaie-le, tu pourras revenir à ton modèle actuel dans la liste ci-dessous.',
+  });
+  assert.deepEqual(variantInstall('no'), {
+    label: 'Installer sans l’activer',
+    activate: false,
+    primary: false,
+    note: 'Ce modèle ne sait pas utiliser les outils : il pourra discuter mais pas travailler dans ton projet. Il est installé sans être activé.',
+  });
+});
+
+test('doneText: the end of an install says which model answers next, true in a project with its own model', () => {
+  assert.equal(doneText(true, false), 'Installé et activé : c’est lui qui répondra à ton prochain message.');
+  assert.equal(doneText(true, true), 'Installé et choisi comme modèle par défaut : ce projet garde son propre modèle (Réglages › Dossier).');
+  assert.equal(doneText(false, false), 'Installé : il est dans tes modèles locaux, ci-dessous.');
+  assert.equal(doneText(false, true), 'Installé : il est dans tes modèles locaux, ci-dessous.');
+});
+
+test('isSuspendedJob: an active job with a reason waits for the restart and is not « en cours »', () => {
+  assert.equal(isSuspendedJob(job({ error: 'Redémarre openagent pour reprendre ce téléchargement.' })), true);
+  assert.equal(isSuspendedJob(job()), false);
+  assert.equal(isSuspendedJob(job({ state: 'error', error: 'Coupure.' })), false, 'a failed job is not suspended');
 });

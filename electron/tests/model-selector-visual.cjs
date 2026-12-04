@@ -117,7 +117,8 @@ app.whenReady().then(async () => {
     await click('#oa-local-model-import-btn');
     await waitFor(async () => (await bannerState()) === 'active', { what: 'the imported model is active' });
     assert.equal(await text('[data-testid="oa-model-active"]'), `✓Modèle actif${LONG_NAME}local`);
-    assert.equal(await js(`document.querySelector('[data-testid="oa-local-model-entry"]').dataset.active`), 'true');
+    // The library's mark comes from its own status request, not ordered with the banner's.
+    await waitFor(async () => (await js(`document.querySelector('[data-testid="oa-local-model-entry"]')?.dataset.active ?? ''`)) === 'true', { what: 'the library marks the imported model' });
     await writeScreenshot('model-1-active.png');
     await closeDialog();
     await waitFor(async () => (await text('#oa-model-btn')) === `● ${LONG_NAME.slice(0, 20)}… ▾`, { what: 'the button truncates the name to 20 characters like input_bar.py' });

@@ -15,8 +15,9 @@ import {
 import { cleanIpcError } from '../../ipc/errors';
 import { formatBytes } from '../../../../core/units.mts';
 import {
-  fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, NO_HASH_TEXT, progressOf,
-  recommendationText, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, type CatalogueSortChoice,
+  doneText, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, NO_HASH_TEXT,
+  progressOf, recommendationText, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, variantInstall,
+  type CatalogueSortChoice,
 } from './catalogue-view';
 
 // Every name and text below that comes from Hugging Face (repository ids, file names, the score sentence built on
@@ -56,16 +57,16 @@ function variantSize(item: RecommendationInput): string {
 }
 
 /** The download's line: progress, speed, remaining time and Annuler; its end in words, with what to do. */
-function DownloadRow({ job, note, onCancel, onRetry, onDismiss }: {
+function DownloadRow({ job, note, projectHasModel, onCancel, onRetry, onDismiss }: {
   job: DownloadJob;
   note: string | null;
+  projectHasModel: boolean;
   onCancel(): void;
   onRetry(): void;
   onDismiss(): void;
 }) {
   const active = isActiveJob(job);
-  // An active job with a reason (worker.mjs, after a data home move): stopped until the restart, where it resumes.
-  const suspended = active && job.error !== null;
+  const suspended = isSuspendedJob(job);
   const figures = job.state === 'downloading'
     ? [`${formatBytes(job.receivedBytes)} / ${formatBytes(job.totalBytes)}`, formatSpeed(job.bytesPerSecond), formatEta(job)].filter(Boolean).join(' · ')
     : formatEta(job);
@@ -94,9 +95,7 @@ function DownloadRow({ job, note, onCancel, onRetry, onDismiss }: {
       {job.state === 'done' && (
         <div className="flex items-center gap-2">
           <span data-testid="oa-catalogue-download-done" className="text-xs text-green-500">
-            {activatingJobs.has(job.id)
-              ? 'Installé et activé : c’est lui qui répondra à ton prochain message.'
-              : 'Installé : il est dans tes modèles locaux, ci-dessous.'}
+            {doneText(activatingJobs.has(job.id), projectHasModel)}
           </span>
           <button type="button" onClick={onDismiss} className={'ml-auto ' + buttonClass}>Fermer</button>
         </div>
@@ -122,8 +121,17 @@ function DownloadRow({ job, note, onCancel, onRetry, onDismiss }: {
   );
 }
 
-/** A model's versions (one file or one split set each), the one an install takes marked « Choisie pour ta machine ». */
-function VariantList({ repo, onInstall, busyKey }: { repo: string; onInstall(repo: string, variant: string, activate: boolean): void; busyKey: string | null }) {
+/**
+ * A model's versions (one file or one split set each), the one an install takes marked « Choisie pour ta machine ».
+ * Their buttons say what an install does for the model's tool support (variantInstall).
+ */
+function VariantList({ repo, tools, onInstall, busyKey }: {
+  repo: string;
+  tools: ModelScore['tools'];
+  onInstall(repo: string, variant: string, activate: boolean): void;
+  busyKey: string | null;
+}) {
+  const action = variantInstall(tools);
   const [answer, setAnswer] = useState<{ variants: CatalogueVariant[]; chosen: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -165,13 +173,15 @@ function VariantList({ repo, onInstall, busyKey }: { repo: string; onInstall(rep
                   type="button"
                   data-testid="oa-catalogue-variant-install-btn"
                   disabled={busyKey !== null}
-                  onClick={() => onInstall(repo, variant.name, true)}
-                  className={'ml-auto ' + (chosen ? primaryClass : buttonClass)}
+                  data-activate={action.activate ? 'true' : 'false'}
+                  onClick={() => onInstall(repo, variant.name, action.activate)}
+                  className={'ml-auto ' + (chosen && action.primary ? primaryClass : buttonClass)}
                 >
-                  Installer et utiliser
+                  {action.label}
                 </button>
               )}
             </div>
+            {installable && action.note && <span data-testid="oa-catalogue-variant-tools" className="text-xs text-yellow-600">{action.note}</span>}
             <span className={'text-xs ' + (variant.fit === 'none' ? 'text-red-400' : 'text-gray-500')}>{fitText(variant.fit)}</span>
             {installable && slow && <span data-testid="oa-catalogue-slow" className="text-xs text-yellow-600">{slow}</span>}
             {!variant.hashed && <span className="text-xs text-yellow-600">{NO_HASH_TEXT}</span>}
@@ -185,9 +195,10 @@ function VariantList({ repo, onInstall, busyKey }: { repo: string; onInstall(rep
 /**
  * « Catalogue »: the model recommended for this machine, with a note /5 and one button, then a list to search. Opened
  * by a click (it asks Hugging Face); the downloads are shown whether it is open or not, with Annuler. An install that
- * ends calls `onInstalled`, so the dialog reads the active model and the library again.
+ * ends calls `onInstalled`, so the dialog reads the active model and the library again. `projectHasModel`: the open
+ * folder has its own model, so an activated install becomes the default model but does not answer here.
  */
-export function CatalogueSection({ onInstalled }: { onInstalled(): void }) {
+export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled(): void; projectHasModel: boolean }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -282,7 +293,8 @@ export function CatalogueSection({ onInstalled }: { onInstalled(): void }) {
   };
 
   const shownJobs = [...jobs.values()].filter(job => !dismissedJobs.has(job.id));
-  const runningFor = (repo: string, variant: string) => shownJobs.some(job => isActiveJob(job) && job.repo === repo && job.variantName === variant);
+  // A suspended job is not running: its card does not say « en cours », and a new install says why it is refused.
+  const runningFor = (repo: string, variant: string) => shownJobs.some(job => isActiveJob(job) && !isSuspendedJob(job) && job.repo === repo && job.variantName === variant);
   const rec = view?.recommendation ?? null;
   const said = rec ? recommendationText(rec) : null;
   const items = view ? sortItems(view.items, sort) : [];
@@ -305,6 +317,7 @@ export function CatalogueSection({ onInstalled }: { onInstalled(): void }) {
               key={job.id}
               job={job}
               note={notes.get(job.id) ?? null}
+              projectHasModel={projectHasModel}
               onCancel={() => void cancel(job)}
               onRetry={() => { dismiss(job); void install(job.repo, job.variantName, activatingJobs.has(job.id)); }}
               onDismiss={() => dismiss(job)}
@@ -454,7 +467,7 @@ export function CatalogueSection({ onInstalled }: { onInstalled(): void }) {
                         : (
                           <>
                             <span className="text-xs text-gray-400">{item.score.sentence}</span>
-                            <VariantList repo={repo} onInstall={(r, v, a) => void install(r, v, a)} busyKey={busyKey} />
+                            <VariantList repo={repo} tools={item.score.tools} onInstall={(r, v, a) => void install(r, v, a)} busyKey={busyKey} />
                           </>
                         )}
                     </div>

@@ -13,7 +13,7 @@ app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
 const { Worker } = require('node:worker_threads');
 const path = require('node:path');
-const { mkdtemp, rm, mkdir, writeFile, readFile } = require('node:fs/promises');
+const { mkdtemp, rm, mkdir, writeFile, readFile, stat } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -63,7 +63,8 @@ app.whenReady().then(async () => {
     hf.setFile('owner/Outil-GGUF/outil-Q8.gguf', stories, { redirect: 'none' });
     hf.setFile('owner/Outil-GGUF/outil-Q4.gguf', stories.subarray(0, 4096), { redirect: 'none' });
     // « Lent »: knows tools too; its download sends a first part then holds, until it is cancelled.
-    hf.setFile('owner/Lent-GGUF/lent-Q4.gguf', stories, { redirect: 'none', holdAfter: Math.floor(stories.length / 3) });
+    const held = Math.floor(stories.length / 3);
+    hf.setFile('owner/Lent-GGUF/lent-Q4.gguf', stories, { redirect: 'none', holdAfter: held });
     // « Essai »: no chat template, so its tool support is unknown — « À essayer ».
     hf.setFile('owner/Essai-GGUF/essai-Q4.gguf', stories, { redirect: 'none' });
     // « Restreint »: gated, its tree refused.
@@ -140,6 +141,7 @@ app.whenReady().then(async () => {
 
     await click('#oa-open-folder-btn');
     await waitFor(() => exists('[data-testid="oa-folder-entry"][data-active="true"]'), { what: 'folder opened' });
+    // A guard, not a change: the button already read the status without a folder at page load (T7 review M2).
     await waitFor(() => exists('#oa-model-btn[data-loaded="true"]'), { what: 'the model button has read the status' });
 
     // ── 1. The recommendation card: name, note « (estimée) », its sentence, « Installer et utiliser » ─────────────
@@ -161,6 +163,9 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelectorAll('[data-repo="owner/Outil-GGUF"] [data-testid="oa-catalogue-variant"]').length`), 2);
     assert.equal(await attr('[data-repo="owner/Outil-GGUF"] [data-testid="oa-catalogue-variant"][data-chosen="true"]', 'data-variant'), 'outil-Q8');
     assert.equal(await text('[data-repo="owner/Outil-GGUF"] [data-testid="oa-catalogue-variant-chosen"]'), 'Choisie pour ta machine');
+    assert.equal(await text('[data-repo="owner/Outil-GGUF"] [data-testid="oa-catalogue-variant"][data-chosen="true"] [data-testid="oa-catalogue-variant-install-btn"]'), 'Installer et utiliser', 'a model that knows tools is installed and used');
+    await js(`document.querySelector('[data-repo="owner/Outil-GGUF"] [data-testid="oa-catalogue-variants"]').scrollIntoView({ block: 'center' })`);
+    await pause(100);
     await shot('catalogue-2-liste-versions.png');
 
     // ── 3. A download in progress: progress, figures, remaining time, Annuler — then cancelled ────────────────────
@@ -168,10 +173,16 @@ app.whenReady().then(async () => {
     await waitFor(() => exists('[data-repo="owner/Lent-GGUF"] [data-testid="oa-catalogue-variant-install-btn"]'), { timeout: 30000, what: 'the held model\'s versions' });
     assert.equal(await exists('[data-testid="oa-catalogue-download"]'), false, 'no download before the click');
     await click('[data-repo="owner/Lent-GGUF"] [data-testid="oa-catalogue-variant-install-btn"]');
+    // The held part reached the disk (as worker-catalogue watches it), then the page shows it: the first bytes of a
+    // transfer are reported at once (core/model-download.mts), so the bar moves although nothing follows them.
+    const part = join(home, 'models', 'lent-Q4.gguf.part');
+    await waitFor(async () => (await stat(part).then(s => s.size, () => 0)) === held, { timeout: 30000, what: 'the held part is on disk' });
     await waitFor(async () => (await attr('[data-testid="oa-catalogue-download"]', 'data-state')) === 'downloading'
-      && Number(await js(`document.querySelector('[data-testid="oa-catalogue-progress"]')?.value ?? 0`)) > 0, { timeout: 30000, what: 'the download shows its progress' });
+      && Number(await js(`document.querySelector('[data-testid="oa-catalogue-progress"]')?.value ?? 0`)) > 0, { timeout: 15000, what: 'the download shows its progress' });
     assert.match(await text('[data-testid="oa-catalogue-download-figures"]'), /\//, 'received / total');
     assert.equal(await text('[data-testid="oa-catalogue-cancel-btn"]'), 'Annuler');
+    await js(`document.querySelector('[data-testid="oa-catalogue-download"]').scrollIntoView({ block: 'center' })`);
+    await pause(100);
     await shot('catalogue-3-telechargement.png');
     await click('[data-testid="oa-catalogue-cancel-btn"]');
     await waitFor(async () => (await attr('[data-testid="oa-catalogue-download"]', 'data-state')) === 'cancelled', { timeout: 30000, what: 'the download is cancelled' });
@@ -184,14 +195,18 @@ app.whenReady().then(async () => {
     await waitFor(async () => (await attr('[data-testid="oa-catalogue-download"]', 'data-state')) === 'done', { timeout: 60000, what: 'the install ends' });
     await waitFor(async () => (await attr('[data-testid="oa-model-active"]', 'data-state')) === 'active', { timeout: 15000, what: 'the installed model is active' });
     assert.match(await text('[data-testid="oa-model-active"]'), /Modèle actifoutil-Q8\.gguf/);
-    assert.equal(await js(`document.querySelector('[data-testid="oa-local-model-entry"][data-active="true"]')?.textContent.includes('outil-Q8.gguf') ?? false`), true, 'the library marks it');
+    // The library's mark comes from its own status request, not ordered with the banner's (T7 review M1).
+    await waitFor(() => js(`document.querySelector('[data-testid="oa-local-model-entry"][data-active="true"]')?.textContent.includes('outil-Q8.gguf') ?? false`), { what: 'the library marks it' });
+    assert.equal(await text('[data-testid="oa-catalogue-download-done"]'), 'Installé et activé : c’est lui qui répondra à ton prochain message.');
     const [installed] = await callWorker('gguf-list');
     assert.equal((await callWorker('global-settings')).active_local_model, installed.id);
     await click('#oa-model-close-btn');
+    // May already be true before the close (an estimate's end re-reads the button): it checks the end, not the order.
     await waitFor(async () => (await text('#oa-model-btn')) === '● outil-Q8.gguf ▾', { what: 'the model button follows' });
 
     // ── 5. The project selector: « Par défaut » or a library model, saved in the user's data ─────────────────────
     await click('#oa-settings-btn');
+    await waitFor(() => exists('[data-testid="oa-settings-tab"][data-tab="folder"]'), { what: 'the settings show the folder tab' });
     await click('[data-testid="oa-settings-tab"][data-tab="folder"]');
     await waitFor(async () => (await exists('[data-testid="oa-project-model"]')) && !(await js(`document.querySelector('[data-testid="oa-project-model"]').disabled`)), { what: 'the project model selector is ready' });
     assert.equal(await js(`document.querySelector('[data-testid="oa-project-model"]').value`), '', '« Par défaut » at first');
@@ -203,15 +218,21 @@ app.whenReady().then(async () => {
     await waitFor(async () => !(await exists('[data-testid="oa-settings-dialog"]')), { what: 'settings closed' });
 
     // ── 6. « À essayer »: tool support unknown, no one-click button ──────────────────────────────────────────────
-    hf.setModels([entry('owner/Essai-GGUF', null, { downloads: 900 })]);
     await openModelDialog();
-    await waitFor(async () => (await cardKind()) === 'install', { timeout: 60000, what: 'the cached listing' });
+    await waitFor(async () => (await cardKind()) === 'install', { timeout: 60000, what: 'the listing' });
+    // Set only now: the first listing above holds whether it came from the cache or from the server (T7 review M5).
+    hf.setModels([entry('owner/Essai-GGUF', null, { downloads: 900 })]);
     await search('essai');
     await waitFor(async () => (await cardKind()) === 'try', { timeout: 60000, what: 'the « try » card' });
     assert.equal(await text('[data-testid="oa-catalogue-card-title"]'), 'À essayer');
     assert.equal(await exists('[data-testid="oa-catalogue-install-btn"]'), false, 'no one-click install for a model to try');
     assert.equal(await exists('[data-testid="oa-catalogue-try-btn"]'), true);
     await shot('catalogue-5-a-essayer.png');
+    // Its versions say what an install does for a model whose tool support is unknown, and how to go back (T7 review I1).
+    await click('[data-testid="oa-catalogue-try-btn"]');
+    await waitFor(() => exists('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-install-btn"]'), { timeout: 30000, what: 'the versions of the model to try' });
+    assert.equal(await text('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-install-btn"]'), 'Installer et essayer');
+    assert.match(await text('[data-repo="owner/Essai-GGUF"] [data-testid="oa-catalogue-variant-tools"]'), /tu pourras revenir à ton modèle actuel/);
 
     // ── 7. « none »: only a gated model found, its message and no install button ─────────────────────────────────
     hf.setModels([entry('owner/Restreint-GGUF', toolsYes, { downloads: 800, gated: 'manual' })]);

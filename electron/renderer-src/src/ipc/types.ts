@@ -175,6 +175,10 @@ export interface DownloadJob {
   receivedBytes: number;
   totalBytes: number;
   bytesPerSecond: number | null;
+  /**
+   * Why it failed (state 'error'). On an active job (queued, downloading, verifying), the worker's reason it is
+   * suspended until the restart after a data-folder move (worker.mjs suspendedDownloads; catalogue-view isSuspendedJob).
+   */
   error: string | null;
   finalPath: string | null;
 }

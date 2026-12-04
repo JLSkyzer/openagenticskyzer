@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CATALOGUE_CLOSED_TEXT, doneText, downloadBadge, fitText, relookPlan, RELOOK_LIMIT, toolsCutText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, isSuspendedJob,
+  CATALOGUE_CLOSED_TEXT, closeDropsJob, doneText, downloadBadge, fitText, relookPlan, RELOOK_LIMIT, toolsCutText, formatEta, formatScore, formatSpeed, installErrorText, isActiveJob, isSuspendedJob,
   progressOf, recommendationText, slowNote, sortItems, starParts, variantInstall,
 } from '../renderer-src/src/components/model/catalogue-view.ts';
 import { readModelEvent } from '../renderer-src/src/state/model-event.ts';
@@ -184,6 +184,12 @@ test('downloadBadge (final review I1): the model button shows a running download
   const two = [job({ id: 'a', receivedBytes: 100 }), job({ id: 'b', state: 'error', error: 'Coupure.' })];
   assert.equal(downloadBadge(two, none)!.jobId, 'b');
   assert.equal(downloadBadge([job({ id: 'c', state: 'done' }), job({ id: 'd' })], none)!.jobId, 'd');
+});
+
+test('closeDropsJob (re-review NEW-I1): « Fermer » on a failed download removes it for good; on an ended one it only hides it', () => {
+  assert.equal(closeDropsJob(job({ state: 'error', error: 'Coupure.' })), true);
+  assert.equal(closeDropsJob(job({ state: 'done' })), false);
+  assert.equal(closeDropsJob(job({ state: 'cancelled' })), false);
 });
 
 test('relookPlan (final review I3): a listing whose tool checks were cut is looked at again, twice at most, then offered', () => {

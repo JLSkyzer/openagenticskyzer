@@ -15,7 +15,7 @@ import {
 import { cleanIpcError } from '../../ipc/errors';
 import { formatBytes } from '../../../../core/units.mts';
 import {
-  doneText, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, NO_HASH_TEXT,
+  closeDropsJob, doneText, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, NO_HASH_TEXT,
   progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall,
   type CatalogueSortChoice,
 } from './catalogue-view';
@@ -210,6 +210,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
   // Second looks at a listing whose tool checks were cut (final review I3), for the current search and sort: they keep
   // the list on screen while they read, and reset with a new search, a sort or « Réessayer ».
   const [relooks, setRelooks] = useState(0);
+  const [answers, setAnswers] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Map<string, DownloadJob>>(new Map());
   const [notes, setNotes] = useState<Map<string, string>>(new Map());
@@ -253,18 +254,19 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
     catalogueList(submitted || undefined, sort === 'score' ? 'downloads' : sort)
       .then(value => { if (!cancelled) setView(value); })
       .catch(error_ => { if (!cancelled && !quiet) { setView(null); setListError(cleanIpcError(error_)); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .finally(() => { if (!cancelled) { setLoading(false); setAnswers(count => count + 1); } });
     return () => { cancelled = true; };
   }, [open, submitted, sort, reloads, relooks]);
 
   // Checks cut by the time budget go on in the worker and are kept: a few seconds later the listing is read again,
-  // RELOOK_LIMIT times at most; then a button offers it.
+  // RELOOK_LIMIT times at most; then a button offers it. The next timer starts only once the previous listing has
+  // answered (`answers`, counted on success and failure alike), never while it is still running (re-review NEW-m1).
   const relook = view && !loading ? relookPlan(view.toolChecksCut, relooks) : 'none';
   useEffect(() => {
     if (relook !== 'auto') return;
     const timer = setTimeout(() => setRelooks(count => count + 1), RELOOK_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [relook, view, relooks]);
+  }, [relook, answers]);
   const freshListing = () => setRelooks(0);
 
   const install = async (repo: string, variantName: string, activate: boolean) => {
@@ -298,6 +300,13 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
   const dismiss = (job: DownloadJob) => {
     dismissedJobs.add(job.id);
     setDismissals(count => count + 1);
+  };
+
+  // « Fermer »: a failed job is dropped for good (its .part deleted), so it does not come back at the next start; an
+  // ended one is only hidden. Not on « Réessayer », whose new job resumes that .part (and replaces the failed line).
+  const close = (job: DownloadJob) => {
+    dismiss(job);
+    if (closeDropsJob(job)) void catalogueCancel(job.id).catch(() => { /* refused (catalogue closed): hidden for this session */ });
   };
 
   const search = (event: FormEvent) => {
@@ -335,7 +344,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
               projectHasModel={projectHasModel}
               onCancel={() => void cancel(job)}
               onRetry={() => { dismiss(job); void install(job.repo, job.variantName, activatingJobs.has(job.id)); }}
-              onDismiss={() => dismiss(job)}
+              onDismiss={() => close(job)}
             />
           ))}
         </div>

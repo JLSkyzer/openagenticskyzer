@@ -41,6 +41,13 @@ export function variantInstall(tools: ModelScore['tools']): { label: string; act
   };
 }
 
+/**
+ * Whether « Fermer » on a download's line removes the job for good (catalogue-cancel: marked cancelled, its .part
+ * deleted) rather than only hiding it for the session. A failed job is kept across restarts for its .part, and would
+ * otherwise come back, beside the model button too, at every start (re-review NEW-I1).
+ */
+export const closeDropsJob = (job: DownloadJob) => job.state === 'error';
+
 /** What the model button shows of the catalogue's downloads, whether the dialog is open or not (final review I1). */
 export interface DownloadBadge { kind: 'running' | 'done' | 'error'; text: string; title: string; jobId: string }
 

@@ -4,7 +4,8 @@ const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const executable = require('electron');
 const result = spawnSync(executable, [join(__dirname, 'model-selector-visual.cjs')], {
-  encoding: 'utf8', timeout: 160000, // the test's own run, plus up to 65 s for the worker's shutdown (end-worker.cjs) windowsHide: true, env,
+  // timeout: the test's own run, plus up to 65 s for the worker's shutdown (end-worker.cjs).
+  encoding: 'utf8', timeout: 160000, windowsHide: true, env,
 });
 process.stdout.write(result.stdout || '');
 process.stderr.write(result.stderr || '');

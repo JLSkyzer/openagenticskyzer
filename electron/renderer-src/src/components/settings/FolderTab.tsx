@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { listGguf, projectModelGet, projectModelSet, type GgufEntry } from '../../ipc/bridge';
+import { getModelStatus, listGguf, projectModelGet, projectModelSet, type GgufEntry } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
@@ -103,10 +103,12 @@ function ProjectModelGroup({ folder }: { folder: string }) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The worker's own words for a gone project model: whether the default model answers, or none can (re-review m-c).
+  const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    Promise.all([listGguf(), projectModelGet(folder)])
-      .then(([list, id]) => { if (!cancelled) { setEntries(list); setChosen(id); } })
+    Promise.all([listGguf(), projectModelGet(folder), getModelStatus(folder).catch(() => null)])
+      .then(([list, id, modelStatus]) => { if (!cancelled) { setEntries(list); setChosen(id); setNotice(modelStatus?.notice ?? null); } })
       .catch(error_ => { if (!cancelled) setError(cleanIpcError(error_)); });
     return () => { cancelled = true; };
   }, [folder]);
@@ -153,7 +155,7 @@ function ProjectModelGroup({ folder }: { folder: string }) {
       </Group>
       {gone && (
         <span data-testid="oa-project-model-gone" className="mt-1 block text-xs text-yellow-600">
-          Le modèle choisi pour ce projet est introuvable : le modèle par défaut est utilisé. Choisis-en un autre ou choisis « Par défaut ».
+          {notice ?? 'Le modèle choisi pour ce projet est introuvable.'} Choisis-en un autre ou choisis « Par défaut ».
         </span>
       )}
       {status && <span data-testid="oa-project-model-status" className="mt-1 block text-xs text-green-500">{status}</span>}

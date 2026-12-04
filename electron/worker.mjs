@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { join, resolve, isAbsolute, relative, sep } from 'node:path';
+import { join, resolve, isAbsolute, relative, sep, basename, dirname } from 'node:path';
 import { writeFile, realpath, lstat, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -51,6 +51,11 @@ import { setModelsDir, DEFAULT_MODELS_DIR, stopEmbeddings, embeddingsIdle } from
 import { loadPlugins, projectPythonPluginFiles } from './core/plugin-loader.mts';
 import { ProjectTrustService } from './core/project-trust.mts';
 import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
+import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
+import { PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
+import { PerceptionStore, perceptionReadiness, NOT_READY_TEXT } from './core/perception-store.mts';
+import { stopAllPerceptionServers } from './core/perception-server.mts';
+import { killRecordedServer } from './core/perception-orphans.cjs';
 
 // The data home, resolved by core/data-home.cjs exactly as main.cjs resolves it at startup: ~/.openagent followed
 // through its redirect.json. OPENAGENT_HOME lets integration tests replace ~/.openagent with a temp directory — its
@@ -96,6 +101,43 @@ if (cudaPack.unavailableReason !== null) console.warn(`[cuda-pack] pack CUDA non
 // Before any install can begin and before any Llama: what an earlier uninstall or install left is finished first.
 await cudaPack.finishPendingRemoval();
 setCudaPackSource(cudaPack);
+// Perception (core/perception-*.mts): the pinned llama.cpp program, the installed models and each project's choice.
+// TEST SEAM: only a test passes workerData.testPerception = { runtimeBaseUrl?, runtimeAsset?, serverScript? }; main.cjs
+// never does (tests/test-seam.test.mts). runtimeBaseUrl must be a loopback URL (PerceptionRuntime checks it with
+// checkTestBaseUrl) and serverScript the absolute path of a fake-llama-server.mjs: anything else stops the worker at
+// start. With serverScript, a perception server is that script run by this Node (perceptionLaunch), never a program.
+const testPerception = workerData?.testPerception == null ? null : checkTestPerception(workerData.testPerception);
+function checkTestPerception(seam) {
+  if (typeof seam !== 'object' || Array.isArray(seam)) throw new Error('Seam de test de perception refusé : un objet est attendu.');
+  const script = seam.serverScript;
+  if (script != null && (typeof script !== 'string' || !isAbsolute(script) || basename(script) !== 'fake-llama-server.mjs')) {
+    throw new Error('Seam de test de perception refusé : serverScript doit être le chemin absolu de fake-llama-server.mjs.');
+  }
+  return seam;
+}
+const perceptionRuntime = new PerceptionRuntime({
+  dataHome,
+  ...(testPerception?.runtimeAsset == null ? {} : { asset: testPerception.runtimeAsset }),
+  ...(testPerception?.runtimeBaseUrl == null ? {} : { baseUrl: testPerception.runtimeBaseUrl }),
+});
+const perceptionStore = new PerceptionStore(dataHome);
+// Where a running llama-server is recorded (core/perception-orphans.cjs): one a crash left behind is killed here, before
+// any op, only if it is still ours; the outcome is logged. Then what an earlier install or uninstall left is finished.
+const PERCEPTION_SERVER_RECORD = join(dataHome, 'perception', 'server.json');
+try {
+  console.info(`[perception] serveur de perception laissé par un arrêt précédent : ${await killRecordedServer(PERCEPTION_SERVER_RECORD)}`);
+} catch (error) {
+  console.warn(`[perception] serveur de perception laissé par un arrêt précédent : vérification impossible : ${error instanceof Error ? error.message : error}`);
+}
+await perceptionRuntime.finishPendingRemoval();
+/** How a perception server is started: the installed program, or under the test seam the fake server script run by this
+ * Node (cwd its folder). null when the expected program is not installed. */
+async function perceptionLaunch() {
+  const launch = await perceptionRuntime.launch();
+  if (!launch) return null;
+  const script = testPerception?.serverScript;
+  return script ? { command: process.execPath, args: [script], cwd: dirname(script) } : launch;
+}
 // The backend is decided once per worker (core/llama-runtime.mts): main.cjs passes the gpu_backend it read before
 // putting the pack's runtime on PATH; a worker started without it (tests) reads the setting itself.
 // The pack is activated only when it is the one main put on PATH (workerData.cudaRuntimeDir, null when none): a
@@ -161,8 +203,11 @@ const catalogue = new CatalogueService({
   toolSupport: template => toolChecks.check(template),
 });
 // One owner of model-downloads.json: this worker. What was pending when the app closed resumes now (each job came from
-// a click); its progress and end reach the page as 'catalogue-download' events. The queue, its .part files and the
-// default models folder live in the data home: migrate-data-dir closes the catalogue before moving it (see there).
+// a click); its progress and end reach the page as 'catalogue-download' events for a chat model, 'perception-download'
+// for a perception model (the two kinds share the queue). A finished perception model is recorded in
+// perception-models.json. The queue, its .part files and the default models folder live in the data home:
+// migrate-data-dir closes the catalogue before moving it (see there).
+const downloadEvent = job => (job.kind === 'perception' ? 'perception-download' : 'catalogue-download');
 function openCatalogueInstalls() {
   const installs = new CatalogueInstalls({
     home: dataHome,
@@ -170,7 +215,8 @@ function openCatalogueInstalls() {
     settings,
     baseUrl: hfBaseUrl,
     token: catalogueToken,
-    onChange: job => parentPort.postMessage({ type: 'event', event: 'catalogue-download', job }),
+    onChange: job => parentPort.postMessage({ type: 'event', event: downloadEvent(job), job }),
+    onPerceptionDone: job => perceptionStore.record(job),
   });
   track(installs.resume().catch(error => console.warn(`[catalogue] reprise des téléchargements impossible : ${error?.message ?? error}`)), 'reprise des téléchargements de modèles');
   return installs;
@@ -186,6 +232,7 @@ const MIGRATION_BUSY = 'Un message ou une compaction est en cours : attends la f
 // so it is refused while one runs, before anything moves.
 const MIGRATION_CUDA_BUSY = 'L’installation du pack CUDA est en cours : attends sa fin (ou annule-la) avant de déplacer le dossier de données.';
 const MIGRATION_KNOWLEDGE_BUSY = 'Un fichier est en cours d’ajout à la base de connaissances : attends la fin avant de déplacer le dossier de données.';
+const MIGRATION_PERCEPTION_BUSY = 'L’installation du programme de perception est en cours : attends sa fin (ou annule-la) avant de déplacer le dossier de données.';
 let knowledgeAdds = 0;
 // TEST SEAM: workerData.testCrossDriveMove (never passed by main.cjs, tests/test-seam.test.mts): every entry moves as
 // across drives (copy, check, remove the source), on the tests' one drive.
@@ -195,10 +242,10 @@ const DATA_HOME_MOVED = 'Le dossier de données a déjà été déplacé : redé
 // there: refused while the data home moves, and after a move until the restart (`dataHome` is still the old folder).
 const DATA_HOME_MOVING = 'Le dossier de données est en cours de déplacement : attends qu’il se termine avant d’envoyer un message ou de compresser.';
 const DATA_HOME_MOVED_RESTART = 'Le dossier de données a été déplacé : redémarre openagent pour continuer à discuter.';
-/** The downloads once the data home has moved: the pending ones (queued, downloading or verifying when the catalogue
- * closed) carry DOWNLOAD_SUSPENDED as their reason; the others are as they ended. */
-function suspendedDownloads() {
-  return catalogueInstalls.list().map(job => (['queued', 'downloading', 'verifying'].includes(job.state) ? { ...job, error: DOWNLOAD_SUSPENDED } : job));
+/** The downloads of `kind` once the data home has moved: the pending ones (queued, downloading or verifying when the
+ * catalogue closed) carry DOWNLOAD_SUSPENDED as their reason; the others are as they ended. */
+function suspendedDownloads(kind = 'chat') {
+  return catalogueInstalls.list(kind).map(job => (['queued', 'downloading', 'verifying'].includes(job.state) ? { ...job, error: DOWNLOAD_SUSPENDED } : job));
 }
 function dataHomeRefusal() {
   if (migrating) return DATA_HOME_MOVING;
@@ -221,6 +268,9 @@ const HOME_WRITE_OPS = new Set([
   'knowledge-add', 'knowledge-remove',      // knowledge/
   'remove-folder',                    // folders.json: the folder would come back after the restart
   'cuda-pack-install', 'cuda-pack-uninstall', // cuda-pack/ (gigabytes written into the old home)
+  'perception-runtime-install', 'perception-runtime-uninstall', // perception/runtime/
+  'perception-model-download', 'perception-model-remove', // model-downloads.json, the models folder, perception-models.json
+  'perception-project-set',           // project-perception.json
 ]);
 const DATA_HOME_MOVING_WRITE = 'Le dossier de données est en cours de déplacement : attends qu’il se termine avant de faire ce changement.';
 const DATA_HOME_MOVED_WRITE = 'Le dossier de données a été déplacé : redémarre openagent pour faire ce changement (il serait écrit dans l’ancien dossier et perdu).';
@@ -307,7 +357,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -1269,6 +1319,98 @@ async function runCudaPackInstall(job) {
   post(outcome);
 }
 
+// ── Perception: the program, the models, each project's choice ─────────────────────────────────────────────────────
+const PERCEPTION_TURN_BUSY = 'Un message est en cours : attends sa fin avant de désinstaller le programme ou de supprimer un modèle de perception.';
+const UNKNOWN_PERCEPTION_MODEL = 'Modèle de perception inconnu';
+const isPendingJob = job => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
+// The one program install of this worker, if any: { id, controller, received, total }.
+let perceptionInstall = null;
+// The perception writes into the data home past their op's checks (an uninstall, a model removal, a project's choice):
+// a data-home move waits for them (none can start once it has: HOME_WRITE_OPS).
+const perceptionWrites = new Set();
+function perceptionWrite(promise) {
+  const settled = promise.then(() => undefined, () => undefined);
+  perceptionWrites.add(settled);
+  void settled.then(() => perceptionWrites.delete(settled));
+  return promise;
+}
+// The program's uninstalls run one after the other, and an install starts only after the last one: PerceptionRuntime
+// allows one operation at a time, and its own refusal (RUNTIME_BUSY) would call an uninstall « une installation ».
+let runtimeRemoval = Promise.resolve();
+function uninstallPerceptionRuntime() {
+  const run = runtimeRemoval.then(async () => {
+    // A server still running would hold the program's files: stopped first (none outside a turn, which is refused).
+    await stopAllPerceptionServers();
+    return perceptionRuntime.uninstall();
+  });
+  runtimeRemoval = run.then(() => undefined, () => undefined);
+  return run;
+}
+async function perceptionRuntimeView() {
+  const job = perceptionInstall;
+  return { ...await perceptionRuntime.status(), install: job ? { installId: job.id, receivedBytes: job.received, totalBytes: job.total } : null };
+}
+/** Op perception-runtime-install, up to its answer: reserved with no await, so two requests cannot both start one. */
+function reservePerceptionInstall() {
+  if (perceptionInstall) throw new Error(RUNTIME_BUSY);
+  perceptionInstall = { id: randomUUID(), controller: new AbortController(), received: 0, total: 0 };
+  return perceptionInstall;
+}
+/** The install itself, in the background: progress at most every 250 ms, then one done / cancelled / error event. */
+async function runPerceptionInstall(job) {
+  const post = patch => parentPort.postMessage({ type: 'event', event: 'perception-runtime', installId: job.id, ...patch });
+  const { signal } = job.controller;
+  let last = -Infinity;
+  const onProgress = (receivedBytes, totalBytes) => {
+    job.received = receivedBytes;
+    job.total = totalBytes;
+    const now = Date.now();
+    if (now - last < 250) return;
+    last = now;
+    post({ state: 'progress', receivedBytes, totalBytes });
+  };
+  let outcome;
+  try {
+    await untilAborted(runtimeRemoval, signal);
+    await perceptionRuntime.install({ signal, onProgress });
+    outcome = { state: 'done' };
+  } catch (error) {
+    outcome = signal.aborted ? { state: 'cancelled' } : { state: 'error', message: error instanceof Error ? error.message : 'Erreur interne' };
+  }
+  if (perceptionInstall === job) perceptionInstall = null;
+  post(outcome);
+}
+/** Op perception-status: the program, the switch, the five models (with their fit to this machine once the engine has
+ * started, null while it still starts), the project's choice when `folder` is given, and whether perception is ready. */
+async function perceptionStatus(folder) {
+  const [runtime, config, installed, project] = await Promise.all([
+    perceptionRuntimeView(), settings.global(), perceptionStore.installed(), folder ? perceptionStore.project(folder) : null,
+  ]);
+  let hardware = null;
+  try {
+    if (await engineWithin(CATALOGUE_ENGINE_WAIT_MS)) hardware = await readHardware();
+  } catch (error) {
+    console.warn(`[perception] adéquation des modèles inconnue : ${error instanceof Error ? error.message : error}`);
+  }
+  // After a data-home move, a download stopped by it is said suspended until the restart, as in the catalogue.
+  const jobs = dataHomeMoved ? suspendedDownloads('perception') : catalogueInstalls.list('perception');
+  const models = PERCEPTION_MODELS.map(model => ({
+    ...model,
+    memory: perceptionMemory(model),
+    fit: hardware ? perceptionFit(model, hardware) : null,
+    installed: installed.some(entry => entry.id === model.id),
+    download: jobs.findLast(job => job.variantName === model.id && job.repo === model.repo) ?? null,
+  }));
+  const readiness = perceptionReadiness({
+    enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', project, runtime: runtime.state, installed,
+  });
+  return {
+    runtime, enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', models,
+    recommended: hardware ? recommendPerception(hardware) : null, project,
+    readiness: readiness.ready ? { ready: true } : { ready: false, reason: readiness.reason, text: NOT_READY_TEXT[readiness.reason] },
+  };
+}
+
 function reply(id, ok, result, error) { parentPort.postMessage({ type: 'response', id, ok, ...(ok ? { result } : { error }) }); }
 async function handle(message) {
   const { id, op, payload = {} } = message || {};
@@ -1289,8 +1431,10 @@ async function handle(message) {
       const variant = await catalogue.variant(payload.repo, payload.variantName);
       result = await catalogueInstalls.install(payload.repo, variant, modelsDirOf(await settings.global(), dataHome), payload.activate === true);
     }
+    // Each kind cancels its own jobs only: the chat catalogue never cancels a perception download, nor the reverse.
     if (op === 'catalogue-cancel') {
-      await catalogueInstalls.cancel(String(payload.id ?? ''));
+      const jobId = String(payload.id ?? '');
+      if (catalogueInstalls.list('chat').some(job => job.id === jobId)) await catalogueInstalls.cancel(jobId);
       result = catalogueInstalls.list();
     }
     if (op === 'catalogue-downloads') result = dataHomeMoved ? suspendedDownloads() : catalogueInstalls.list();
@@ -1328,6 +1472,55 @@ async function handle(message) {
       await cudaPack.uninstall();
       result = await cudaPackView();
     }
+    // Perception (Réglages › Perception). The program installs in the background like the CUDA pack ('perception-runtime'
+    // events); a model downloads through the catalogue's queue at the catalogue's pinned revision, into
+    // <models folder>/perception/<owner>/<name> ('perception-download' events). Removing the program or a model is
+    // refused while a message runs (its perception server may use them).
+    if (op === 'perception-status') result = await perceptionStatus(payload.folder ?? null);
+    if (op === 'perception-runtime-install') {
+      const job = reservePerceptionInstall();
+      reply(id, true, { installId: job.id });
+      track(runPerceptionInstall(job), 'installation du programme de perception');
+      return;
+    }
+    if (op === 'perception-runtime-cancel') {
+      const job = perceptionInstall && perceptionInstall.id === String(payload.installId ?? '') ? perceptionInstall : null;
+      job?.controller.abort();
+      result = { cancelled: Boolean(job) };
+    }
+    if (op === 'perception-runtime-uninstall') {
+      if (active.size > 0 || pendingSends > 0) throw new Error(PERCEPTION_TURN_BUSY);
+      if (perceptionInstall) throw new Error(RUNTIME_BUSY);
+      await perceptionWrite(uninstallPerceptionRuntime());
+      result = await perceptionRuntimeView();
+    }
+    if (op === 'perception-model-download') {
+      const model = perceptionModel(String(payload.modelId ?? ''));
+      if (!model) throw new Error(UNKNOWN_PERCEPTION_MODEL);
+      result = await catalogueInstalls.installPerception(model, modelsDirOf(await settings.global(), dataHome));
+    }
+    if (op === 'perception-model-cancel') {
+      const jobId = String(payload.id ?? '');
+      if (catalogueInstalls.list('perception').some(job => job.id === jobId)) await catalogueInstalls.cancel(jobId);
+      result = catalogueInstalls.list('perception');
+    }
+    if (op === 'perception-model-remove') {
+      if (active.size > 0 || pendingSends > 0) throw new Error(PERCEPTION_TURN_BUSY);
+      const modelId = String(payload.modelId ?? '');
+      await perceptionWrite((async () => {
+        // A download of that model still running would record it again once done: it is cancelled first.
+        for (const job of catalogueInstalls.list('perception')) {
+          if (job.variantName === modelId && isPendingJob(job)) await catalogueInstalls.cancel(job.id);
+        }
+        // A server still running would hold the model's files: stopped first (none outside a turn, which is refused).
+        await stopAllPerceptionServers();
+        await perceptionStore.remove(modelId);
+      })());
+      result = await perceptionStatus(payload.folder ?? null);
+    }
+    if (op === 'perception-project-set') {
+      result = await perceptionWrite(perceptionStore.setProject(payload.folder, { mode: payload.mode, modelId: payload.modelId ?? null }));
+    }
     if (op === 'estimate-model') result = await estimateModel(payload);
     if (op === 'estimate-cancel') result = { cancelled: estimateJobs.cancel(String(payload.estimateId ?? '')) };
     if (op === 'git-status') result = await gitStatus(payload.folder);
@@ -1345,9 +1538,12 @@ async function handle(message) {
       // writes there: refused before anything moves, synchronously with the reservation below.
       if (moving && (active.size > 0 || pendingSends > 0)) throw new Error(MIGRATION_BUSY);
       if (moving && cudaInstall) throw new Error(MIGRATION_CUDA_BUSY);
+      if (moving && perceptionInstall) throw new Error(MIGRATION_PERCEPTION_BUSY);
       if (moving && knowledgeAdds > 0) throw new Error(MIGRATION_KNOWLEDGE_BUSY);
       migrating = true;
       try {
+        // A perception write already past its checks ends first; none starts from here (HOME_WRITE_OPS).
+        if (moving) await Promise.all([...perceptionWrites]);
         // Test seam (workerData.testReplacement, never passed by main.cjs): holds the move, standing for a long copy a
         // send or a compaction can land in.
         if (testReplacement?.migrateDelayMs > 0) await new Promise(resolve => setTimeout(resolve, testReplacement.migrateDelayMs));
@@ -1382,7 +1578,9 @@ async function handle(message) {
           estimateCache.freeze();
           // A download stopped by the move would look stuck on the page: each pending one is said suspended until the
           // restart, where it resumes (its .part and its line moved with the data).
-          for (const job of suspendedDownloads()) if (job.error === DOWNLOAD_SUSPENDED) parentPort.postMessage({ type: 'event', event: 'catalogue-download', job });
+          for (const job of [...suspendedDownloads('chat'), ...suspendedDownloads('perception')]) {
+            if (job.error === DOWNLOAD_SUSPENDED) parentPort.postMessage({ type: 'event', event: downloadEvent(job), job });
+          }
           turnLog.suspend();
         }
       } finally {
@@ -1605,8 +1803,9 @@ async function handle(message) {
 // of them crashes the whole process (0xC0000409, reproduced 5 in 5 with stories260K: Worker.terminate() or
 // process.exit() while a generation runs). So nothing here is cut by a timeout:
 // 1. no new work is accepted, and everything running is told to stop (turns, compactions, re-placement, estimates,
-//    CUDA pack install, indexing);
-// 2. at the same time, the dev servers and MCP processes are killed (whole trees), and every tracked job is waited for:
+//    CUDA pack install, perception program install, indexing);
+// 2. at the same time, the dev servers, MCP processes and perception servers are killed (whole trees), and every
+//    tracked job is waited for:
 //    a stopped turn saves its conversation and closes its turn log, and the native calls end (generations, estimates,
 //    ONNX runs) — repeated until nothing is left, since a job's end may start another;
 // 3. the model and the Llama are freed (several gigabytes of RAM/VRAM, and nothing else is native any more);
@@ -1669,6 +1868,7 @@ async function shutdownSteps() {
   cancelReplacement();
   estimateJobs.cancelAll();
   cudaInstall?.controller.abort();
+  perceptionInstall?.controller.abort();
   stopEmbeddings();
   const settled = quiet();
   const notice = setTimeout(() => console.info(`[quit] fermeture : attente de la fin du travail en cours (appel natif, sauvegarde) : ${report().join(', ') || '…'}`), QUIET_NOTICE_MS);
@@ -1676,7 +1876,8 @@ async function shutdownSteps() {
   try {
     await Promise.all([
       // A discovery has no abort signal, and a call's MCP session only closes once it unwinds: killed here.
-      timed('servers', Promise.all([stopAllServers(), stopMcpAtQuit()])),
+      // The perception servers too (each stop kills its process tree and clears its record).
+      timed('servers', Promise.all([stopAllServers(), stopMcpAtQuit(), stopAllPerceptionServers().catch(() => {})])),
       timed('work', settled),
     ]);
     // Then the local model and the Llama: nothing else touches them any more. Its own creation, if still running (a

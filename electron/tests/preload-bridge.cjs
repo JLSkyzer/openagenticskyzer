@@ -133,7 +133,31 @@ app.whenReady().then(async () => {
     catalogueEvents = await win.webContents.executeJavaScript('window.__catalogue');
     assert.equal(catalogueEvents.length, 1, 'unsubscribe stops further catalogue-download delivery');
 
-    process.stdout.write(`PASS preload onAgentEvent, onEstimateEvent, onCudaPackEvent, onEngineEvent and onCatalogueDownloadEvent filter and unsubscribe (Electron ${process.versions.electron})\n`);
+    // onPerceptionEvent (perception, Task 11): only 'perception-runtime' and 'perception-download' reach it, and
+    // unsubscribing stops delivery.
+    await win.webContents.executeJavaScript(`
+      window.__perception = [];
+      window.__unsubscribePerception = window.openagent.onPerceptionEvent(event => window.__perception.push(event));
+      true;
+    `);
+    send({ type: 'event', event: 'perception-runtime', installId: 'p1', state: 'progress', receivedBytes: 1, totalBytes: 2 });
+    send({ type: 'event', event: 'perception-download', job: { id: 'pj1', kind: 'perception', state: 'downloading' } });
+    send({ type: 'event', event: 'catalogue-download', job: { id: 'j2', kind: 'chat', state: 'downloading' } }); // filtered out
+    send({ type: 'event', event: 'cuda-pack', installId: 'i4', state: 'done' }); // filtered out
+    send({ type: 'response', id: 'u', ok: true, result: {} }); // filtered out
+    await new Promise(resolve => setTimeout(resolve, 100));
+    let perceptionEvents = await win.webContents.executeJavaScript('window.__perception');
+    assert.deepEqual(perceptionEvents.map(event => event.event), ['perception-runtime', 'perception-download'], 'only the two perception events reach onPerceptionEvent');
+    assert.equal(perceptionEvents[0].installId, 'p1');
+    assert.equal(perceptionEvents[1].job.id, 'pj1');
+    await win.webContents.executeJavaScript('window.__unsubscribePerception()');
+    send({ type: 'event', event: 'perception-runtime', installId: 'p1', state: 'done' });
+    send({ type: 'event', event: 'perception-download', job: { id: 'pj1', kind: 'perception', state: 'done' } });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    perceptionEvents = await win.webContents.executeJavaScript('window.__perception');
+    assert.equal(perceptionEvents.length, 2, 'unsubscribe stops further perception delivery');
+
+    process.stdout.write(`PASS preload onAgentEvent, onEstimateEvent, onCudaPackEvent, onEngineEvent, onCatalogueDownloadEvent and onPerceptionEvent filter and unsubscribe (Electron ${process.versions.electron})\n`);
   } finally {
     win.destroy();
   }

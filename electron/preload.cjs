@@ -60,6 +60,15 @@ contextBridge.exposeInMainWorld('openagent', {
     ipcRenderer.on('backend-message', listener);
     return () => ipcRenderer.removeListener('backend-message', listener);
   },
+  // Perception (Réglages › Perception): the program install's progress and end (op perception-runtime-install) and a
+  // perception model download's (op perception-model-download). Nothing else passes.
+  onPerceptionEvent: (callback) => {
+    const listener = (_event, message) => {
+      if (message?.type === 'event' && (message.event === 'perception-runtime' || message.event === 'perception-download')) callback(message);
+    };
+    ipcRenderer.on('backend-message', listener);
+    return () => ipcRenderer.removeListener('backend-message', listener);
+  },
   // Update statuses come from the main process on their own channel (never the worker's).
   onUpdateStatus: (callback) => {
     const listener = (_event, status) => callback(status);

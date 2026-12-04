@@ -104,6 +104,14 @@ test('main folds nothing into a payload: no connection resolution is left', () =
   for (const op of ['cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall']) assert.equal(main.isBackendOp(op), true, op);
 });
 
+test('the eight perception ops reach the worker', () => {
+  const ops = [
+    'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall',
+    'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set',
+  ];
+  for (const op of ops) assert.equal(main.isBackendOp(op), true, op);
+});
+
 test('main no longer answers any connection op', async () => {
   // handleBackendRequest cannot be called without the real window (its sender check throws first): the sources are read.
   const mainSource = await readFile(fileURLToPath(new URL('../main.cjs', import.meta.url)), 'utf8');

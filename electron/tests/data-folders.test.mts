@@ -87,6 +87,10 @@ test('LISEZMOI.txt is rewritten at each call and names every entry of the data f
   for (const name of ['models/', 'model-downloads.json', 'catalogue-installs.json', 'project-models.json']) {
     assert.ok(DATA_HOME_ENTRIES.some(entry => entry.name === name), `LISEZMOI.txt names ${name}`);
   }
+  // Perception (Task 11): the program's folder, the installed models, each project's choice and the models' folder.
+  for (const name of ['perception/', 'perception-models.json', 'project-perception.json', 'models/perception/']) {
+    assert.ok(DATA_HOME_ENTRIES.some(entry => entry.name === name), `LISEZMOI.txt names ${name}`);
+  }
 });
 
 test('LISEZMOI.txt carries no personal path', () => {

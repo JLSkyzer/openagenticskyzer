@@ -94,6 +94,17 @@ test('test seam: a worker built without it ignores payload.testModel — the fak
   assert.equal(server.requests, 0);
 });
 
+test('main never passes testPerception', () => {
+  // The perception seam (a fake release host, a fake llama-server script run by Node) is test-only, packaged or not.
+  const { workerOptions } = require('../main.cjs');
+  for (const isPackaged of [true, false]) {
+    for (const extra of [{}, { gpuBackend: 'cpu', cudaRuntimeDir: 'C:\\h\\cuda-pack\\current\\cuda-runtime' }]) {
+      const { workerData } = workerOptions({ isPackaged, resourcesPath: 'C:\\r', appDir: 'C:\\a', ...extra });
+      assert.equal('testPerception' in workerData, false);
+    }
+  }
+});
+
 test('main never passes the test seam to the worker, packaged or not, whatever the environment', () => {
   const saved = process.env.OPENAGENT_TEST_PROVIDER;
   process.env.OPENAGENT_TEST_PROVIDER = '1';

@@ -227,3 +227,52 @@ test('runAgent hands fitToBudget the plainer forms: an old perception report giv
   assert.equal(seen[0][1].content, '[pièce jointe : p.png]\nregarde');
   assert.deepEqual(result[0], messages[0], 'the saved message keeps its report');
 });
+
+/** One call of the tool `look` returning `returned`, then a final answer: what was saved, emitted and sent. */
+async function oneToolTurn(returned: unknown) {
+  const { runAgent } = await import('../core/agent.mts');
+  const sent: any[][] = [];
+  const emitted: any[] = [];
+  const provider = {
+    complete: async (options: any) => {
+      sent.push(structuredClone(options.messages));
+      return sent.length === 1
+        ? { role: 'assistant' as const, content: '', tool_calls: [{ id: 'k', type: 'function' as const, function: { name: 'look', arguments: '{}' } }] }
+        : { role: 'assistant' as const, content: 'fin' };
+    },
+    contextWindow: async () => 16384,
+    outputCap: () => undefined,
+  };
+  const result = await runAgent({ provider, instructions: '', messages: [{ role: 'user', content: 'go' }],
+    settings: { mode: 'auto', permission_mode: 'auto' }, confirm: async () => true,
+    emit: event => { if (event.type === 'message') emitted.push(event.message); },
+    tools: [{ name: 'look', description: '', category: 'read', parameters: { type: 'object' }, validate: () => {}, execute: async () => returned as any }],
+  });
+  return { saved: result.find(m => m.role === 'tool')!, emitted: emitted.find(m => m.role === 'tool'), sent: sent[1].find(m => m.role === 'tool') };
+}
+const seenReport = { source: { kind: 'file', path: 'a.png' }, model: { id: 'm', name: 'M' }, question: 'q', status: 'ok', text: 'un chat', durationMs: 5 };
+
+test('a tool returning { content, saved: { perception } } saves perception on its tool message and sends only content to the model', async () => {
+  const turn = await oneToolTurn({ content: 'le rapport', saved: { perception: seenReport } });
+  const expected = { role: 'tool', tool_call_id: 'k', name: 'look', category: 'read', content: 'le rapport', perception: seenReport };
+  assert.deepEqual(turn.saved, expected);
+  assert.deepEqual(turn.emitted, expected);
+  assert.deepEqual(turn.sent, { role: 'tool', tool_call_id: 'k', content: 'le rapport' });
+  const long = await oneToolTurn({ content: 'x'.repeat(50001), saved: { perception: seenReport } });
+  assert.equal(long.saved.content, `${'x'.repeat(50000)}\n[Sortie tronquée]`);
+  assert.deepEqual(long.saved.perception, seenReport);
+});
+
+test('any other key of saved is dropped', async () => {
+  const turn = await oneToolTurn({ content: 'ok', role: 'system', reasoning: 'r', saved: { perception: seenReport, content: 'autre', role: 'user', category: 'shell', attachments: [], extra: 1 } });
+  assert.deepEqual(turn.saved, { role: 'tool', tool_call_id: 'k', name: 'look', category: 'read', content: 'ok', perception: seenReport });
+  for (const returned of [{ content: 'ok' }, { content: 'ok', saved: {} }, { content: 'ok', saved: { extra: 1 } }]) {
+    assert.deepEqual((await oneToolTurn(returned)).saved, { role: 'tool', tool_call_id: 'k', name: 'look', category: 'read', content: 'ok' });
+  }
+});
+
+test('a string result is unchanged', async () => {
+  const turn = await oneToolTurn('vu');
+  assert.deepEqual(turn.saved, { role: 'tool', tool_call_id: 'k', name: 'look', category: 'read', content: 'vu' });
+  assert.deepEqual(turn.sent, { role: 'tool', tool_call_id: 'k', content: 'vu' });
+});

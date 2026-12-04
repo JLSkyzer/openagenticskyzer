@@ -24,7 +24,7 @@ async function fixture(t: any, env: NodeJS.ProcessEnv = process.env) {
     const tool = tools.find(entry => entry.name === 'run_command');
     if (!tool) throw new MissingTool('Missing run_command');
     tool.validate(args);
-    return tool.execute(args, signal);
+    return tool.execute(args, signal) as Promise<string>;
   }
   return { root, tools, invoke };
 }

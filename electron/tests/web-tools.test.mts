@@ -35,7 +35,7 @@ async function tools(options: Record<string, unknown> = {}) {
     const tool = list.find(entry => entry.name === name);
     if (!tool) throw new MissingTool(`Missing ${name}`);
     tool.validate(args);
-    return tool.execute(args, signal);
+    return tool.execute(args, signal) as Promise<string>;
   };
   return { list, fetchUrl: (args: Record<string, unknown>, signal?: AbortSignal) => call('fetch_url', args, signal), search: (args: Record<string, unknown>) => call('internet_search', args) };
 }
@@ -43,7 +43,7 @@ const strict = async (options: Record<string, unknown> = {}) => {
   const list = await webTools(options as any);
   const tool = list.find(entry => entry.name === 'fetch_url');
   if (!tool) throw new MissingTool('Missing fetch_url');
-  return (args: Record<string, unknown>) => { tool.validate(args); return tool.execute(args, new AbortController().signal); };
+  return (args: Record<string, unknown>) => { tool.validate(args); return tool.execute(args, new AbortController().signal) as Promise<string>; };
 };
 const json = (text: string) => JSON.parse(text);
 

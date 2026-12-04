@@ -17,7 +17,7 @@ async function fixture(t: any) {
     const tool = tools.find(t => t.name === name)!;
     assert.ok(tool, `Missing ${name}`);
     tool.validate(args);
-    return tool.execute(args, new AbortController().signal);
+    return tool.execute(args, new AbortController().signal) as Promise<string>;
   }
   return { root, a, b, invoke };
 }

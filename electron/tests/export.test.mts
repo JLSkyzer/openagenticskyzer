@@ -139,3 +139,104 @@ test('buildJson: one object per entry, tool fields present (null when not a tool
     { role: 'tool', content: 'contenu', tool_name: 'read_file', tool_tag: 'read', tool_detail: 'x.py' },
   ]);
 });
+
+// ── perception reports ────────────────────────────────────────────────────────────
+const image = (name: string) => ({ name, content_type: 'image', content: 'data:image/png;base64,QQ==', size_kb: 1 });
+const report = (source: unknown, text: string, extra: Record<string, unknown> = {}) =>
+  ({ source, model: { id: 'g', name: 'Gemma' }, question: 'q', status: 'ok', text, durationMs: 3240, ...extra });
+const attached = (index: number, name: string) => ({ kind: 'attachment', index, name, sha256: 'ab' });
+const exportDate = new Date(2026, 8, 23, 9, 5);
+const markdownOf = (entries: ReturnType<typeof renderEntries>) => buildMarkdown(entries, { folder: '/p', model: 'm', provider: 'local', date: exportDate });
+const htmlOf = (entries: ReturnType<typeof renderEntries>) => buildHtml(entries, { model: 'm', date: exportDate });
+
+/** A user message with two images (one other file between them) and a `voir` call, each with its report. */
+const perceived = () => [
+  { role: 'user', content: 'regarde', attachments: [image('a.png'), { name: 'n.txt', content_type: 'text', content: 'x', size_kb: 1 }, image('b.png')],
+    perception: [
+      report(attached(1, 'b.png'), 'illisible', { status: 'failed', durationMs: 10 }),
+      report(attached(0, 'a.png'), 'un chat\n\nsur un toit'),
+      report(attached(7, 'absente.png'), 'aucune image à ce rang'),
+      { forged: true }, null,
+    ] },
+  { role: 'assistant', content: '', tool_calls: [toolCall('v', 'voir', { question: 'quoi ?', image: 'docs/c.png' })] },
+  { role: 'tool', tool_call_id: 'v', content: 'rapport', perception: report({ kind: 'file', path: 'docs/c.png' }, 'un chien', { durationMs: 12000, secret: 'z' }) },
+  { role: 'assistant', content: 'voilà' },
+];
+
+test('markdown shows each report as a labelled quote after its user message', () => {
+  const markdown = markdownOf(renderEntries(perceived(), categoryOf));
+  assert.ok(markdown.includes([
+    '\n## 👤 Utilisateur\n\nregarde\n',
+    '\n> **Rapport de perception (indicatif)** — image « a.png » — Gemma — 3,2 s\n> un chat\n> \n> sur un toit\n',
+    '\n> **Perception échouée** — image « b.png » : illisible\n',
+    '\n> **[READ]** `voir` —\n> rapport\n',
+    '\n> **Rapport de perception (indicatif)** — image « docs/c.png » — Gemma — 12,0 s\n> un chien\n',
+    '\n## 🤖 Assistant\n\nvoilà\n',
+  ].join('')), markdown);
+  assert.equal(markdown.includes('aucune image'), false);
+});
+
+test('markdown keeps a hostile report inside its quote, with no raw markup, link or image', () => {
+  const hostile = 'a\r\n\r\n# titre\rb\u2028c\u2029d\u0085e\vf\fg\n<script>x</script> <!-- ![i](http://x/y) \\![j](http://x/z) &lt;';
+  const name = 'n\n\n# nom\u2028<img src=x>.png';
+  for (const status of ['ok', 'failed']) {
+    const markdown = markdownOf(renderEntries([{ role: 'user', content: 'u', attachments: [image(name)],
+      perception: [report(attached(0, name), hostile, { status, model: { id: 'g', name: 'M\r\n<b>' } })] }], categoryOf));
+    const block = markdown.slice(markdown.indexOf('\n> **') + 1).replace(/\n$/, '');
+    const lines = block.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/);
+    assert.ok(lines.length >= 10, block);
+    for (const line of lines) assert.ok(line.startsWith('> '), `line outside the quote: ${JSON.stringify(line)}`);
+    assert.match(lines[0], /image « n # nom &lt;img src=x>\.png »/);
+    assert.equal(block.includes('<'), false, block);
+    assert.ok(block.includes('!\\[i](http://x/y) \\\\!\\[j](http://x/z) &amp;lt;'), block);
+  }
+});
+
+test('html escapes a report holding <script>', () => {
+  const hostile = '<script>alert(1)</script>\n</div>"\'&';
+  for (const status of ['ok', 'failed']) {
+    const html = htmlOf(renderEntries([{ role: 'user', content: 'u', attachments: [image('<i>.png')],
+      perception: [report(attached(0, '<i>.png'), hostile, { status, model: { id: 'g', name: '<b>M</b>' } })] }], categoryOf));
+    assert.equal(html.includes('<script>alert'), false);
+    assert.equal(html.includes('<i>'), false);
+    assert.equal(html.includes('<b>M'), false);
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;\n&lt;/div&gt;&quot;&#x27;&amp;'), html);
+    assert.ok(html.includes('image « &lt;i&gt;.png »'), html);
+    assert.ok(html.includes(status === 'ok' ? '<b>Rapport de perception (indicatif)</b>' : '<b>Perception échouée</b>'), html);
+  }
+  const both = htmlOf(renderEntries(perceived(), categoryOf));
+  assert.ok(both.indexOf('regarde') < both.indexOf('image « a.png » — Gemma — 3,2 s'));
+  assert.ok(both.indexOf('<b>voir</b>') < both.indexOf('image « docs/c.png » — Gemma — 12,0 s'));
+});
+
+test('json carries the perception array', () => {
+  const data = JSON.parse(buildJson(renderEntries(perceived(), categoryOf)));
+  assert.deepEqual(data[0].perception, [
+    { name: 'a.png', model: 'Gemma', durationMs: 3240, status: 'ok', text: 'un chat\n\nsur un toit' },
+    { name: 'b.png', model: 'Gemma', durationMs: 10, status: 'failed', text: 'illisible' },
+  ]);
+  assert.deepEqual(data[1].perception, [{ name: 'docs/c.png', model: 'Gemma', durationMs: 12000, status: 'ok', text: 'un chien' }]);
+  assert.equal('perception' in data[2], false);
+});
+
+test('a conversation without reports exports exactly as before', () => {
+  const single = report({ kind: 'file', path: 'c.png' }, 't');
+  const plain = [
+    { role: 'user', content: 'a', attachments: [image('a.png')] },
+    { role: 'assistant', content: '', tool_calls: [toolCall('r', 'read_file', {}), toolCall('v', 'voir', {})] },
+    { role: 'tool', tool_call_id: 'r', content: 'lu' },
+    { role: 'tool', tool_call_id: 'v', content: 'vu' },
+    { role: 'assistant', content: 'b' },
+  ];
+  // Reports nobody can read, or saved where none is expected.
+  const noise: unknown[] = [[single, { forged: true }], undefined, single, [single], [single]];
+  const entries = renderEntries(plain.map((message, i) => (noise[i] === undefined ? message : { ...message, perception: noise[i] })), categoryOf);
+  assert.deepEqual(entries, renderEntries(plain, categoryOf));
+  assert.equal(entries.some(entry => 'perception' in entry), false);
+  assert.equal(markdownOf(entries), '# Conversation — 2026-09-23 09:05\nDossier : `/p`\nModèle : `m` (local)\n\n---\n'
+    + '\n## 👤 Utilisateur\n\na\n\n> **[READ]** `read_file` —\n> lu\n\n> **[READ]** `voir` —\n> vu\n\n## 🤖 Assistant\n\nb\n');
+  assert.ok(htmlOf(entries).endsWith("<hr style='border-color:#222'><div class='user'><div class='role'>Utilisateur</div>a</div>"
+    + "<div class='tool'>[READ] <b>read_file</b> — lu</div><div class='tool'>[READ] <b>voir</b> — vu</div>"
+    + "<div class='ai'><div class='role'>Assistant</div>b</div><script>hljs.highlightAll();</script></body></html>"));
+  assert.deepEqual(Object.keys(JSON.parse(buildJson(entries))[0]), ['role', 'content', 'tool_name', 'tool_tag', 'tool_detail']);
+});

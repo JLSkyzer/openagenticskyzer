@@ -38,7 +38,7 @@ async function fixture(t: any, ignoredPatterns = '', options?: { onListed?: () =
     const tool = tools.find(entry => entry.name === name);
     if (!tool) throw new MissingTool(`Missing ${name}`);
     tool.validate(args);
-    return tool.execute(args, new AbortController().signal);
+    return tool.execute(args, new AbortController().signal) as Promise<string>;
   }
   return { root, repo, tools, invoke };
 }
@@ -334,7 +334,7 @@ test('a project inside a larger repository: its ignored patterns apply under its
   await writeFile(join(project, 'private', 'notes.md'), 'SECRET-NESTED-NEW\n');
   const { gitTools } = await import('../core/git-tools.mts');
   const tools = await gitTools(project, 'private/**');
-  const diff = await tools.find(tool => tool.name === 'git_diff')!.execute({}, new AbortController().signal);
+  const diff = await tools.find(tool => tool.name === 'git_diff')!.execute({}, new AbortController().signal) as string;
   assert.match(diff, /\+APP-NEW/);
   assert.equal(diff.includes('SECRET-'), false, diff);
   assert.equal(lastLine(diff), MASKED + 'sub/private/notes.md');
@@ -524,7 +524,7 @@ test('a project inside a larger repository with diff.relative set still shows it
   await writeFile(join(project, 'private', 'notes.md'), 'SECRET-REL-NEW\n');
   const { gitTools } = await import('../core/git-tools.mts');
   const tools = await gitTools(project, 'private/**');
-  const diff = await tools.find(tool => tool.name === 'git_diff')!.execute({}, new AbortController().signal);
+  const diff = await tools.find(tool => tool.name === 'git_diff')!.execute({}, new AbortController().signal) as string;
   assert.match(diff, /\+APP-NEW/);
   assert.equal(diff.includes('SECRET-'), false, diff);
   assert.equal(lastLine(diff), MASKED + 'sub/private/notes.md');
@@ -557,7 +557,7 @@ test('a project inside a folder its own ignored patterns name (repo/dist/site wi
   await writeFile(join(project, 'private', 'notes.md'), 'SECRET-DIST-NEW\n');
   const { gitTools } = await import('../core/git-tools.mts');
   const tools = await gitTools(project, 'dist,private/**');
-  const diff = await tools.find(tool => tool.name === 'git_diff')!.execute({}, new AbortController().signal);
+  const diff = await tools.find(tool => tool.name === 'git_diff')!.execute({}, new AbortController().signal) as string;
   assert.match(diff, /\+APP-NEW/);
   assert.equal(diff.includes('SECRET-'), false, diff);
   assert.equal(lastLine(diff), MASKED + 'dist/site/private/notes.md');
@@ -791,7 +791,7 @@ test('diff tools never run a diff driver declared in a submodule\'s own config (
   const previousGuard = ['-c', 'core.fsmonitor=false', '-c', 'protocol.ext.allow=never', 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty'];
   const { gitTools } = await import('../core/git-tools.mts');
   const tools = await gitTools(repo, '');
-  const invoke = (name: string) => tools.find(entry => entry.name === name)!.execute({}, new AbortController().signal);
+  const invoke = (name: string) => tools.find(entry => entry.name === name)!.execute({}, new AbortController().signal) as Promise<string>;
   await sh(previousGuard, repo);
   assert.equal(await exists(marker), true, 'control: the previous guard still runs the submodule’s driver (unstaged)');
   await rm(marker);

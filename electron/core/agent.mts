@@ -3,11 +3,14 @@ import { object } from './json-store.mts';
 import { estimateRequestTokens, fitToBudget, requestPlan } from './request-context.mts';
 import { contextBudget } from './context-budget.mts';
 
+/** A tool result with details kept beside its text: `content` is what the model reads, `saved.perception` goes on
+ * the saved `tool` message (core/perception-report.mts) and is never sent. */
+export interface ToolOutput { content: string; saved?: { perception: unknown } }
 export interface AgentTool {
   name: string; description: string; parameters: Record<string, unknown>;
   category: 'read' | 'write' | 'shell' | 'network' | 'extension';
   validate(args: Record<string, unknown>): void;
-  execute(args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+  execute(args: Record<string, unknown>, signal: AbortSignal): Promise<string | ToolOutput>;
 }
 export interface AgentSettings {
   mode: 'ask' | 'auto' | 'plan'; permission_mode: 'demander' | 'auto' | 'strict';
@@ -122,6 +125,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
       signal.throwIfAborted();
       const tool = registry.get(call.function.name);
       let output: string;
+      let perception: unknown;
       try {
         // A call cut by the output limit has incomplete arguments: never executed, whatever the permissions.
         if (truncated) throw new Error(TRUNCATED_ARGUMENTS);
@@ -143,16 +147,22 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         }
         signal.throwIfAborted();
         emit?.({ type: 'tool-start', id: call.id, tool: tool.name });
-        output = await tool.execute(args, signal);
+        const returned = await tool.execute(args, signal);
         signal.throwIfAborted();
+        // A ToolOutput; anything else is the result text itself.
+        if (typeof returned === 'object' && typeof returned?.content === 'string') {
+          output = returned.content; perception = returned.saved?.perception;
+        } else output = returned as string;
       } catch (e: any) {
         signal.throwIfAborted();
         output = `Erreur : ${e instanceof Error ? e.message : 'échec de l’outil'}`;
       }
       if (output.length > 50000) output = output.slice(0, 50000) + '\n[Sortie tronquée]';
       // The tool's name and category ride with its result (parity row 6): a reopened conversation shows the same card.
-      // An unknown tool gets no category, never a guessed one. requestPlan never sends either field.
-      const result: ChatMessage = { role: 'tool', tool_call_id: call.id, name: call.function.name, ...(tool ? { category: tool.category } : {}), content: output };
+      // An unknown tool gets no category, never a guessed one. Of what a tool saves beside its text, only `perception`
+      // is kept. requestPlan never sends any of these fields.
+      const result: ChatMessage = { role: 'tool', tool_call_id: call.id, name: call.function.name, ...(tool ? { category: tool.category } : {}), content: output,
+        ...(perception === undefined ? {} : { perception }) };
       messages.push(result); emit?.({ type: 'message', message: result });
     }
   }

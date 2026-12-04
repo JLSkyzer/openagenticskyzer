@@ -32,7 +32,7 @@ test('a real tool call round-trips through a real child process and returns the 
   const { tools } = await mcpTools([config()]);
   const echo = tools.find(t => t.name === 'mcp_echo')!;
   echo.validate({ text: 'bonjour' });
-  const result = await echo.execute({ text: 'bonjour' }, new AbortController().signal);
+  const result = await echo.execute({ text: 'bonjour' }, new AbortController().signal) as string;
   assert.match(result, /bonjour/);
 });
 
@@ -120,7 +120,7 @@ test('a real tool call round-trips over real HTTP and returns the real result', 
   const { mcpTools } = await import('../core/mcp-client.mts');
   const { tools } = await mcpTools([{ type: 'http', url: fake.url }]);
   const echo = tools.find(tl => tl.name === 'mcp_echo')!;
-  const result = await echo.execute({ text: 'bonjour distant' }, new AbortController().signal);
+  const result = await echo.execute({ text: 'bonjour distant' }, new AbortController().signal) as string;
   assert.match(result, /bonjour distant/);
 });
 

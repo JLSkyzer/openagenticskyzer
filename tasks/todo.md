@@ -3769,3 +3769,13 @@ Conception `docs/superpowers/specs/2026-11-09-huggingface-catalogue-design.md`, 
 **Choix faits sans l'utilisateur** (détail et coût d'une erreur dans le registre du lot) : catalogue chargé au clic et non à l'ouverture du dialogue ; modèle à syntaxe d'outils générique classé « inconnu » ; « Installer et essayer » pour un support inconnu, installation sans activation pour un modèle sans outils ; pas de conversation entre un déplacement des données et le redémarrage.
 
 **Laissé pour un lot suivant.** Reprise : une erreur de lecture au démarrage condamne les téléchargements jusqu'au redémarrage ; après un redémarrage, « Réessayer » réinstalle sans activer. Deux dépôts qui publient le même nom de fichier ne peuvent pas être installés ensemble. Réglages, imports et choix de projet faits entre un déplacement des données et le redémarrage partent dans l'ancien dossier. Une demande de permission en attente dans un autre dossier ne se signale pas. La liste complète est dans la revue finale.
+
+## Bilan — restes du catalogue et défauts de la couche d'outils (2026-12-04)
+
+**Catalogue, corrigé** (7375cc3, b1b9660, d2af3ca, d09bd75, c76f97a ; relecture : b7d2d30, d02200a, e9c5c56, 916097b) : reprise des téléchargements après une erreur de lecture ; « Réessayer » après redémarrage active si on l'avait demandé ; plus d'écriture dans l'ancien dossier après un déplacement des données ; déplacement refusé pendant une installation CUDA ou un ajout de connaissances ; demande de permission d'un autre dossier signalée dans la barre latérale ; barres de défilement au thème ; réglage de thème refusé annulé et dit.
+
+**Outils, corrigé** (29e3a91, b589ea2, 5a9ca19, 7627ef1, 0ed9dc0) : une borne supérieure à 1000 dans un schéma faisait échouer le tour entier (grammaire llama.cpp ; reproduit au niveau de la grammaire) ; `0` donné pour un entier facultatif à minimum 1 est ignoré ; `edit_file` garde le BOM, traite les fichiers CRLF et refuse les correspondances ambiguës.
+
+**Vérifications.** Suite complète 1356/1356 et `renderer:build` à 0ed9dc0 (commits suivants : documentation seule). Tests de fenêtre, une fois chacun : `catalogue`, `localmodel`, `sidebar`, `permission`, `datadir`, `theme` — PASS. `package:win` non relancé après ces correctifs.
+
+**Restes.** Annulation d'un thème : course possible quand deux enregistrements finissent différemment. `activate_folder` et l'estimation peuvent encore écrire pendant un déplacement long. Mineurs de la relecture catalogue (m-2 à m-5) et outils (M-2 à M-6). Audit des 34 outils : tous présents ; D5 (schémas MCP `anyOf`/objet libre) et D6 (détection de boucle plus faible) non corrigés ; les propositions de nouveaux outils attendent ta décision.

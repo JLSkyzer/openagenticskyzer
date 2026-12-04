@@ -12,10 +12,9 @@ openagent — à ne pas oublier (noté le 2026-12-04)
    De l'ordre de 1 à 2 jetons/s mesurés au banc. Voir tasks/todo.md, « Bilan du lot — vitesse du LLM local ».
 
 4. Petits défauts du catalogue Hugging Face (revue finale du lot, 2026-12-04)
-   En cours de correction au moment de cette note (à vérifier dans tasks/todo.md) : reprise des téléchargements
-   après une erreur de lecture ; « Réessayer » après redémarrage qui n'active pas ; écritures perdues entre un
-   déplacement des données et le redémarrage ; demande de permission invisible dans un autre dossier ;
-   barre de défilement blanche et libellé à l'étroit.
+   Corrigés le 2026-12-04 (voir tasks/todo.md) : reprise des téléchargements après une erreur de lecture ;
+   « Réessayer » après redémarrage ; écritures après un déplacement des données ; demande de permission d'un autre
+   dossier ; barre de défilement et libellé.
 
    Restants :
    - Deux dépôts qui publient le même nom de fichier ne peuvent pas être installés ensemble (un seul dossier plat).

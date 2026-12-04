@@ -74,7 +74,30 @@ const FIT_TEXT: Record<ModelFit, string> = {
   slow: 'Sur cette machine : tient surtout en mémoire vive ; lent (estimation).',
   none: 'Sur cette machine : trop gros, il ne tournera pas (estimation).',
 };
-const FIT_UNKNOWN = 'Sur cette machine : lecture du matériel en cours…';
+const FIT_READING = 'Sur cette machine : lecture du matériel en cours…';
+const FIT_UNKNOWN = 'Sur cette machine : inconnu, le matériel n’a pas pu être lu.';
+
+/** How many times the tab reads the status again while the fits are unknown (null) before it stops and says so. */
+export const FIT_RETRIES = 12;
+
+/**
+ * Whether the models' fit to this machine is known, still being read (the engine starts: the tab reads again), or
+ * unknown for good: the engine failed, or the retries are spent (the engine failed before the tab opened, or the
+ * hardware read throws). A status with real fits is 'known', whatever came before.
+ */
+export type FitReading = 'known' | 'reading' | 'unknown';
+export function fitReading(status: PerceptionStatusView, p: { engineFailed: boolean; retries: number }): FitReading {
+  if (!status.models.some(model => model.fit === null)) return 'known';
+  return p.engineFailed || p.retries >= FIT_RETRIES ? 'unknown' : 'reading';
+}
+
+/** The page's line when the fit is unknown for good; null otherwise. */
+export function fitNotice(reading: FitReading, engineFailed: boolean): string | null {
+  if (reading !== 'unknown') return null;
+  return engineFailed
+    ? 'Le moteur n’a pas démarré : l’adéquation des modèles à cette machine est inconnue.'
+    : 'Le matériel n’a pas pu être lu : l’adéquation des modèles à cette machine est inconnue.';
+}
 
 const isActiveJob = (job: DownloadJob) => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
 /** An active job stopped by a data-folder move until the restart (worker.mjs suspendedDownloads): no progress comes. */
@@ -93,8 +116,9 @@ function downloadLine(job: DownloadJob): string | null {
  * A model's card. `chosen`: the global model (perception_model, '' for none; « Utiliser » sets it, a project may
  * still pick its own in « Ce projet »); `recommended`: the one recommended
  * for this machine, if known. « non essayé » stays on a recommended card: the recommendation goes by size only.
+ * `reading`: fitReading's answer, for a card whose fit is null (still being read, or unknown for good).
  */
-export function modelCard(model: PerceptionModelView, chosen: string, recommended: string | null = null): {
+export function modelCard(model: PerceptionModelView, chosen: string, recommended: string | null = null, reading: FitReading = 'reading'): {
   title: string; badges: string[]; lines: string[]; actions: ModelAction[];
 } {
   const used = model.installed && model.id === chosen;
@@ -107,7 +131,7 @@ export function modelCard(model: PerceptionModelView, chosen: string, recommende
     `Taille à télécharger : environ ${formatBytes(model.memory.downloadBytes)}`,
     `Mémoire carte estimée : environ ${formatBytes(model.memory.vramBytes)}`,
     `Mémoire vive estimée : environ ${formatBytes(model.memory.ramBytes)}, plus la part du modèle qui ne tient pas sur la carte`,
-    model.fit === null ? FIT_UNKNOWN : FIT_TEXT[model.fit],
+    model.fit !== null ? FIT_TEXT[model.fit] : reading === 'unknown' ? FIT_UNKNOWN : FIT_READING,
     `Forces : ${model.strengths}`,
     `Faiblesses : ${model.weaknesses}`,
     `Licence : ${model.licence}`,

@@ -17,9 +17,9 @@ import {
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import {
-  inheritHint, isJobEnd, LEVEL_LABELS, LLAMA_CPP_URL, modelActionLabel, modelCard, projectModelOptions, PROJECT_MODE_OPTIONS,
+  fitNotice, fitReading, inheritHint, isJobEnd, LEVEL_LABELS, LLAMA_CPP_URL, modelActionLabel, modelCard, projectModelOptions, PROJECT_MODE_OPTIONS,
   readinessLine, RECOMMENDED_BADGE, RUNTIME_ACTION_LABELS, RUNTIME_REMOVE_NOTE, runtimeLine, USED_BADGE, withInstallProgress, withJob,
-  type ModelAction, type RuntimeAction,
+  type FitReading, type ModelAction, type RuntimeAction,
 } from './perception-view';
 import { Group, Row, Section } from './parts';
 
@@ -27,9 +27,9 @@ const buttonClass = 'rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 t
 const primaryClass = 'rounded-lg bg-purple-600 px-3 py-1.5 text-xs text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60';
 const selectStyle = { background: '#1a1a1a', border: '1px solid #2a2a2a' };
 // While the engine still starts, the models' fit and the recommendation are unknown (null): read again on the
-// 'engine' event, and meanwhile every few seconds, a bounded number of times.
+// 'engine' event, and meanwhile every few seconds, FIT_RETRIES times at most (perception-view.ts fitReading); then the
+// page and the cards say the fit is unknown.
 const FIT_RETRY_MS = 5000;
-const FIT_RETRIES = 12;
 
 const isHttps = (url: string) => url.startsWith('https://');
 
@@ -92,18 +92,24 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
       return;
     }
     setEngineFailed(false);
+    setFitRetries(0);
     void read();
   }), [read]);
 
-  const fitUnknown = status !== null && status.models.some(model => model.fit === null);
+  const loaded = status !== null;
+  const fitState: FitReading = status === null ? 'reading' : fitReading(status, { engineFailed, retries: fitRetries });
+  // Real fits came: the count starts over, should a later status lose them again.
   useEffect(() => {
-    if (!fitUnknown || engineFailed || fitRetries >= FIT_RETRIES) return;
+    if (fitState === 'known') setFitRetries(0);
+  }, [fitState]);
+  useEffect(() => {
+    if (!loaded || fitState !== 'reading') return;
     const timer = setTimeout(() => {
       setFitRetries(count => count + 1);
       void read();
     }, FIT_RETRY_MS);
     return () => clearTimeout(timer);
-  }, [fitUnknown, engineFailed, fitRetries, read]);
+  }, [loaded, fitState, fitRetries, read]);
 
   const finishInstall = useCallback((message: string | null) => {
     installId.current = null;
@@ -325,8 +331,8 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
           d’une image, le modèle de perception peut prendre la place du modèle de discussion sur la carte graphique ;
           celui-ci est rechargé ensuite. « Utiliser » le choisit pour tous les projets qui héritent du réglage global.
         </p>
-        {fitUnknown && engineFailed && (
-          <span className="mb-2 block text-xs text-yellow-600">Le moteur n’a pas démarré : l’adéquation des modèles à cette machine est inconnue.</span>
+        {fitNotice(fitState, engineFailed) !== null && (
+          <span data-testid="oa-perception-fit-unknown" className="mb-2 block text-xs text-yellow-600">{fitNotice(fitState, engineFailed)}</span>
         )}
         <div className="flex flex-col gap-4">
           {levels.map(level => (
@@ -339,6 +345,7 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                     model={model}
                     chosen={status.globalModel}
                     recommended={status.recommended}
+                    reading={fitState}
                     busy={busy.has(`model:${model.id}`)}
                     error={modelErrors[model.id] ?? null}
                     onAction={action => void modelAction(model, action)}
@@ -398,15 +405,16 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
   );
 }
 
-function ModelCardView({ model, chosen, recommended, busy, error, onAction }: {
+function ModelCardView({ model, chosen, recommended, reading, busy, error, onAction }: {
   model: PerceptionModelView;
   chosen: string;
   recommended: string | null;
+  reading: FitReading;
   busy: boolean;
   error: string | null;
   onAction(action: ModelAction): void;
 }) {
-  const card = modelCard(model, chosen, recommended);
+  const card = modelCard(model, chosen, recommended, reading);
   const job = model.download;
   const showProgress = job !== null && (job.state === 'downloading' || job.state === 'verifying') && job.error === null;
   const isRecommended = model.id === recommended;

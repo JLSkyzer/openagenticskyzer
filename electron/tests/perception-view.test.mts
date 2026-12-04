@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  inheritHint, isJobEnd, LEVEL_LABELS, modelActionLabel, modelCard, projectModelOptions, readinessLine, RECOMMENDED_BADGE,
+  FIT_RETRIES, fitNotice, fitReading, inheritHint, isJobEnd, LEVEL_LABELS, modelActionLabel, modelCard, projectModelOptions, readinessLine, RECOMMENDED_BADGE,
   runtimeLine, USED_BADGE, withInstallProgress, withJob,
 } from '../renderer-src/src/components/settings/perception-view.ts';
 import type { DownloadJob, PerceptionModelView, PerceptionRuntimeView, PerceptionStatusView } from '../renderer-src/src/ipc/types.ts';
@@ -118,6 +118,28 @@ test('modelCard: the fit unknown while the engine starts, and each fit in words'
   const texts = (['full', 'partial', 'slow', 'none'] as const).map(fit => modelCard(view(0, { fit }), '').lines[3]);
   assert.equal(new Set(texts).size, 4);
   for (const text of texts) assert.match(text!, /\(estimation\)\.$/);
+});
+
+test('fitReading: reading while retries remain, unknown once they are spent or the engine failed, known with real fits', () => {
+  const starting = status({ models: PERCEPTION_MODELS.map((_, index) => view(index, { fit: null })) });
+  assert.equal(fitReading(starting, { engineFailed: false, retries: 0 }), 'reading');
+  assert.equal(fitReading(starting, { engineFailed: false, retries: FIT_RETRIES - 1 }), 'reading');
+  // The engine failed before the tab opened, or the hardware read throws: the retries end, and the page says so.
+  assert.equal(fitReading(starting, { engineFailed: false, retries: FIT_RETRIES }), 'unknown');
+  assert.equal(fitReading(starting, { engineFailed: true, retries: 0 }), 'unknown');
+  // A later status with real fits: known again, whatever happened before.
+  assert.equal(fitReading(status(), { engineFailed: true, retries: FIT_RETRIES }), 'known');
+
+  assert.equal(fitNotice('known', false), null);
+  assert.equal(fitNotice('reading', false), null);
+  assert.equal(fitNotice('unknown', true), 'Le moteur n’a pas démarré : l’adéquation des modèles à cette machine est inconnue.');
+  assert.equal(fitNotice('unknown', false), 'Le matériel n’a pas pu être lu : l’adéquation des modèles à cette machine est inconnue.');
+
+  const reading = modelCard(view(0, { fit: null }), '', null, 'reading');
+  assert.ok(reading.lines.includes('Sur cette machine : lecture du matériel en cours…'));
+  const unknown = modelCard(view(0, { fit: null }), '', null, 'unknown');
+  assert.ok(unknown.lines.includes('Sur cette machine : inconnu, le matériel n’a pas pu être lu.'));
+  assert.ok(!unknown.lines.some(line => line.includes('en cours')), 'no card claims a reading that stopped');
 });
 
 const status = (patch: Partial<PerceptionStatusView> = {}): PerceptionStatusView => ({

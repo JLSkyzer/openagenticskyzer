@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProjectModels } from '../core/project-models.mts';
-import { activeModel, turnModelStatus, LOCAL_MODEL_MISSING, PROJECT_MODEL_FALLBACK } from '../core/active-model.mts';
+import { activeModel, turnModelStatus, LOCAL_MODEL_MISSING, PROJECT_MODEL_FALLBACK, OTHER_PROJECT_MODEL_RUNNING } from '../core/active-model.mts';
 import { SettingsService } from '../core/settings.mts';
 import { GgufLibrary } from '../core/gguf-library.mts';
-import { callWorker } from './support/worker-events.mts';
+import { callWorker, recordAgentEvents } from './support/worker-events.mts';
+import { withTrainContext } from './support/gguf-fixture.mts';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 
 const WORKER = fileURLToPath(new URL('../worker.mjs', import.meta.url));
@@ -217,4 +218,91 @@ test('worker: a turn runs on the project\'s model, keeps it when choices change,
   assert.equal(fallback.id, first.id);
   assert.equal(fallback.fallback, true);
   assert.equal(fallback.notice, PROJECT_MODEL_FALLBACK);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// One engine for every project (review C1): a send or a compaction that needs another engine load than a running
+// run is refused at once, so changing project never destroys a running turn. A's run is held in `active` by a slow
+// first engine start (the test seam workerData.testLlamaDelayMs, never passed by main.cjs): it is still loading when
+// B asks.
+
+const OTHER_MODEL_RUNNING = 'Un autre projet utilise un autre modèle : attends la fin de son tour ou arrête-le.';
+assert.equal(OTHER_PROJECT_MODEL_RUNNING, OTHER_MODEL_RUNNING);
+const SLOW_START_MS = 4000;
+// Enough for a compaction (core/compact.mts MIN_MESSAGES), ending on a user message.
+const HISTORY = Array.from({ length: 6 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: `message ${index}` }));
+
+async function slowWorkerSetup(t: T) {
+  const base = await setup(t);
+  const worker = new Worker(WORKER, { env: { ...process.env, OPENAGENT_HOME: base.home }, workerData: { testLlamaDelayMs: SLOW_START_MS } });
+  terminateAtEnd(t, worker);
+  const rec = recordAgentEvents(worker);
+  t.after(() => rec.stop());
+  return { ...base, worker, rec };
+}
+
+const ended = (events: any[]) => events.some(event => ['done', 'error', 'stopped'].includes(event.kind));
+
+test('worker: while A runs on its model, B\'s send and compaction on another model are refused and touch nothing; once A is done, B\'s send runs', { timeout: 300000 }, async t => {
+  const { worker, rec, projectA, projectB, first, second } = await slowWorkerSetup(t);
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: first.id } });
+  await callWorker(worker, 'project-model-set', { folder: projectB, modelId: second.id });
+  await callWorker(worker, 'save-messages', { folder: projectB, branchId: 'main', messages: HISTORY });
+  const before = await callWorker(worker, 'messages', { folder: projectB, branchId: 'main' });
+
+  const { runId: runA } = await callWorker(worker, 'send', { folder: projectA, branchId: 'main', text: 'Once upon a time' });
+  await assert.rejects(callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' }), { message: OTHER_MODEL_RUNNING });
+  await assert.rejects(callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'encore', keep: 2 }), { message: OTHER_MODEL_RUNNING });
+  await assert.rejects(callWorker(worker, 'compact', { folder: projectB, branchId: 'main' }), { message: OTHER_MODEL_RUNNING });
+  assert.equal(ended(rec.of(runA)), false, 'A was still running when B was refused');
+  assert.deepEqual(await callWorker(worker, 'messages', { folder: projectB, branchId: 'main' }), before, 'B\'s history untouched');
+
+  const eventsA = await rec.until(runA, { timeoutMs: 240000 });
+  assert.equal(eventsA.at(-1).kind, 'done', JSON.stringify(eventsA.at(-1)));
+  // A's run has left: B's model may load now.
+  const { runId: runB } = await callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' });
+  const eventsB = await rec.until(runB, { timeoutMs: 240000 });
+  assert.equal(eventsB.at(-1).kind, 'done', JSON.stringify(eventsB.at(-1)));
+});
+
+test('worker: the same model in two projects runs in both at once, as before', { timeout: 300000 }, async t => {
+  const { worker, rec, projectA, projectB, first } = await slowWorkerSetup(t);
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: first.id } });
+  await callWorker(worker, 'project-model-set', { folder: projectB, modelId: first.id });
+  const { runId: runA } = await callWorker(worker, 'send', { folder: projectA, branchId: 'main', text: 'Once upon a time' });
+  const { runId: runB } = await callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' });
+  assert.equal(ended(rec.of(runA)), false, 'A was still running when B was accepted');
+  const [eventsA, eventsB] = await Promise.all([rec.until(runA, { timeoutMs: 240000 }), rec.until(runB, { timeoutMs: 240000 })]);
+  assert.equal(eventsA.at(-1).kind, 'done', JSON.stringify(eventsA.at(-1)));
+  assert.equal(eventsB.at(-1).kind, 'done', JSON.stringify(eventsB.at(-1)));
+});
+
+test('worker: a running compaction holds its model too: a send in another project on another model is refused', { timeout: 300000 }, async t => {
+  const { worker, rec, projectA, projectB, first, second } = await slowWorkerSetup(t);
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: first.id } });
+  await callWorker(worker, 'project-model-set', { folder: projectB, modelId: second.id });
+  await callWorker(worker, 'save-messages', { folder: projectA, branchId: 'main', messages: HISTORY });
+  const { compactionId } = await callWorker(worker, 'compact', { folder: projectA, branchId: 'main' });
+  await assert.rejects(callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' }), { message: OTHER_MODEL_RUNNING });
+  assert.equal(rec.of(compactionId).length, 0, 'the compaction was still running when B was refused');
+  const events = await rec.until(compactionId, { kinds: ['compacted', 'compact-failed'], timeoutMs: 240000 });
+  assert.ok(['compacted', 'compact-failed'].includes(events.at(-1).kind));
+  // Over: B's model may load now.
+  const { runId: runB } = await callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' });
+  assert.equal((await rec.until(runB, { timeoutMs: 240000 })).at(-1).kind, 'done');
+});
+
+test('worker: a « Contexte des modèles locaux » changed during a run makes the same file another load, refused until the run ends', { timeout: 300000 }, async t => {
+  const { worker, rec, root, library, projectA, projectB } = await slowWorkerSetup(t);
+  // A copy that says it was trained on 131 072 tokens: 16k and 32k are then two different loads of the same file
+  // (stories260K's own small train context makes every choice the same 16 384).
+  const big = join(root, 'grand.gguf');
+  await withTrainContext(STORIES, big, 131072);
+  const wide = await library.add(big);
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: wide.id, local_context: 16384 } });
+  const { runId: runA } = await callWorker(worker, 'send', { folder: projectA, branchId: 'main', text: 'Once upon a time' });
+  await callWorker(worker, 'save-global-settings', { patch: { local_context: 32768 } });
+  await assert.rejects(callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' }), { message: OTHER_MODEL_RUNNING });
+  assert.equal(ended(rec.of(runA)), false, 'A was still running when B was refused');
+  assert.equal((await rec.until(runA, { timeoutMs: 240000 })).at(-1).kind, 'done');
 });

@@ -13,6 +13,9 @@ export const NO_LOCAL_MODEL = 'Aucun modèle local actif : ajoute ou choisis un 
 export const LOCAL_MODEL_MISSING = 'Modèle local introuvable : il a peut-être été retiré de la bibliothèque. Choisis-en un autre.';
 
 export const PROJECT_MODEL_FALLBACK = 'Le modèle de ce projet est introuvable : modèle par défaut utilisé.';
+/** A send or a compaction refused because a run in progress holds the one engine with another load (worker.mjs
+ * engineTaken): loading would dispose that engine under the running turn. */
+export const OTHER_PROJECT_MODEL_RUNNING = 'Un autre projet utilise un autre modèle : attends la fin de son tour ou arrête-le.';
 
 /** `fallback`: the project's chosen model is gone and the default one answered. */
 export interface ActiveModel { id: string; name: string; path: string; fallback: boolean }

@@ -31,7 +31,7 @@ import { readProjectMemory } from './core/project-memory.mts';
 import { validateAttachments } from './core/attachments.mts';
 import { turnWindow } from './core/turn-window.mts';
 import { TurnClock } from './core/turn-clock.mts';
-import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_MODEL, LOCAL_MODEL_MISSING } from './core/active-model.mts';
+import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_MODEL, LOCAL_MODEL_MISSING, OTHER_PROJECT_MODEL_RUNNING } from './core/active-model.mts';
 import { closeDanglingCalls } from './core/request-context.mts';
 import { buildHtml, buildJson, buildMarkdown, exportFilename, renderEntries } from './core/export.mts';
 import { cleanupOldFolders } from './core/cleanup.mts';
@@ -263,6 +263,16 @@ function runningIn(folder) {
 function compactingIn(folder) {
   const target = resolve(String(folder));
   return [...active.values()].some(run => run.kind === 'compact' && resolve(String(run.folder)) === target);
+}
+
+/** Whether a run in `active` (a turn or a compaction, in any folder) holds the one engine with another load than
+ * `engine` ({ path, contextSize }: what makes local-engine.mts::loadLocked reload; null for the test seam, which loads
+ * nothing). Loading it would dispose that engine under the running run (review C1), so the caller refuses with
+ * OTHER_PROJECT_MODEL_RUNNING. Synchronous: the caller registers its own engine with no await after this check, so two
+ * requests arriving together cannot both pass. A run holds its engine until it leaves `active`. */
+function engineTaken(engine) {
+  if (!engine) return false;
+  return [...active.values()].some(run => run.engine && (run.engine.path !== engine.path || run.engine.contextSize !== engine.contextSize));
 }
 
 /** The window a request must fit in (H3): the engine's real context size, capped by max_tokens when the user set
@@ -645,10 +655,15 @@ async function turnProvider(payload) {
     // A turn has the machine to itself: a background estimate would compete with its load for the same memory.
     // Cancelled with no await left before the caller registers the run in `active` (after which estimate-model is
     // refused); windowFor cancels again and waits for the cancelled run to end before the load.
+    // The engine load this run needs (engineTaken): the context size loadLocked will ask for, from the same request.
+    // A header that cannot be read fails the run's own load the same way, before it touches the engine: such a run
+    // holds nothing (null) and its error still comes as the turn's event, as before.
+    const contextSize = await plannedContextSize(model.path, request).catch(() => null);
+    const engine = contextSize === null ? null : { path: model.path, contextSize };
     estimateJobs.cancelAll();
-    return { provider: localProvider(model.path, request, generation), model };
+    return { provider: localProvider(model.path, request, generation), model, engine };
   }
-  if (testSeam && payload.testModel) return { provider: testSeam.createTestProvider(payload.testModel), model: null };
+  if (testSeam && payload.testModel) return { provider: testSeam.createTestProvider(payload.testModel), model: null, engine: null };
   throw new Error(NO_LOCAL_MODEL);
 }
 
@@ -698,7 +713,7 @@ async function estimateModel(payload) {
 }
 
 /** Runs one agent turn to completion, streaming events to the renderer via parentPort. */
-async function runSend(runId, folder, branchId, text, keep, attachments, { provider, model }) {
+async function runSend(runId, folder, branchId, text, keep, attachments, { provider, model, engine }) {
   const controller = new AbortController();
   const accumulated = [];
   const post = message => parentPort.postMessage({ type: 'event', event: 'agent', runId, ...message });
@@ -753,8 +768,9 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     log({ event: 'phase', phase: name, previous: shownPhase, previousMs: changed && shownPhase !== null ? now - shownSince : null, ...extra });
     if (changed) { shownPhase = name; shownSince = now; }
   };
-  // stopRequestedAt: when the user asked to stop (the stop op), for the stop latency.
-  active.set(runId, { controller, folder, kind: 'send', post, phase, stopRequestedAt: null });
+  // stopRequestedAt: when the user asked to stop (the stop op), for the stop latency. `engine`: the load this run holds
+  // until it leaves `active` (engineTaken); reached with no await since the send's check.
+  active.set(runId, { controller, folder, kind: 'send', post, phase, stopRequestedAt: null, engine });
   // Wraps a terminal post (done/stopped/error) with a longRunning flag once the turn has taken
   // at least LONG_RUN_MS — main.cjs raises a native notification only when this is set.
   const finish = (kind, extra = {}) => {
@@ -1274,6 +1290,10 @@ async function handle(message) {
         before = await conversations.messages(folder, branchId);
         planCompaction(before); // too short → refused right away, model never called
         turn = await turnProvider(payload);
+        // Another load than a run in progress would dispose its engine (engineTaken): refused, else held from here,
+        // with no await between, until the compaction leaves `active`.
+        if (engineTaken(turn.engine)) throw new Error(OTHER_PROJECT_MODEL_RUNNING);
+        active.get(compactionId).engine = turn.engine;
       } catch (error) {
         active.delete(compactionId);
         throw error;
@@ -1307,6 +1327,10 @@ async function handle(message) {
         // Same principle for the model: none active, or one whose file is gone, is reported synchronously, not as
         // a run that starts and immediately errors.
         const turn = await turnProvider(payload);
+        // Another load than a run in progress (any folder) would dispose its engine under it (engineTaken): refused
+        // before the reply, nothing touched. Else runSend registers this run's engine in `active` synchronously, with
+        // no await between this check and that registration, and holds it until the run ends.
+        if (engineTaken(turn.engine)) throw new Error(OTHER_PROJECT_MODEL_RUNNING);
         const runId = randomUUID();
         reply(id, true, { runId });
         // Fire-and-forget: the turn's real result streams back as 'event' messages, not

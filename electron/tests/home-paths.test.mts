@@ -82,6 +82,27 @@ test('R5: after a move, every saved path into the old home names the same place 
     { models_dir: join(newDir, 'models', 'perso'), theme: 'light', hf_token: 'jeton-de-test' });
 });
 
+test('perception-models.json dirs under a moved entry follow the data home', async t => {
+  const { root, home } = await fixture(t);
+  const outside = join(root, 'ailleurs');
+  const files = [{ name: 'm.gguf', size: 1 }];
+  const installedAt = '2026-12-04T00:00:00.000Z';
+  await writeFile(join(home, 'perception-models.json'), JSON.stringify([
+    { id: 'gemma-4-e4b', dir: join(home, 'models', 'perception', 'o', 'a'), files, installedAt },
+    { id: 'qwen3.5-4b', dir: outside, files, installedAt },
+    { id: 'qwen3.6-27b', dir: join(`${home}-other`, 'models'), files, installedAt },
+    'forme inconnue',
+  ]));
+  const newDir = join(root, 'nouveau');
+  assert.deepEqual((await migrateDataDir(home, home, newDir)).errors, []);
+  assert.deepEqual(await readJson(join(newDir, 'perception-models.json')), [
+    { id: 'gemma-4-e4b', dir: join(newDir, 'models', 'perception', 'o', 'a'), files, installedAt },
+    { id: 'qwen3.5-4b', dir: outside, files, installedAt },
+    { id: 'qwen3.6-27b', dir: join(`${home}-other`, 'models'), files, installedAt },
+    'forme inconnue',
+  ]);
+});
+
 test('R5: an entry that did not move keeps its paths; a new home nested in the old one gets the rest', async t => {
   const { root, home } = await fixture(t);
   await savedPaths(root, home);

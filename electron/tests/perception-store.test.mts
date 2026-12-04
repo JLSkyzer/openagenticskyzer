@@ -1,0 +1,211 @@
+// Installed perception models, the per-project choice and readiness (core/perception-store.mts). The choice lives in the
+// user's data (<home>/project-perception.json), never in the project: a cloned repository cannot enable running a
+// program. Every home is a mkdtemp folder; the « model » files are a few bytes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { DownloadJob } from '../core/model-download.mts';
+import { perceptionModel, perceptionVariant } from '../core/perception-catalogue.mts';
+import { NOT_READY_TEXT, perceptionReadiness, PerceptionStore, type InstalledPerceptionModel } from '../core/perception-store.mts';
+import { SettingsService } from '../core/settings.mts';
+import { removeAtEnd } from './teardown.mts';
+
+const readJson = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
+const exists = (path: string) => stat(path).then(() => true, () => false);
+
+async function fixture(t: any) {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-perception-store-'));
+  removeAtEnd(t, root);
+  const home = join(root, 'home');
+  const project = join(root, 'projet');
+  await Promise.all([mkdir(home), mkdir(project)]);
+  return { root, home, project, store: new PerceptionStore(home) };
+}
+
+/** A finished perception download of `id` into `<root>/models/<id>`, its two files really there (3 and 5 bytes). */
+async function downloaded(root: string, id = 'gemma-4-e4b'): Promise<DownloadJob> {
+  const model = perceptionModel(id)!;
+  const dir = join(root, 'models', id);
+  await mkdir(dir, { recursive: true });
+  const files = perceptionVariant(model).files.map((file, index) => ({ ...file, size: index === 0 ? 3 : 5 }));
+  for (const file of files) await writeFile(join(dir, file.path), 'x'.repeat(file.size));
+  return {
+    id: 'job', kind: 'perception', repo: model.repo, revision: model.revision, variantName: id, dir, files,
+    state: 'done', receivedBytes: 8, totalBytes: 8, bytesPerSecond: null, error: null, finalPath: join(dir, files[0].path),
+    activate: false,
+  };
+}
+
+test('record then installed lists the model; a missing or resized file hides it', async t => {
+  const { root, home, store } = await fixture(t);
+  assert.deepEqual(await store.installed(), []);
+  const job = await downloaded(root);
+  await store.record(job);
+  await store.record(job); // replayed after a crash: still one entry
+  const [entry, ...others] = await store.installed();
+  assert.deepEqual(others, []);
+  assert.equal(entry.id, 'gemma-4-e4b');
+  assert.equal(entry.dir, job.dir);
+  assert.deepEqual(entry.files, job.files.map(file => ({ name: file.path, size: file.size })));
+  assert.ok(!Number.isNaN(Date.parse(entry.installedAt)));
+  assert.equal((await readJson(join(home, 'perception-models.json'))).length, 1);
+
+  const projector = join(job.dir, job.files[1].path);
+  await writeFile(projector, 'trop long maintenant');
+  assert.deepEqual(await store.installed(), [], 'a resized file hides the model');
+  await rm(projector);
+  assert.deepEqual(await store.installed(), [], 'a missing file hides it');
+  await mkdir(projector);
+  assert.deepEqual(await store.installed(), [], 'a folder in its place hides it');
+  await rm(projector, { recursive: true });
+  await writeFile(projector, 'xxxxx');
+  assert.equal((await store.installed()).length, 1, 'the entry was kept: the files back, the model is back');
+});
+
+test('record refuses a chat job and a model the catalogue does not know', async t => {
+  const { root, home, store } = await fixture(t);
+  const job = await downloaded(root);
+  await assert.rejects(store.record({ ...job, kind: 'chat' }), /Téléchargement de perception invalide/);
+  await assert.rejects(store.record({ ...job, variantName: 'inconnu' }), /Modèle de perception inconnu/);
+  assert.equal(await exists(join(home, 'perception-models.json')), false);
+});
+
+test('a stored entry whose file name leaves its folder is neither listed nor deleted from disk', async t => {
+  const { root, home, store } = await fixture(t);
+  const dir = join(root, 'models', 'piege');
+  await mkdir(dir, { recursive: true });
+  const victim = join(root, 'models', 'victime.gguf');
+  await writeFile(victim, 'v');
+  await writeFile(join(home, 'perception-models.json'), JSON.stringify([
+    { id: 'gemma-4-e4b', dir, files: [{ name: '../victime.gguf', size: 1 }], installedAt: '2026-12-04T00:00:00.000Z' },
+  ]));
+  assert.deepEqual(await store.installed(), []);
+  await store.remove('gemma-4-e4b');
+  assert.equal(await exists(victim), true);
+  assert.deepEqual(await readJson(join(home, 'perception-models.json')), []);
+});
+
+test('remove deletes both files and the entry', async t => {
+  const { root, home, store } = await fixture(t);
+  const job = await downloaded(root);
+  const other = await downloaded(root, 'qwen3.5-4b');
+  await store.record(job);
+  await store.record(other);
+  await writeFile(join(job.dir, 'note.txt'), 'à moi');
+  // One file already gone: the removal still ends.
+  await rm(join(job.dir, job.files[0].path));
+  await store.remove('gemma-4-e4b');
+  assert.deepEqual(await readdir(job.dir), ['note.txt'], 'only the model’s own files are deleted');
+  assert.deepEqual((await store.installed()).map(entry => entry.id), ['qwen3.5-4b']);
+  assert.equal((await readJson(join(home, 'perception-models.json'))).length, 1);
+  assert.equal((await readdir(other.dir)).length, 2);
+  await store.remove('gemma-4-e4b'); // nothing left: not an error
+});
+
+test('remove keeps the entry when a file cannot be deleted', async t => {
+  const { root, home, store } = await fixture(t);
+  const job = await downloaded(root);
+  await store.record(job);
+  const model = join(job.dir, job.files[0].path);
+  await rm(model);
+  await mkdir(model); // rm without `recursive` refuses a folder
+  await assert.rejects(store.remove('gemma-4-e4b'));
+  assert.equal((await readJson(join(home, 'perception-models.json'))).length, 1);
+});
+
+test('project choice is keyed like folders.json (two spellings, one entry) and defaults to inherit/null', async t => {
+  const { home, project, store } = await fixture(t);
+  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
+  assert.deepEqual(await store.project('relatif'), { mode: 'inherit', modelId: null });
+  assert.deepEqual(await store.setProject(project, { mode: 'on', modelId: 'qwen3.5-4b' }), { mode: 'on', modelId: 'qwen3.5-4b' });
+  const spelled = `${project.replace(/\\/g, '/')}/`;
+  const other = process.platform === 'win32' ? spelled.toUpperCase() : spelled;
+  assert.deepEqual(await store.project(other), { mode: 'on', modelId: 'qwen3.5-4b' });
+  await store.setProject(other, { mode: 'off', modelId: null });
+  assert.deepEqual(await store.project(project), { mode: 'off', modelId: null });
+  assert.equal(Object.keys(await readJson(join(home, 'project-perception.json'))).length, 1);
+  assert.deepEqual(await readdir(project), [], 'nothing is written in the project');
+  await store.setProject(project, { mode: 'inherit', modelId: null });
+  assert.deepEqual(await readJson(join(home, 'project-perception.json')), {}, 'the default is no entry');
+});
+
+test('a project cannot choose from inside its folder; a stored choice that cannot be read counts for nothing', async t => {
+  const { home, project, store } = await fixture(t);
+  await mkdir(join(project, '.openagent'));
+  await writeFile(join(project, '.openagent', 'project-perception.json'), JSON.stringify({ mode: 'on', modelId: 'qwen3.5-4b' }));
+  await writeFile(join(project, '.openagent', 'config.json'), JSON.stringify({ perception_enabled: true, perception_model: 'qwen3.5-4b' }));
+  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
+  const settings = await new SettingsService(home).effective(project);
+  assert.equal(settings.perception_enabled, false);
+  assert.equal(settings.perception_model, '');
+
+  await store.setProject(project, { mode: 'on', modelId: null });
+  const file = join(home, 'project-perception.json');
+  const [key] = Object.keys(await readJson(file));
+  await writeFile(file, JSON.stringify({ [key]: { mode: 'toujours', modelId: 'inconnu' } }));
+  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
+});
+
+test('setProject refuses a mode outside inherit/on/off and an unknown model id', async t => {
+  const { home, project, store } = await fixture(t);
+  await assert.rejects(store.setProject(project, { mode: 'auto' as any, modelId: null }), /Choix de perception invalide/);
+  await assert.rejects(store.setProject(project, { mode: 'on', modelId: 'inconnu' }), /Modèle de perception inconnu/);
+  await assert.rejects(store.setProject(project, { mode: 'on', modelId: '' }), /Modèle de perception inconnu/);
+  await assert.rejects(store.setProject(project, null as any), /Choix de perception invalide/);
+  await assert.rejects(store.setProject('relatif', { mode: 'on', modelId: null }), /Dossier absolu requis/);
+  assert.equal(await exists(join(home, 'project-perception.json')), false);
+});
+
+test('perceptionReadiness: every reason, and ready', () => {
+  const installed = (id: string): InstalledPerceptionModel => ({ id, dir: join(tmpdir(), id), files: [], installedAt: '2026-12-04T00:00:00.000Z' });
+  const base = { enabled: true, globalModel: 'gemma-4-e4b', project: null, runtime: 'installed' as const, installed: [installed('gemma-4-e4b'), installed('qwen3.5-4b')] };
+  const cases: [string, Partial<Parameters<typeof perceptionReadiness>[0]>, string][] = [
+    ['global on, no project choice', {}, 'ready:gemma-4-e4b'],
+    ['project inherits an enabled global', { project: { mode: 'inherit', modelId: null } }, 'ready:gemma-4-e4b'],
+    ['global off, no project choice', { enabled: false }, 'off'],
+    ['global off, project inherits', { enabled: false, project: { mode: 'inherit', modelId: null } }, 'off'],
+    ['project on, global off', { enabled: false, project: { mode: 'on', modelId: null } }, 'ready:gemma-4-e4b'],
+    ['project off, global on', { project: { mode: 'off', modelId: null } }, 'off'],
+    ['off is said before anything missing', { enabled: false, runtime: 'absent', globalModel: '', installed: [] }, 'off'],
+    ['no program', { runtime: 'absent' }, 'no-runtime'],
+    ['old program', { runtime: 'outdated' }, 'outdated-runtime'],
+    ['the program is said before the model', { runtime: 'absent', globalModel: '', installed: [] }, 'no-runtime'],
+    ['no model chosen', { globalModel: '' }, 'no-model'],
+    ['chosen model not downloaded', { installed: [installed('qwen3.5-4b')] }, 'model-missing'],
+    ['a model the catalogue does not know', { globalModel: 'inconnu', installed: [installed('inconnu')] }, 'model-missing'],
+    ['the project model wins', { project: { mode: 'inherit', modelId: 'qwen3.5-4b' } }, 'ready:qwen3.5-4b'],
+    ['the project model without a global one', { globalModel: '', project: { mode: 'on', modelId: 'qwen3.5-4b' } }, 'ready:qwen3.5-4b'],
+    ['the project model missing, the global one there', { project: { mode: 'on', modelId: 'qwen3.6-27b' } }, 'model-missing'],
+  ];
+  for (const [name, change, expected] of cases) {
+    const result = perceptionReadiness({ ...base, ...change });
+    if (result.ready) {
+      assert.equal(`ready:${result.model.id}`, expected, name);
+      assert.equal(result.installed.id, result.model.id, name);
+    } else assert.equal(result.reason, expected, name);
+  }
+  assert.deepEqual(NOT_READY_TEXT, {
+    off: 'la perception est désactivée',
+    'no-runtime': 'le programme de perception n\'est pas installé',
+    'outdated-runtime': 'le programme de perception est à mettre à jour',
+    'no-model': 'aucun modèle de perception n\'est choisi',
+    'model-missing': 'le modèle de perception choisi n\'est pas téléchargé',
+  });
+});
+
+test('settings: perception_enabled defaults to false, perception_model refuses an unknown id', async t => {
+  const { home } = await fixture(t);
+  const settings = new SettingsService(home);
+  const defaults = await settings.publicGlobal();
+  assert.equal(defaults.perception_enabled, false);
+  assert.equal(defaults.perception_model, '');
+  const saved = await settings.saveGlobal({ perception_enabled: true, perception_model: 'qwen3.6-27b' });
+  assert.equal(saved.perception_enabled, true);
+  assert.equal(saved.perception_model, 'qwen3.6-27b');
+  await assert.rejects(settings.saveGlobal({ perception_model: 'inconnu' }), /Paramètre invalide : perception_model/);
+  await assert.rejects(settings.saveGlobal({ perception_model: null }), /Paramètre invalide : perception_model/);
+  await assert.rejects(settings.saveGlobal({ perception_enabled: 'true' }), /Paramètre invalide : perception_enabled/);
+  assert.equal((await settings.saveGlobal({ perception_model: '' })).perception_model, '');
+});

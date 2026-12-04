@@ -73,6 +73,14 @@ const SAVED_PATHS: { file: string; rewrite(value: unknown, rebase: Rebase): unkn
     },
   },
   {
+    // core/perception-store.mts: each installed perception model's folder (under models/ by default).
+    file: 'perception-models.json',
+    rewrite(value, rebase) {
+      if (!Array.isArray(value)) return value;
+      return value.map(entry => (isObject(entry) && 'dir' in entry ? { ...entry, dir: rebase(entry.dir) } : entry));
+    },
+  },
+  {
     // core/settings.mts: « Dossier des modèles », when the user chose a folder inside the home.
     file: 'config.json',
     rewrite(value, rebase) {

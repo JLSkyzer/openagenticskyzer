@@ -1,5 +1,6 @@
 import { join, isAbsolute } from 'node:path';
 import { JsonStore, metadataDirectory, object } from './json-store.mts';
+import { perceptionModel } from './perception-catalogue.mts';
 import type { TurnLogLevel } from './turn-log.mts';
 
 export const globalDefaults = {
@@ -25,6 +26,9 @@ export const globalDefaults = {
   gpu_backend: 'auto' as 'auto' | 'cuda' | 'vulkan' | 'cpu',
   // « Journal des tours » (core/turn-log.mts): full (the default, the user's request) | metadata (no contents) | off.
   turn_log: 'full' as TurnLogLevel,
+  // « Perception » (images read by a second local model): off until the user turns it on. The model is an id of
+  // core/perception-catalogue.mts, '' when none is chosen. A project's own choice is core/perception-store.mts.
+  perception_enabled: false, perception_model: '',
 };
 export const projectDefaults = {
   agent_mode: 'inherit', ignored_patterns: 'node_modules/, .env, dist/',
@@ -46,6 +50,8 @@ const globalRules: Record<string, Rule> = {
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),
   turn_log: choice('full', 'metadata', 'off'),
+  perception_enabled: bool,
+  perception_model: v => v === '' || (typeof v === 'string' && perceptionModel(v) !== null),
   show_context_bar: bool, session_retention_days: choice(0, 7, 30, 90), animations: bool,
   restore_last_folder: bool, ...permissionRules,
   data_dir: text(1000), hf_token: text(1000),

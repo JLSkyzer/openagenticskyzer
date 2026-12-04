@@ -1,0 +1,150 @@
+// Which perception models are installed (<home>/perception-models.json), what each project chose
+// (<home>/project-perception.json), and whether perception is ready. Both files live in the user's data, never in a
+// project: a repository downloaded from the internet cannot enable running a program, so nothing here reads or writes
+// a project's .openagent/. A project choice is keyed like the folders list (core/folders.mts). The data-home move
+// rewrites each installed model's `dir` (core/home-paths.mts).
+import { rm, stat } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { canonicalFolderPath, folderKey } from './folders.mts';
+import { safeModelFileName } from './hf-catalogue.mts';
+import { JsonStore } from './json-store.mts';
+import type { DownloadJob } from './model-download.mts';
+import { perceptionModel, type PerceptionModelInfo } from './perception-catalogue.mts';
+import type { RuntimeState } from './perception-runtime.mts';
+
+export interface InstalledPerceptionModel { id: string; dir: string; files: { name: string; size: number }[]; installedAt: string }
+export type ProjectPerceptionMode = 'inherit' | 'on' | 'off';
+export interface ProjectPerception { mode: ProjectPerceptionMode; modelId: string | null }
+export type NotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing';
+export type PerceptionReadiness =
+  | { ready: true; model: PerceptionModelInfo; installed: InstalledPerceptionModel }
+  | { ready: false; reason: NotReadyReason };
+
+export const NOT_READY_TEXT: Record<NotReadyReason, string> = {
+  off: 'la perception est désactivée',
+  'no-runtime': 'le programme de perception n\'est pas installé',
+  'outdated-runtime': 'le programme de perception est à mettre à jour',
+  'no-model': 'aucun modèle de perception n\'est choisi',
+  'model-missing': 'le modèle de perception choisi n\'est pas téléchargé',
+};
+
+const NOT_A_PERCEPTION_JOB = 'Téléchargement de perception invalide';
+const UNKNOWN_MODEL = 'Modèle de perception inconnu';
+const INVALID_CHOICE = 'Choix de perception invalide';
+
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const isMode = (value: unknown): value is ProjectPerceptionMode => value === 'inherit' || value === 'on' || value === 'off';
+const isKnownModel = (value: unknown): value is string => typeof value === 'string' && perceptionModel(value) !== null;
+
+/** A bare .gguf name, the one the download wrote: anything else could point outside the model's folder. */
+function isOwnFileName(name: unknown): boolean {
+  try { return safeModelFileName(name as string) === name; } catch { return false; }
+}
+
+/** A stored entry whose every path stays in its folder: the only kind that is listed, or whose files are deleted. */
+function isEntry(value: unknown): value is InstalledPerceptionModel {
+  return isObject(value) && typeof value.id === 'string' && typeof value.installedAt === 'string'
+    && typeof value.dir === 'string' && isAbsolute(value.dir) && Array.isArray(value.files) && value.files.length > 0
+    && value.files.every(file => isObject(file) && isOwnFileName(file.name) && Number.isSafeInteger(file.size));
+}
+
+const hasId = (value: unknown, id: string) => isObject(value) && value.id === id;
+const entriesOf = (raw: unknown): unknown[] => (Array.isArray(raw) ? raw : []);
+const choicesOf = (raw: unknown): Record<string, unknown> => (isObject(raw) ? { ...raw } : {});
+
+async function isComplete(entry: InstalledPerceptionModel): Promise<boolean> {
+  const checks = entry.files.map(async file => {
+    try {
+      const info = await stat(join(entry.dir, file.name));
+      return info.isFile() && info.size === file.size;
+    } catch {
+      return false;
+    }
+  });
+  return (await Promise.all(checks)).every(Boolean);
+}
+
+export class PerceptionStore {
+  private readonly modelsFile: string;
+  private readonly projectsFile: string;
+  private readonly store = new JsonStore();
+  constructor(home: string) {
+    if (!isAbsolute(home)) throw new Error('Répertoire de données absolu requis');
+    this.modelsFile = join(home, 'perception-models.json');
+    this.projectsFile = join(home, 'project-perception.json');
+  }
+
+  /** The recorded models whose files are all there at their recorded size. A hidden entry is kept in the file. */
+  async installed(): Promise<InstalledPerceptionModel[]> {
+    const entries = entriesOf(await this.store.read<unknown>(this.modelsFile, [])).filter(isEntry);
+    const complete = await Promise.all(entries.map(isComplete));
+    return entries.filter((_, index) => complete[index]);
+  }
+
+  /** A finished perception download (`onPerceptionDone`). One entry per model: replayed after a crash, it changes nothing else. */
+  async record(job: DownloadJob): Promise<void> {
+    if (job.kind !== 'perception') throw new Error(NOT_A_PERCEPTION_JOB);
+    const id = job.variantName;
+    if (!isKnownModel(id)) throw new Error(UNKNOWN_MODEL);
+    const entry: InstalledPerceptionModel = {
+      id, dir: job.dir, files: job.files.map(file => ({ name: safeModelFileName(file.path), size: file.size })),
+      installedAt: new Date().toISOString(),
+    };
+    if (!isEntry(entry)) throw new Error(NOT_A_PERCEPTION_JOB);
+    await this.store.update<unknown>(this.modelsFile, [], current => [...entriesOf(current).filter(other => !hasId(other, id)), entry], { backup: false });
+  }
+
+  /** Deletes the model's files, then its entry. A file that cannot be deleted throws and the entry stays. */
+  async remove(id: string): Promise<void> {
+    // Inside the file's write queue: a record() of the same model cannot slip between the removals and the entry's.
+    await this.store.update<unknown>(this.modelsFile, [], async current => {
+      const entries = entriesOf(current);
+      for (const entry of entries.filter(isEntry).filter(other => other.id === id)) {
+        for (const file of entry.files) await rm(join(entry.dir, file.name), { force: true, maxRetries: 3 });
+      }
+      return entries.filter(other => !hasId(other, id));
+    }, { backup: false });
+  }
+
+  /** What `folder` chose; « Hériter » without a model when nothing readable is stored. */
+  async project(folder: string): Promise<ProjectPerception> {
+    const none: ProjectPerception = { mode: 'inherit', modelId: null };
+    if (typeof folder !== 'string' || !isAbsolute(folder)) return none;
+    const key = folderKey(await canonicalFolderPath(folder));
+    const saved = choicesOf(await this.store.read<unknown>(this.projectsFile, {}))[key];
+    if (!isObject(saved)) return none;
+    return { mode: isMode(saved.mode) ? saved.mode : 'inherit', modelId: isKnownModel(saved.modelId) ? saved.modelId : null };
+  }
+
+  async setProject(folder: string, choice: ProjectPerception): Promise<ProjectPerception> {
+    if (typeof folder !== 'string' || !isAbsolute(folder)) throw new Error('Dossier absolu requis');
+    if (!isObject(choice) || !isMode(choice.mode)) throw new Error(INVALID_CHOICE);
+    const { mode, modelId } = choice;
+    if (modelId !== null && !isKnownModel(modelId)) throw new Error(UNKNOWN_MODEL);
+    const key = folderKey(await canonicalFolderPath(folder));
+    await this.store.update<unknown>(this.projectsFile, {}, current => {
+      const choices = choicesOf(current);
+      if (mode === 'inherit' && modelId === null) delete choices[key];
+      else choices[key] = { mode, modelId };
+      return choices;
+    }, { backup: false });
+    return { mode, modelId };
+  }
+}
+
+/** Whether a turn may use perception, and with which model: the first thing missing is the one reported. */
+export function perceptionReadiness(p: {
+  enabled: boolean; globalModel: string; project: ProjectPerception | null; runtime: RuntimeState;
+  installed: readonly InstalledPerceptionModel[];
+}): PerceptionReadiness {
+  const mode = p.project?.mode ?? 'inherit';
+  if (!(mode === 'on' || (mode === 'inherit' && p.enabled))) return { ready: false, reason: 'off' };
+  if (p.runtime === 'absent') return { ready: false, reason: 'no-runtime' };
+  if (p.runtime === 'outdated') return { ready: false, reason: 'outdated-runtime' };
+  const id = p.project?.modelId ?? p.globalModel;
+  if (!id) return { ready: false, reason: 'no-model' };
+  const model = perceptionModel(id);
+  const installed = p.installed.find(entry => entry.id === id);
+  if (!model || !installed) return { ready: false, reason: 'model-missing' };
+  return { ready: true, model, installed };
+}

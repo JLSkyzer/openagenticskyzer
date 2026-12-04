@@ -26,6 +26,9 @@ test('a request is kept by run with its folder, and the folders shown are those 
 
 test('the run going on after the decision, or ending, removes its request', () => {
   assert.deepEqual(waitingFolders(apply([request('r1', 'C:\\a'), toolResult('r1')]), null), [], 'decided: the tool answered');
+  // Review I-3: an allowed tool starts at once (core/agent.mts emits tool-start after approval) and may run minutes.
+  const started: AgentEvent = { type: 'event', event: 'agent', runId: 'r1', kind: 'tool-start', id: 'c1', tool: 'run_command' };
+  assert.deepEqual(waitingFolders(apply([request('r1', 'C:\\a'), started]), null), [], 'allowed: the tool started');
   assert.deepEqual(waitingFolders(apply([request('r1', 'C:\\a'), end('r1', 'stopped')]), null), []);
   assert.deepEqual(waitingFolders(apply([request('r1', 'C:\\a'), end('r1', 'done')]), null), []);
   assert.deepEqual(waitingFolders(apply([request('r1', 'C:\\a'), end('r2', 'done')]), null), ['C:\\a'], 'another run changes nothing');

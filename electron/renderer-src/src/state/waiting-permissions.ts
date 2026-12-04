@@ -6,8 +6,9 @@ import type { AgentEvent } from '../ipc/types';
 
 export type WaitingPermissions = ReadonlyMap<string, { folder: string; requestId: string }>;
 
-// After a request, the run's next tool result means it was answered (allowed or refused); an end means it is gone.
-const ENDS_THE_WAIT = new Set(['message', 'done', 'stopped', 'error']);
+// After a request, the run's tool-start means it was allowed (core/agent.mts emits it only after the approval, and the
+// tool may then run for minutes), its next tool result that it was answered (a refusal), an end that it is gone.
+const ENDS_THE_WAIT = new Set(['tool-start', 'message', 'done', 'stopped', 'error']);
 
 /** The map after `event`; the same map when the event changes nothing (no re-render). */
 export function noteAgentEvent(waiting: WaitingPermissions, event: AgentEvent): WaitingPermissions {

@@ -1032,7 +1032,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       const shown = { requestId, tool: request.tool, category: toolCategory.get(request.tool), arguments: request.arguments };
       pendingPermissions.set(requestId, { resolve, folder, tool: request.tool, runId, request: shown });
       signal.addEventListener('abort', () => { pendingPermissions.delete(requestId); reject(signal.reason); }, { once: true });
-      post({ kind: 'permission-request', ...shown });
+      // `folder`: a page showing another folder says which one waits (Sidebar, state/waiting-permissions.ts).
+      post({ kind: 'permission-request', folder, ...shown });
     });
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
     postModelStatus(model, folder, runId);

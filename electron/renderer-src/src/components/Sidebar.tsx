@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { activateFolder, getGlobalSettings, gitStatus, initProject, listFolders, onIndexEvent, openFolderDialog, type ChatMessage, type FolderListItem, type GitStatus } from '../ipc/bridge';
+import { activateFolder, getGlobalSettings, gitStatus, initProject, listFolders, onAgentEvent, onIndexEvent, openFolderDialog, type ChatMessage, type FolderListItem, type GitStatus } from '../ipc/bridge';
+import { noteAgentEvent, waitingFolders, type WaitingPermissions } from '../state/waiting-permissions';
 import { useRegisterAction } from '../state/ActionRegistry';
 import { KnowledgeSection } from './KnowledgeSection';
 import { Modal } from './settings/Modal';
@@ -68,6 +69,12 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
       }),
     [refreshGit],
   );
+
+  // A permission request asked in a folder that is not on screen: its entry says so (a click opens it, and its chat
+  // shows the request). Answering stays in the chat, never here.
+  const [waiting, setWaiting] = useState<WaitingPermissions>(() => new Map());
+  useEffect(() => onAgentEvent(event => setWaiting(previous => noteAgentEvent(previous, event))), []);
+  const waitingElsewhere = new Set(waitingFolders(waiting, activeFolder));
 
   const activate = useCallback(
     async (folder: string) => {
@@ -248,12 +255,15 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
       <div className="flex-1 overflow-y-auto">
         {folders.map(entry => {
           const isActive = entry.path === activeFolder;
+          const asks = waitingElsewhere.has(entry.path);
           return (
             <button
               key={entry.path}
               data-testid="oa-folder-entry"
               data-path={entry.path}
               data-active={isActive}
+              data-permission-waiting={asks ? 'true' : undefined}
+              title={asks ? `Une autorisation attend ta réponse dans ${entry.name} : clique pour l’ouvrir.` : undefined}
               onClick={() => activate(entry.path)}
               className={
                 'oa-folder-entry block w-full border-l-2 px-3 py-2 text-left text-xs ' +
@@ -266,6 +276,11 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
               <div className="oa-folder-path truncate text-[11px] text-gray-600">
                 {truncatePath(entry.path)} · {formatDate(entry.last_used)}
               </div>
+              {asks && (
+                <div data-testid="oa-folder-permission-waiting" className="mt-0.5 text-[11px] font-medium text-yellow-500">
+                  ⚠ Autorisation en attente
+                </div>
+              )}
             </button>
           );
         })}

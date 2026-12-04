@@ -96,6 +96,8 @@ test('a run waiting on a permission is listed for its folder only, answered from
   const { runId } = await callWorker(env.worker, 'send', { folder: env.project, branchId: 'main', text: 'crée a.txt', testModel: env.testModel });
   await until(() => env.of(runId).some(e => e.kind === 'permission-request'), 'the permission request');
   const request = env.of(runId).find(e => e.kind === 'permission-request');
+  // Leftovers item 4: the event names its folder, so a page showing another folder can say which one waits.
+  assert.equal(request.folder, env.project);
 
   assert.deepEqual(await env.runs(env.other), [], 'another folder has no run');
   const listed = await env.runs(env.project);

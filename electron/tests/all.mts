@@ -137,3 +137,4 @@ import './worker-folder-runs.test.mts';
 import './run-reattach.test.mts';
 import './worker-send-busy.test.mts';
 import './catalogue-view.test.mts';
+import './waiting-permissions.test.mts';

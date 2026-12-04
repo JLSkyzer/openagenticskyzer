@@ -247,6 +247,8 @@ export type AgentEvent = { seq?: number } & (
       event: 'agent';
       runId: string;
       kind: 'permission-request';
+      // The run's folder (worker.mjs, since the catalogue leftovers): optional, older tests post it bare.
+      folder?: string;
       requestId: string;
       tool: string;
       category?: string;

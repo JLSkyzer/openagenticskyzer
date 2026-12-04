@@ -401,13 +401,18 @@ test('closeWhere kills the process', { timeout: 30000 }, async t => {
   const starting = await pidFileIn(t);
   const opening = pool.session(config({ FAKE_MCP_PID_FILE: starting.file, FAKE_MCP_INIT_DELAY_MS: '60000', WHICH: 'lent' }), 30000);
   await until(async () => (await starting.pids()).length === 1, 'the slow server running');
+  // Attached before the close: `opening` rejects while closeWhere is awaited, and a rejection with no handler yet is
+  // reported as the test's failure (seen in the full suite and alone).
+  const refused = assert.rejects(opening, /serveur MCP terminé/);
   await pool.closeWhere(target => (target as typeof removed).env.WHICH === 'lent');
-  await assert.rejects(opening, /serveur MCP terminé/);
+  await refused;
   assert.ok(!isAlive((await starting.pids())[0]));
 
   // Unused for idleMs, a session closes by itself.
   const idle = await pidFileIn(t);
-  const shortLived = await pooled(t, { idleMs: 150 });
+  // The idle timer runs from the process start: 150 ms was shorter than a discovery on a loaded machine (seen once alone:
+  // « alive before its idle time » failed), so the session closed before it could be seen alive.
+  const shortLived = await pooled(t, { idleMs: 1500 });
   await mcpTools([config({ FAKE_MCP_PID_FILE: idle.file })], { pool: shortLived });
   const [idlePid] = await idle.pids();
   assert.ok(isAlive(idlePid), 'alive before its idle time');

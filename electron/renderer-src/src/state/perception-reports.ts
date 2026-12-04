@@ -1,0 +1,42 @@
+// What the conversation shows of perception: the reports saved beside a message (components/PerceptionReports.tsx) and
+// the notice for images that were not seen. Saved values are untrusted: they are read by core/perception-report.mts, the
+// reader the worker and the export use (a pure file, which Vite bundles into the page, as core/context-budget.mts).
+import type { ChatMessage } from '../ipc/bridge';
+// Explicit extensions: the unit tests load this file with Node itself (type stripping).
+import { readReport, type PerceptionReport } from '../../../core/perception-report.mts';
+import { formatDuration } from './turn-status.ts';
+
+export type { PerceptionReport };
+
+/** A report's folded line. */
+export function reportSummary(report: PerceptionReport): string {
+  return report.status === 'ok'
+    ? `Rapport de perception · indicatif · ${report.model.name} · ${formatDuration(report.durationMs)}`
+    : `Perception échouée · ${report.model.name}`;
+}
+
+/** The image a report is about: an attachment's name, or a project file's path (`voir`). */
+export function reportName(report: PerceptionReport): string {
+  return report.source.kind === 'file' ? report.source.path : report.source.name;
+}
+
+/** The reports saved with a message: a user message carries a list (one per image), a `voir` result a single report.
+ * What cannot be read as a report is left out. */
+export function reportsOf(message: ChatMessage): PerceptionReport[] {
+  const saved = message.perception;
+  let values: unknown[] = [];
+  if (message.role === 'user' || (message.role as string) === 'human') values = Array.isArray(saved) ? saved : [];
+  else if (message.role === 'tool') values = [saved];
+  return values.map(readReport).filter(report => report !== null);
+}
+
+export interface PerceptionNotice {
+  text: string;
+  /** The button under the notice, and the settings tab it opens (bridge.ts openSettings). */
+  action: { label: string; tab: 'perception' };
+}
+
+/** The notice of a message whose images went to the chat model unseen; `reason`: the worker's sentence (NOT_READY_TEXT). */
+export function unseenNotice(reason: string): PerceptionNotice {
+  return { text: `Images non vues : ${reason}.`, action: { label: 'Ouvrir Perception', tab: 'perception' } };
+}

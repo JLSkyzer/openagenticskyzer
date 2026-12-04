@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useChat } from '../state/ChatProvider';
 import { lastAssistantIndex } from '../state/editing';
 import { assistantDisplay } from '../state/turn-status';
+import { reportsOf } from '../state/perception-reports';
+import { openSettings } from '../ipc/bridge';
 import { AssistantBubble, ReplyTiming, UserBubble } from './MessageBubble';
 import { ToolMessage } from './ToolMessage';
 import { EmptyState } from './EmptyState';
@@ -23,7 +25,7 @@ export function ChatView() {
     // The error banner is the last thing in the list: without it here, an error raised while the view
     // is already full (a failed compaction, a refused send) appeared below the fold, out of sight. The status line
     // too: a phase that shows it again (Stop during a permission prompt) must not land below the fold.
-  }, [state.messages, state.streamingText, state.streamingReasoning, state.liveToolStarts, state.pendingPermission, state.error, state.phase]);
+  }, [state.messages, state.streamingText, state.streamingReasoning, state.liveToolStarts, state.pendingPermission, state.error, state.phase, state.perceptionNotice]);
 
   // Like ui.notify(): shown briefly, then gone on its own.
   useEffect(() => {
@@ -69,6 +71,7 @@ export function ChatView() {
                   key={index}
                   content={message.content}
                   attachments={message.attachments}
+                  reports={reportsOf(message)}
                   onFork={state.agentRunning || state.compacting ? undefined : () => void forkFrom(index)}
                   onEdit={state.agentRunning || state.compacting ? undefined : () => void editMessage(index)}
                 />
@@ -96,7 +99,7 @@ export function ChatView() {
               );
             }
             if (message.role === 'tool') {
-              return <ToolMessage key={index} tool={message._tool} category={message._category} detail={message._detail} content={message.content} />;
+              return <ToolMessage key={index} tool={message._tool} category={message._category} detail={message._detail} content={message.content} reports={reportsOf(message)} />;
             }
             return null;
           })}
@@ -117,6 +120,19 @@ export function ChatView() {
           )}
           {showTurnStatus && <TurnStatus />}
           <PermissionBanner />
+          {state.perceptionNotice && (
+            <div role="status" data-testid="oa-perception-unseen" className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded border border-yellow-900 bg-yellow-950/30 px-3 py-2 text-xs text-yellow-600">
+              <span data-testid="oa-perception-unseen-text">{state.perceptionNotice.text}</span>
+              <button
+                type="button"
+                data-testid="oa-perception-open-btn"
+                onClick={() => { if (state.perceptionNotice) openSettings(state.perceptionNotice.action.tab); }}
+                className="rounded bg-gray-800 px-2 py-1 text-xs text-gray-300 hover:text-white"
+              >
+                {state.perceptionNotice.action.label}
+              </button>
+            </div>
+          )}
           {state.error && (
             <div data-testid="oa-chat-error" className="mx-4 my-2 rounded border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-400">
               {state.error}

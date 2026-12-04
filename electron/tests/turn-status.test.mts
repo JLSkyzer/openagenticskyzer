@@ -230,3 +230,70 @@ test('the reducer keeps a load’s attempt in the phase it shows', () => {
   const state = chatReducer(started(), agent('r1', 'phase', { phase: 'loading', progress: 5, attempt: 'cpu' }));
   assert.deepEqual(state.phase, { phase: 'loading', progress: 5, attempt: 'cpu' });
 });
+
+test('phaseLabel gives the exact labels of the four perception phases', () => {
+  assert.equal(phaseLabel({ phase: 'perception-preparing' }), 'Préparation de la perception…');
+  assert.equal(phaseLabel({ phase: 'perception-loading' }), 'Chargement de la perception…');
+  assert.equal(phaseLabel({ phase: 'perception-analyzing', index: 2, count: 3 }), 'Analyse de l’image 2 sur 3…');
+  assert.equal(phaseLabel({ phase: 'perception-analyzing', index: 1, count: 1 }), 'Analyse de l’image…');
+  assert.equal(phaseLabel({ phase: 'perception-analyzing' }), 'Analyse de l’image…');
+  assert.equal(phaseLabel({ phase: 'chat-reloading' }), 'Rechargement du modèle de discussion…');
+  assert.equal(phaseLabel({ phase: 'chat-reloading', progress: 0 }), 'Rechargement du modèle de discussion… 0 %');
+  assert.equal(phaseLabel({ phase: 'chat-reloading', progress: 42 }), 'Rechargement du modèle de discussion… 42 %');
+  assert.equal(announcedLabel({ phase: 'chat-reloading', progress: 42 }), 'Rechargement du modèle de discussion… 40 %', 'announced every 10 %, like a load');
+});
+
+test('the reducer keeps the image’s place among those analysed', () => {
+  const state = chatReducer(started(), agent('r1', 'phase', { phase: 'perception-analyzing', index: 2, count: 3 }));
+  assert.deepEqual(state.phase, { phase: 'perception-analyzing', index: 2, count: 3 });
+});
+
+const REPORT = { source: { kind: 'attachment', index: 0, name: 'a.png', sha256: 'aa' }, model: { id: 'm', name: 'M' }, question: 'q', status: 'ok', text: 't', durationMs: 10 };
+
+test('a perception event sets reports on the user message at its index', () => {
+  const before = { ...initialChatState, messages: [{ role: 'user', content: 'avant' }, { role: 'assistant', content: 'ancienne' }] } as ChatState;
+  const running = started(before);
+  const seen = chatReducer(running, agent('r1', 'perception', { index: 2, reports: [REPORT] }));
+  assert.deepEqual(seen.messages[2], { role: 'user', content: 'bonjour', perception: [REPORT] });
+  assert.equal(seen.messages[0], running.messages[0], 'no other message changes');
+  assert.equal(running.messages[2].perception, undefined, 'the earlier state is not modified');
+  // An index that is not a user message, or outside the view, changes nothing.
+  for (const index of [1, 3, -1, 0.5]) assert.equal(chatReducer(running, agent('r1', 'perception', { index, reports: [REPORT] })), running, String(index));
+  // Another run (another folder's turn, a turn Stop superseded) never writes on this view.
+  assert.equal(chatReducer(running, agent('autre', 'perception', { index: 2, reports: [REPORT] })), running);
+  const elsewhere = chatReducer(running, { type: 'folder-loaded', messages: [{ role: 'user', content: 'autre dossier' }] });
+  assert.equal(chatReducer(elsewhere, agent('r1', 'perception', { index: 0, reports: [REPORT] })), elsewhere);
+});
+
+test('perception-unavailable shows the notice with its action', () => {
+  const unavailable = agent('r1', 'perception-unavailable', { reason: 'off', text: 'la perception est désactivée' });
+  const shown = chatReducer(started(), unavailable);
+  assert.deepEqual(shown.perceptionNotice, { text: 'Images non vues : la perception est désactivée.', action: { label: 'Ouvrir Perception', tab: 'perception' } });
+  assert.equal(chatReducer(started(), agent('autre', 'perception-unavailable', { reason: 'off', text: 'x' })).perceptionNotice, null);
+  // It stays once the turn has ended (and over the summary that may follow it); the next send, another conversation
+  // or a cut view drops it.
+  const done = chatReducer(shown, agent('r1', 'done'));
+  assert.deepEqual(done.perceptionNotice, shown.perceptionNotice);
+  const compacted = chatReducer({ ...done, compacting: true, compactionId: 'k' }, agent('k', 'compacted', { messages: [] }));
+  assert.deepEqual(compacted.perceptionNotice, shown.perceptionNotice);
+  assert.equal(chatReducer(done, { type: 'send-started', runId: 'r2', text: 'x' }).perceptionNotice, null);
+  assert.equal(chatReducer(done, { type: 'folder-loaded', messages: [] }).perceptionNotice, null);
+  assert.equal(chatReducer(done, { type: 'branch-switched', id: 'b', messages: [] }).perceptionNotice, null);
+  assert.equal(chatReducer(done, { type: 'branch-created', id: 'b', label: 'B', branches: [], messages: [] }).perceptionNotice, null);
+  assert.equal(chatReducer(done, { type: 'messages-truncated', keep: 0 }).perceptionNotice, null);
+});
+
+test('a run attached again takes its perception-unavailable event back, though its snapshot is later; reports come with the snapshot', () => {
+  const run = {
+    kind: 'send' as const, runId: 'r1', branchId: 'main', startedAt: 1, seq: 9, runStartIndex: 1, streamingText: '', streamingReasoning: '',
+    messages: [{ role: 'user' as const, content: 'regarde', perception: [REPORT] }],
+    liveTools: [], phase: null, stopping: false, pendingPermission: null,
+  };
+  const attached = chatReducer(initialChatState, { type: 'run-attached', run });
+  assert.deepEqual(attached.messages[0].perception, [REPORT]);
+  const replayed = chatReducer(attached, agent('r1', 'perception-unavailable', { seq: 2, reason: 'off', text: 'la perception est désactivée' }));
+  assert.equal(replayed.perceptionNotice?.text, 'Images non vues : la perception est désactivée.');
+  assert.equal(replayed.runSeq, 9);
+  // An older perception event is one the snapshot already holds.
+  assert.equal(chatReducer(attached, agent('r1', 'perception', { seq: 3, index: 0, reports: [] })), attached);
+});

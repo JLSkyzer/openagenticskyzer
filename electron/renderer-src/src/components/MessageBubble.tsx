@@ -2,6 +2,8 @@ import { Markdown } from '../markdown/Markdown';
 import type { Attachment, TurnTiming } from '../ipc/bridge';
 import { attachmentIcon } from '../state/upload';
 import { timingLine } from '../state/turn-status';
+import type { PerceptionReport } from '../state/perception-reports';
+import { PerceptionReports } from './PerceptionReports';
 import { ReasoningBlock } from './ReasoningBlock';
 
 // Styles copied from chat.py::_render_message: user bubble bg-indigo-950/text-purple-200
@@ -10,7 +12,7 @@ import { ReasoningBlock } from './ReasoningBlock';
 //
 // `onFork` is only passed while no agent is running (chat.py hides the whole action row then,
 // rather than greying it out): the ⑂ button is absent, not disabled.
-export function UserBubble({ content, attachments, onFork, onEdit }: { content: string; attachments?: readonly Attachment[]; onFork?: () => void; onEdit?: () => void }) {
+export function UserBubble({ content, attachments, reports, onFork, onEdit }: { content: string; attachments?: readonly Attachment[]; reports?: readonly PerceptionReport[]; onFork?: () => void; onEdit?: () => void }) {
   const images = attachments?.filter(attachment => attachment.content_type === 'image') ?? [];
   const files = attachments?.filter(attachment => attachment.content_type !== 'image') ?? [];
   return (
@@ -48,6 +50,11 @@ export function UserBubble({ content, attachments, onFork, onEdit }: { content: 
       >
         {content}
       </div>
+      {reports && reports.length > 0 && (
+        <div className="flex w-full max-w-xl">
+          <PerceptionReports reports={reports} />
+        </div>
+      )}
       {(onEdit || onFork) && (
         <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           {onEdit && (

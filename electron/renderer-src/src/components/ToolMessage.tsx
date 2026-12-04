@@ -1,4 +1,6 @@
 import { diffLineKinds, type DiffLineKind } from '../state/tool-cards';
+import type { PerceptionReport } from '../state/perception-reports';
+import { PerceptionReports } from './PerceptionReports';
 
 // Badge colors copied from chat.py: WRITE=green, RUN(shell)=blue, READ=orange,
 // SEARCH(network)=violet. category comes from AgentTool.category (workspace.mts etc.).
@@ -32,10 +34,12 @@ interface ToolMessageProps {
   // The call's path, command, query or URL (state/tool-cards.ts), already cut to 120 characters.
   detail?: string;
   content: string;
+  // The report a `voir` result carries, folded under it.
+  reports?: readonly PerceptionReport[];
   pending?: boolean;
 }
 
-export function ToolMessage({ tool, category, detail, content, pending = false }: ToolMessageProps) {
+export function ToolMessage({ tool, category, detail, content, reports, pending = false }: ToolMessageProps) {
   const known = category ? CATEGORY_STYLE[category] : undefined;
   const style = known ?? NEUTRAL_STYLE;
   const isDiff = !pending && looksLikeDiff(content);
@@ -70,6 +74,11 @@ export function ToolMessage({ tool, category, detail, content, pending = false }
           <pre className="whitespace-pre-wrap px-2 font-mono text-[11px] text-gray-300">{content}</pre>
         )}
       </div>
+      {reports && reports.length > 0 && (
+        <div className="flex border-t border-gray-800 bg-[#0f1117] p-1">
+          <PerceptionReports reports={reports} />
+        </div>
+      )}
     </div>
   );
 }

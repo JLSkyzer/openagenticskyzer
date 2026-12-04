@@ -135,6 +135,9 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
   // The last turn events, whatever their run: a re-attach replays those of its run, so an event that reached the page
   // before the snapshot's answer is not lost (the reducer skips, by `seq`, those the snapshot already holds).
   const recentEvents = useRef<AgentEvent[]>([]);
+  // A run's `perception-unavailable`, posted at its start: no snapshot holds it, and the events of a long reply may push
+  // it out of `recentEvents` while the user is in another folder.
+  const unseenImages = useRef(new Map<string, AgentEvent>());
   // Refused messages waiting for their folder (I1).
   const unsent = useRef(new UnsentMessages());
   const [unsentVersion, setUnsentVersion] = useState(0);
@@ -162,6 +165,8 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
         if (cancelled || !run) return;
         dispatch({ type: 'run-attached', run });
         for (const event of recentEvents.current) if (event.runId === run.runId) dispatch({ type: 'agent-event', event });
+        const unseen = unseenImages.current.get(run.runId);
+        if (unseen) dispatch({ type: 'agent-event', event: unseen });
         const early = run.kind === 'compact' ? endedCompactions.current.get(run.runId) : undefined;
         if (early) dispatch({ type: 'agent-event', event: early });
       })
@@ -177,6 +182,7 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
     () =>
       onAgentEvent(event => {
         if (event.kind === 'compacted' || event.kind === 'compact-failed') endedCompactions.current.set(event.runId, event);
+        if (event.kind === 'perception-unavailable') unseenImages.current.set(event.runId, event);
         if (typeof event.seq === 'number') {
           recentEvents.current.push(event);
           if (recentEvents.current.length > RECENT_EVENTS) recentEvents.current.splice(0, recentEvents.current.length - RECENT_EVENTS);

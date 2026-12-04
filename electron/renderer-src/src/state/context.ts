@@ -1,10 +1,17 @@
 // The budget rule and the estimate are the worker's own (core/context-budget.mts): one source, imported as is —
 // Vite bundles the core file into the renderer (verified with a real build), so there is no copy to keep in step.
 import { characters, contextBudget, effectiveWindow, tokensFor } from '../../../core/context-budget.mts';
+// The perception reports too, in the very texts the worker sends (core/attachments.mts, core/request-context.mts).
+import { earlierReport, notSeen, reportFor, wireReport } from '../../../core/perception-report.mts';
+// Explicit `.ts`: the unit tests load this file with Node itself.
+import { lastUserIndex } from './editing.ts';
 
 interface RoleContent {
   role: string;
   content: string;
+  // A user message's files and perception reports, as saved: read defensively.
+  attachments?: unknown;
+  perception?: unknown;
 }
 
 export interface ContextUsage {
@@ -12,16 +19,36 @@ export interface ContextUsage {
   pct: number;
 }
 
-// storage.py::compute_context_pct: user + assistant text, 4 characters per token. Since 2026-10-03 this is also
-// exactly what the next request sends of the earlier turns (core/request-context.mts drops their tool calls and
-// results); the system prompt and the tool schemas, sent on top of it, are not counted here.
-export function estimateTokens(messages: readonly RoleContent[]): number {
+/** What a user message's perception reports add to a request: in the turn in progress, each report in the place of its
+ * image (a failed one as the « not seen » statement); before it, only a report that succeeded, shortened. */
+function reportCharacters(message: RoleContent, current: boolean): number {
+  if (!Array.isArray(message.attachments)) return 0;
   let total = 0;
-  for (const message of messages) {
+  let image = 0;
+  for (const file of message.attachments as ({ content_type?: unknown; name?: unknown } | null)[]) {
+    if (file?.content_type !== 'image') continue;
+    const report = reportFor(message.perception, image++);
+    if (!report) continue;
+    const name = typeof file.name === 'string' ? file.name : '';
+    if (current) total += characters(report.status === 'ok' ? wireReport(report) : notSeen(name, report.text));
+    else if (report.status === 'ok') total += characters(earlierReport(name, report));
+  }
+  return total;
+}
+
+// storage.py::compute_context_pct: user + assistant text, 4 characters per token. Since 2026-10-03 this is also
+// what the next request sends of the earlier turns (core/request-context.mts drops their tool calls and results),
+// their files' name lines aside. The last user message is counted as the turn in progress, its perception reports in
+// full. The system prompt and the tool schemas, sent on top of it, are not counted here.
+export function estimateTokens(messages: readonly RoleContent[]): number {
+  const current = lastUserIndex(messages);
+  let total = 0;
+  messages.forEach((message, index) => {
     if (message.role === 'user' || message.role === 'assistant' || message.role === 'human' || message.role === 'ai') {
       total += characters(message.content);
     }
-  }
+    if (message.role === 'user' || message.role === 'human') total += reportCharacters(message, index === current);
+  });
   return tokensFor(total);
 }
 

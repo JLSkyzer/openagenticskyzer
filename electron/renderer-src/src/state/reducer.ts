@@ -3,6 +3,7 @@ import type { AgentEvent, Attachment, BranchInfo, ChatMessage, FolderRun, TurnTi
 // extension-less imports the way Vite does.
 import { extractArtifact, type Artifact } from './artifacts.ts';
 import { lastAssistantIndex, lastUserIndex } from './editing.ts';
+import { unseenNotice, type PerceptionNotice } from './perception-reports.ts';
 import { callsById, toolCard, toolDetail, withToolCards, type RenderedMessage } from './tool-cards.ts';
 import type { TurnPhase } from './turn-status.ts';
 
@@ -39,6 +40,9 @@ export interface ChatState {
   currentBranchId: string;
   // A short positive message ("Branche 'X' créée.") shown once, like ui.notify(type="positive").
   notice: string | null;
+  // The last message's images went to the chat model unseen (`perception-unavailable`): shown with « Ouvrir
+  // Perception » until the next send, or until another conversation or a cut view takes its place.
+  perceptionNotice: PerceptionNotice | null;
   // A summary of the conversation is being made in the background: `compactionId` is the id its
   // closing event will carry. It rewrites the branch on screen, so branch operations wait for it.
   compacting: boolean;
@@ -86,6 +90,7 @@ export const initialChatState: ChatState = {
   branches: [],
   currentBranchId: 'main',
   notice: null,
+  perceptionNotice: null,
   compacting: false,
   compactionId: null,
   completedTurns: 0,
@@ -205,6 +210,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         reasoningChoices: {},
         error: null,
         notice: `Branche '${action.label}' créée.`,
+        perceptionNotice: null,
       };
 
     case 'branch-switched':
@@ -221,6 +227,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         pendingPermission: null,
         error: null,
         notice: null,
+        perceptionNotice: null,
       };
 
     case 'branch-failed':
@@ -241,7 +248,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     // Like fork and switch, a cut replaces what is on screen: ignored while a run or a summary owns it.
     case 'messages-truncated':
       if (state.agentRunning || state.compacting) return state;
-      return { ...state, messages: state.messages.slice(0, action.keep), truncatedTo: action.keep, reasoningChoices: {}, error: null, notice: null };
+      return { ...state, messages: state.messages.slice(0, action.keep), truncatedTo: action.keep, reasoningChoices: {}, error: null, notice: null, perceptionNotice: null };
 
     case 'send-started': {
       // `keep` (🔄 regenerate) cuts the view before the message is added — in the same step, so a send
@@ -263,6 +270,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         streamingReasoning: '',
         liveToolStarts: {},
         error: null,
+        perceptionNotice: null,
         phase: { phase: 'preparing' },
         turnStartedAt: action.startedAt ?? null,
         stopping: false,
@@ -311,6 +319,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // A stale event from a run that Stop already superseded — ignore it rather than
       // corrupting the view of the (now different) active run.
       if (event.runId !== state.runId) return state;
+      // Before the `seq` check: a run's snapshot (re-attach) does not hold this notice, so the event kept for it is
+      // applied even when the snapshot is later. Applying it twice changes nothing.
+      if (event.kind === 'perception-unavailable') return { ...state, perceptionNotice: unseenNotice(event.text) };
       // Already held by the snapshot this run was re-attached from (or applied): skipped, so nothing is shown twice.
       if (typeof event.seq === 'number') {
         if (event.seq <= state.runSeq) return state;
@@ -321,12 +332,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           return state;
         case 'phase':
           // After Stop, the line says « Arrêt en cours… » whatever the worker was still doing.
-          const phase = { phase: event.phase, ...(event.progress === undefined ? {} : { progress: event.progress }), ...(event.tool === undefined ? {} : { tool: event.tool }), ...(event.attempt === undefined ? {} : { attempt: event.attempt }) };
+          const phase = { phase: event.phase, ...(event.progress === undefined ? {} : { progress: event.progress }), ...(event.tool === undefined ? {} : { tool: event.tool }), ...(event.attempt === undefined ? {} : { attempt: event.attempt }), ...(event.index === undefined ? {} : { index: event.index }), ...(event.count === undefined ? {} : { count: event.count }) };
           if (state.stopping) {
             if (event.phase !== 'stopping') return { ...state, phaseBeforeStop: phase };
             return state;
           }
           return { ...state, phase };
+        // The reports of this run's user message, at its place in the view; read defensively where they are shown.
+        case 'perception':
+          if (state.messages[event.index]?.role !== 'user') return state;
+          return { ...state, messages: state.messages.map((message, index) => (index === event.index ? { ...message, perception: event.reports } : message)) };
         case 'delta':
           return { ...state, streamingText: state.streamingText + event.text };
         case 'thinking':

@@ -9,6 +9,8 @@ import {
   shouldAutoCompact,
   shouldCompact,
 } from '../renderer-src/src/state/context.ts';
+import { characters } from '../core/context-budget.mts';
+import { earlierReport, notSeen, wireReport, type PerceptionReport } from '../core/perception-report.mts';
 
 const msg = (role: string, content: string) => ({ role, content });
 
@@ -30,6 +32,27 @@ test('estimateTokens counts characters like Python len(): an emoji is one charac
 
 test('an assistant turn that only calls a tool (empty content) counts for nothing', () => {
   assert.equal(estimateTokens([msg('assistant', '')]), 0);
+});
+
+test('estimateTokens counts a message’s perception reports as they are sent: whole in the turn in progress, shortened before it', () => {
+  const report = (index: number, status: 'ok' | 'failed', text: string) =>
+    ({ source: { kind: 'attachment', index, name: `${index}.png`, sha256: 's' }, model: { id: 'm', name: 'M' }, question: 'q', status, text, durationMs: 1 });
+  const image = (name: string) => ({ name, content_type: 'image', content: 'data:image/png;base64,AAAA' });
+  const notes = { name: 'n.txt', content_type: 'text', content: 'x'.repeat(8000) };
+  const long = 'r'.repeat(3000);
+  const failed = report(1, 'failed', 'délai dépassé');
+  const message = { role: 'user', content: 'regarde', attachments: [image('a.png'), notes, image('b.png')], perception: [report(0, 'ok', long), failed] };
+  // The turn in progress: each report in full, a failed one as the « not seen » statement.
+  const current = characters(message.content) + characters(wireReport(message.perception[0] as PerceptionReport)) + characters(notSeen('b.png', failed.text));
+  assert.equal(estimateTokens([message]), Math.floor(current / 4));
+  // Earlier: only a report that succeeded stays, shortened.
+  const next = { role: 'user', content: 'et ensuite ?' };
+  const earlier = characters(message.content) + characters(earlierReport('a.png', message.perception[0] as PerceptionReport)) + characters(next.content);
+  assert.equal(estimateTokens([message, next]), Math.floor(earlier / 4));
+  // A damaged saved value counts for nothing and breaks nothing.
+  for (const damaged of [{ attachments: 'x', perception: [report(0, 'ok', long)] }, { attachments: [null, image('a.png')], perception: 'x' }, { attachments: [image('a.png')], perception: [null, {}] }]) {
+    assert.equal(estimateTokens([{ role: 'user', content: 'abcd', ...damaged }]), 1);
+  }
 });
 
 test('contextLimit: the engine window, capped by max_tokens (never raised by it); reserved tokens are deducted', () => {

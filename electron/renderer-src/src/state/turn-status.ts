@@ -17,7 +17,7 @@ export function phaseLabel(phase: TurnPhase): string {
     case 'writing': return 'Écriture…';
     case 'tool': return `Outil : ${phase.tool ?? ''}…`;
     case 'stopping': return 'Arrêt en cours…';
-    // Perception (worker.mjs::runSend): the labels of the plan's Task 15.
+    // Perception (worker.mjs::runSend).
     case 'perception-preparing': return 'Préparation de la perception…';
     case 'perception-loading': return 'Chargement de la perception…';
     case 'perception-analyzing':
@@ -50,10 +50,10 @@ export function formatElapsed(ms: number): string {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${twoDigits(seconds % 60)} s`;
 }
 
-/** What a screen reader is told: the label, with a load's progress in steps of 10 % so a percent-by-percent load is not
- * read out at every percent. The visible label keeps the exact percent. */
+/** What a screen reader is told: the label, with a load's progress (the chat model's reload included) in steps of 10 %
+ * so a percent-by-percent load is not read out at every percent. The visible label keeps the exact percent. */
 export function announcedLabel(phase: TurnPhase): string {
-  if (phase.phase === 'loading' && phase.progress !== undefined) return phaseLabel({ ...phase, progress: Math.floor(phase.progress / 10) * 10 });
+  if ((phase.phase === 'loading' || phase.phase === 'chat-reloading') && phase.progress !== undefined) return phaseLabel({ ...phase, progress: Math.floor(phase.progress / 10) * 10 });
   return phaseLabel(phase);
 }
 

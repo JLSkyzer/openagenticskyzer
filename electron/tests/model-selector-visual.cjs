@@ -14,6 +14,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 const { capturePng } = require('./capture-helper.cjs');
+const { endWorker } = require('./end-worker.cjs');
 
 function flush() {
   return Promise.all([
@@ -48,6 +49,7 @@ app.whenReady().then(async () => {
   const screenshotDir = process.env.OPENAGENT_MODEL_SCREENSHOT_DIR || home;
   let win;
   let worker;
+  let workerStuck = null;
   try {
     worker = new Worker(path.join(__dirname, '..', 'worker.mjs'), { env: { ...process.env, OPENAGENT_HOME: home } });
     const pending = new Map();
@@ -152,10 +154,15 @@ app.whenReady().then(async () => {
     process.stdout.write(`PASS model selector: .gguf library only, banner none/active/introuvable from model-status, button follows, missing model refused (Electron ${process.versions.electron})\n`);
     process.stdout.write(`Screenshots: ${screenshotDir}\n`);
   } finally {
+    // The shutdown op, never terminate(): importing a .gguf with the dialog open starts a native estimate, and
+    // terminate() during it crashes the process (final review Job 4). Before the window goes: the worker's last
+    // messages are still relayed to a live page.
+    workerStuck = await endWorker(worker);
     win?.destroy();
-    worker?.terminate();
     if (!process.env.OPENAGENT_MODEL_SCREENSHOT_DIR) await rm(root, { recursive: true, force: true });
   }
+  // A worker that does not end is a failure even when every assertion passed.
+  if (workerStuck) throw new Error(`the worker did not end within 60 s of the shutdown op (${workerStuck})`);
 }).then(() => flush()).then(() => app.exit(0)).catch(async error => {
   process.stderr.write(`FAIL model selector visual: ${error.stack || error}\n`);
   await flush();

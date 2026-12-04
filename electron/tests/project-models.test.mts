@@ -248,6 +248,11 @@ test('modelStatus: a project model gone with no default model is the one reporte
   assert.equal(status.name, null);
   assert.equal(status.missing, true);
   assert.equal(status.fallback, true);
+  // Final review M7: no default model answers either, so the notice never says one is used.
+  const { PROJECT_MODEL_GONE_NO_DEFAULT } = await import('../core/active-model.mts');
+  assert.equal(status.notice, PROJECT_MODEL_GONE_NO_DEFAULT);
+  assert.doesNotMatch(status.notice!, /par défaut utilisé/);
+  assert.equal(PROJECT_MODEL_GONE_NO_DEFAULT, 'Le modèle de ce projet est introuvable, et aucun modèle par défaut n’est utilisable : aucun message ne peut partir.');
 });
 
 // ---------------------------------------------------------------------------------------------------------------

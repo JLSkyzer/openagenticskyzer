@@ -153,7 +153,7 @@ function ProjectModelGroup({ folder }: { folder: string }) {
       </Group>
       {gone && (
         <span data-testid="oa-project-model-gone" className="mt-1 block text-xs text-yellow-600">
-          Le modèle choisi pour ce projet est introuvable : le modèle par défaut est utilisé. Choisis-en un autre ou garde « Par défaut ».
+          Le modèle choisi pour ce projet est introuvable : le modèle par défaut est utilisé. Choisis-en un autre ou choisis « Par défaut ».
         </span>
       )}
       {status && <span data-testid="oa-project-model-status" className="mt-1 block text-xs text-green-500">{status}</span>}

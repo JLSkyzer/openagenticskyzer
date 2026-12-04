@@ -6,7 +6,8 @@
 // (gguf-library.mts), mcp.json (mcp-config.mts), prompts.json (prompts.mts: read only), trusted-projects.json
 // (project-trust.mts), memory.md (memory-tools.mts, context.mts), learnings.jsonl (context.mts: read only),
 // estimates.v3.json (offload-estimate.mts), redirect.json (data-home.cjs, data-dir.mts), knowledge/ (knowledge-base.mts),
-// tools/ (plugin-loader.mts), cuda-pack/ (cuda-pack.mts), retention-archive/ (cleanup.mts), logs/turns/ (turn-log.mts),
+// tools/ (plugin-loader.mts), models/ (catalogue-service.mts modelsDir), model-downloads.json (model-download.mts),
+// catalogue-installs.json (catalogue-service.mts), project-models.json (project-models.mts), cuda-pack/ (cuda-pack.mts), retention-archive/ (cleanup.mts), logs/turns/ (turn-log.mts),
 // and per project .openagent/ (json-store.mts::metadataDirectory and the same modules, workspace.mts for trash/,
 // semantic-index.mts for index/, conversations.mts for the two history files).
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -32,6 +33,10 @@ export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = 
   { name: 'redirect.json', role: 'Présent seulement dans le dossier par défaut (.openagent du dossier utilisateur), quand le dossier de données a été déplacé (Réglages › Général › Répertoire de données) : il indique où se trouvent désormais les données.' },
   { name: 'knowledge/', role: 'La base de connaissances (knowledge.json), alimentée depuis la section « Base de connaissances » de la barre latérale.' },
   { name: 'tools/', role: 'Vos outils : déposez-y des fichiers .mjs (ou .mts) ; ils sont chargés au tour suivant. Les anciens plugins Python (.py) y sont signalés comme non pris en charge, jamais exécutés.' },
+  { name: 'models/', role: 'Les modèles .gguf téléchargés depuis le catalogue Hugging Face (bouton du modèle › « Trouver un modèle pour ma machine »), quand aucun autre « Dossier des modèles » n’est choisi. Ils peuvent peser plusieurs gigaoctets ; un fichier .part est un téléchargement pas encore fini. Retirer un modèle de la bibliothèque ne supprime pas son fichier.' },
+  { name: 'model-downloads.json', role: 'La file des téléchargements du catalogue : ceux en cours ou interrompus reprennent au démarrage suivant. Ne le modifiez pas à la main.' },
+  { name: 'catalogue-installs.json', role: 'Les téléchargements lancés par « Installer et utiliser » : le modèle est activé à la fin, même si l’app a été redémarrée entre-temps.' },
+  { name: 'project-models.json', role: 'Le modèle choisi pour chaque projet (Réglages › Dossier), quand il diffère du modèle par défaut. Il est gardé ici, jamais dans le projet.' },
   { name: 'cuda-pack/', role: 'Le pack CUDA optionnel, installé et retiré par son installeur (Réglages › Matériel). Ne le modifiez pas à la main.' },
   { name: 'retention-archive/', role: 'Les conversations des projets inutilisés au-delà de la durée de rétention, archivées par date. Elles n’y sont jamais supprimées.' },
   { name: 'logs/turns/', role: 'Le journal des tours : un fichier par jour, gardé 14 jours, pour diagnostiquer un tour lent ou bloqué. Son niveau se règle dans Réglages › Général › « Journal des tours ». Ce n’est pas une sauvegarde : les conversations restent dans chaque projet. Il contient les chemins des dossiers, nom d’utilisateur compris, et les textes des tours : relisez-le avant de le partager.' },

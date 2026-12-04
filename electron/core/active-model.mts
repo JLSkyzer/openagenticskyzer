@@ -13,6 +13,8 @@ export const NO_LOCAL_MODEL = 'Aucun modèle local actif : ajoute ou choisis un 
 export const LOCAL_MODEL_MISSING = 'Modèle local introuvable : il a peut-être été retiré de la bibliothèque. Choisis-en un autre.';
 
 export const PROJECT_MODEL_FALLBACK = 'Le modèle de ce projet est introuvable : modèle par défaut utilisé.';
+/** The same, with no default model to answer instead: every send is refused (final review M7). */
+export const PROJECT_MODEL_GONE_NO_DEFAULT = 'Le modèle de ce projet est introuvable, et aucun modèle par défaut n’est utilisable : aucun message ne peut partir.';
 /** A send or a compaction refused because a run in progress holds the one engine with another load (worker.mjs
  * engineTaken): loading would dispose that engine under the running turn. */
 export const OTHER_PROJECT_MODEL_RUNNING = 'Un autre projet utilise un autre modèle : attends la fin de son tour ou arrête-le.';
@@ -21,7 +23,8 @@ export const OTHER_PROJECT_MODEL_RUNNING = 'Un autre projet utilise un autre mod
 export interface ActiveModel { id: string; name: string; path: string; fallback: boolean }
 /** `placement` is omitted when unknown: the loaded truth once that model is loaded, else the cached estimate. */
 /** `replacing`: added by worker.mjs while the model is reloaded between turns to put more layers on the card. */
-/** `fallback` and `notice` (PROJECT_MODEL_FALLBACK): the project's model is gone and the default one answers. */
+/** `fallback` and `notice` (PROJECT_MODEL_FALLBACK): the project's model is gone and the default one answers; with no
+ * usable default either, the notice is PROJECT_MODEL_GONE_NO_DEFAULT. */
 /** `project`: the model is the one chosen for the folder asked about (model-status with a folder). */
 /** `folder` and `runId` (worker.mjs, on a 'model' event only): the folder and the turn or compaction that posted it. */
 export interface ModelStatus { id: string; name: string | null; missing: boolean; contextWindow: number; loaded: boolean; placement?: Placement; replacing?: boolean; fallback?: true; notice?: string; project?: true; folder?: string; runId?: string }
@@ -97,7 +100,7 @@ export async function modelStatus(settings: SettingsService, library: GgufLibrar
   const placement = !entry ? null : size !== null ? loadedPlacement(entry.path) : await cachedEstimate(cache, entry.path, contextWindow);
   if (placement) status = { ...status, placement };
   if (own) status = { ...status, project: true };
-  if (fallback) status = { ...status, fallback: true, notice: PROJECT_MODEL_FALLBACK };
+  if (fallback) status = { ...status, fallback: true, notice: entry ? PROJECT_MODEL_FALLBACK : PROJECT_MODEL_GONE_NO_DEFAULT };
   return status;
 }
 

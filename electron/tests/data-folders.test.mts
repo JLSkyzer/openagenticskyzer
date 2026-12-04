@@ -83,6 +83,10 @@ test('LISEZMOI.txt is rewritten at each call and names every entry of the data f
   // M-i: the turn log holds the folder paths, user name included — worth a read before it is shared.
   assert.ok(README_TEXT.includes('nom d’utilisateur compris') && README_TEXT.includes('relisez-le avant de le partager'));
   assert.ok(README_TEXT.includes('.mjs'));
+  // Final review T6-M2: what the Hugging Face catalogue and the project models write here is named too.
+  for (const name of ['models/', 'model-downloads.json', 'catalogue-installs.json', 'project-models.json']) {
+    assert.ok(DATA_HOME_ENTRIES.some(entry => entry.name === name), `LISEZMOI.txt names ${name}`);
+  }
 });
 
 test('LISEZMOI.txt carries no personal path', () => {

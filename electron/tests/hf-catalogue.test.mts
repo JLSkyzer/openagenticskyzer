@@ -103,6 +103,23 @@ test('the token goes to the injected host and only to it', async t => {
   assert.equal(hf.hits[1].authorization, undefined);
 });
 
+test('final review T2-M1: a search or a tree redirected to another origin is followed without the token', async t => {
+  const hf = await server(t);
+  hf.setModels([listing()]);
+  hf.setFile('owner/name/m-Q4.gguf', Buffer.from('0123456789'));
+  hf.redirectApi(true);
+  const found = await searchModels({ baseUrl: hf.baseUrl, token: 'tok-test' });
+  assert.deepEqual(found.map(model => model.id), ['owner/name'], 'the redirected listing is read');
+  const variants = await modelVariants('owner/name', { baseUrl: hf.baseUrl, token: 'tok-test' });
+  assert.deepEqual(variants.map(variant => variant.name), ['m-Q4']);
+  // Sequential calls: each is a hit on the first host (answered 307), then one on the other origin.
+  assert.equal(hf.hits.length, 4, 'two calls, each answered by a redirect then the other origin');
+  for (const [index, hit] of hf.hits.entries()) {
+    if (index % 2 === 0) assert.equal(hit.authorization, 'Bearer tok-test', `the first host gets the token: ${hit.path}`);
+    else assert.equal(hit.authorization, undefined, `the other origin never gets it: ${hit.path}`);
+  }
+});
+
 test('modelVariants reads sizes and SHA-256 from the tree, not from the listing', async t => {
   const hf = await server(t);
   const a = Buffer.from('aaaa'), b = Buffer.from('bbbbbb');

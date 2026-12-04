@@ -13,7 +13,8 @@
 //   redirect: 'relative' (Location: /api/resolve-cache/...), 'other-port' (a second server) or 'none' (200 at once);
 //   location: /resolve answers a 307 to exactly this Location (a loop, a refused scheme), whatever `redirect` says;
 //   gate:     the bytes are sent only once this promise settles (a download held at a moment the test chooses).
-// failApi(status) makes /api/* answer that status until failApi(null). `hits` records every request.
+// failApi(status) makes /api/* answer that status until failApi(null). redirectApi(true) answers the listing and the
+// trees with a 307 to the same path on the second server (another origin). `hits` records every request.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -41,6 +42,7 @@ export async function startFakeHf() {
   const files = new Map<string, StoredFile>(); // key: "owner/name/path"
   let models: unknown[] = [];
   let apiStatus: number | null = null;
+  let apiElsewhere = false;
   const hits: FakeHit[] = [];
 
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -83,9 +85,28 @@ export async function startFakeHf() {
 
   const find = (key: string) => files.get(key);
 
-  // The second server: where an 'other-port' redirect lands. Path: /blob/<owner>/<name>/<file>.
+  /** The listing and a repository's tree; false when `path` is neither. */
+  function serveApi(res: ServerResponse, path: string): boolean {
+    if (path === '/api/models') { json(res, 200, models); return true; }
+    const tree = /^\/api\/models\/([^/]+\/[^/]+)\/tree\/main$/.exec(path);
+    if (!tree) return false;
+    const repo = decodeURIComponent(tree[1]);
+    const own = [...files].filter(([key]) => key.startsWith(`${repo}/`));
+    if (own.some(([, f]) => f.options.treeStatus)) { json(res, own.find(([, f]) => f.options.treeStatus)![1].options.treeStatus!, { error: 'restricted' }); return true; }
+    json(res, 200, own.map(([key, f]) => {
+      const name = key.slice(repo.length + 1);
+      const entry: Record<string, unknown> = { type: 'file', oid: sha(new TextEncoder().encode(key)).slice(0, 40), size: f.bytes.length, path: name };
+      if (f.options.lfs !== false) entry.lfs = { oid: f.options.sha256 ?? sha(f.bytes), size: f.bytes.length, pointerSize: 136 };
+      return entry;
+    }));
+    return true;
+  }
+
+  // The second server: where an 'other-port' redirect lands. Path: /blob/<owner>/<name>/<file>, or the same /api/
+  // path when redirectApi(true) sends the listing and the trees there.
   const other: Server = createServer((req, res) => {
     record(req);
+    if ((req.url ?? '').startsWith('/api/') && serveApi(res, new URL(req.url ?? '/', 'http://x').pathname)) return;
     const file = find(decodeURIComponent((req.url ?? '').replace(/^\/blob\//, '').split('?')[0]));
     if (!file) { res.writeHead(404); res.end(); return; }
     serveBytes(req, res, file);
@@ -117,20 +138,12 @@ export async function startFakeHf() {
 
     if (path.startsWith('/api/')) {
       if (apiStatus !== null) { json(res, apiStatus, { error: 'failed on purpose' }); return; }
-      if (path === '/api/models') { json(res, 200, models); return; }
-      const tree = /^\/api\/models\/([^/]+\/[^/]+)\/tree\/main$/.exec(path);
-      if (tree) {
-        const repo = decodeURIComponent(tree[1]);
-        const own = [...files].filter(([key]) => key.startsWith(`${repo}/`));
-        if (own.some(([, f]) => f.options.treeStatus)) { json(res, own.find(([, f]) => f.options.treeStatus)![1].options.treeStatus!, { error: 'restricted' }); return; }
-        json(res, 200, own.map(([key, f]) => {
-          const name = key.slice(repo.length + 1);
-          const entry: Record<string, unknown> = { type: 'file', oid: sha(new TextEncoder().encode(key)).slice(0, 40), size: f.bytes.length, path: name };
-          if (f.options.lfs !== false) entry.lfs = { oid: f.options.sha256 ?? sha(f.bytes), size: f.bytes.length, pointerSize: 136 };
-          return entry;
-        }));
+      if (apiElsewhere && (path === '/api/models' || path.startsWith('/api/models/'))) {
+        res.writeHead(307, { location: `${otherUrl}${req.url}` });
+        res.end();
         return;
       }
+      if (serveApi(res, path)) return;
       // /api/resolve-cache/models/<owner>/<name>/<rev>/<file> — what a relative redirect points at
       const cache = /^\/api\/resolve-cache\/models\/([^/]+\/[^/]+)\/main\/(.+)$/.exec(path);
       if (cache) {
@@ -174,6 +187,7 @@ export async function startFakeHf() {
     setModels(list: unknown[]) { models = list; },
     setFile(path: string, bytes: Uint8Array, options: FakeFileOptions = {}) { files.set(path, { bytes, options, cuts: 0, holds: 0 }); },
     failApi(status: number | null) { apiStatus = status; },
+    redirectApi(on: boolean) { apiElsewhere = on; },
     async close() {
       main.closeAllConnections();
       other.closeAllConnections();

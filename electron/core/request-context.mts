@@ -112,11 +112,87 @@ export function estimateRequestTokens(system: string, tools: readonly ToolSchema
   return tokensFor(total);
 }
 
+/** The loop warning agent.mts appends to a result (core/loop-watch.mts), apart from the output: it must survive a cut. */
+function withoutWarning(content: string): { output: string; warning: string } {
+  const at = content.lastIndexOf('\n\n[Attention : ');
+  if (at < 0 || !content.endsWith(']') || content.indexOf('\n', at + 2) >= 0) return { output: content, warning: '' };
+  return { output: content.slice(0, at), warning: content.slice(at) };
+}
+
+/** The `path` argument of a call, when its arguments are a JSON object holding one. */
+function pathArgument(args: string | undefined): string | null {
+  try { const path = JSON.parse(args ?? '')?.path; return typeof path === 'string' && path ? path : null; } catch { return null; }
+}
+
+/** What stands in for an older result of the turn in progress: its size, and how to see a part of it again. */
+function removedNotice(tool: string, args: string | undefined, content: string): string {
+  const path = pathArgument(args);
+  const again = tool === 'read_file'
+    ? `relis seulement la partie utile : read_file${path ? ` path="${path}"` : ''} avec offset et limit`
+    : 'relance l’outil avec une demande plus ciblée';
+  return `[sortie de ${tool} retirée pour tenir dans le contexte : ${characters(content)} caractères. Pour la revoir, ${again}]${withoutWarning(content).warning}`;
+}
+
+/** A read_file output (`N|text` lines, with or without its `[Lignes X–Y sur N]` header) cut to `room` characters at a
+ * line, with the offset and limit to read on — the offset always past the last line shown (lessons 2026-10-03). Null
+ * when the output is not in that form or not even the notice fits. */
+function cutReadFile(output: string, room: number, path: string | null): string | null {
+  const header = /^\[Lignes (\d+)–(\d+) sur (\d+)\]\n/.exec(output);
+  const lines = (header ? output.slice(header[0].length) : output).split('\n');
+  const numbered = lines.filter(line => /^\d+\|/.test(line));
+  if (!numbered.length) return null;
+  const first = parseInt(numbered[0], 10);
+  const total = header ? Number(header[3]) : parseInt(numbered.at(-1)!, 10);
+  const where = path ? ` path="${path}"` : '';
+  const notice = (last: number, kept: number, partial: boolean) => partial
+    ? `\n[Coupé pour tenir dans le contexte : ligne ${first} affichée en partie, sur ${total}. Suite : read_file${where} offset=${first + 1} limit=1]`
+    : `\n[Coupé pour tenir dans le contexte : lignes ${first}–${last} affichées sur ${total}. Suite : read_file${where} offset=${last + 1} limit=${kept}]`;
+  const head = (last: number) => `[Lignes ${first}–${last} sur ${total}]\n`;
+  // The longest the notice and the header can be: the room left for the lines never depends on how many there are.
+  const reserved = notice(total, total, false).length + head(total).length;
+  let size = 0;
+  let kept = 0;
+  while (kept < numbered.length) {
+    const cost = numbered[kept].length + (kept ? 1 : 0);
+    if (size + cost > room - reserved) break;
+    size += cost;
+    kept++;
+  }
+  if (kept) {
+    const last = first + kept - 1;
+    return `${head(last)}${numbered.slice(0, kept).join('\n')}${notice(last, kept, false)}`;
+  }
+  const partialRoom = room - head(first).length - notice(first, 1, true).length;
+  if (partialRoom < 20) return null;
+  return `${head(first)}${numbered[0].slice(0, partialRoom)}${notice(first, 1, true)}`;
+}
+
+/** Any other output cut to `room` characters: its beginning and, first, its end (an error, an exit code). */
+function cutMiddle(output: string, room: number): string | null {
+  const marker = (removed: number) => `\n[… ${removed} caractères retirés au milieu pour tenir dans le contexte : relance l’outil avec une demande plus ciblée …]\n`;
+  const keep = room - marker(output.length).length;
+  if (keep < 40) return null;
+  const tail = Math.ceil(keep * 0.6);
+  const headSize = keep - tail;
+  return `${output.slice(0, headSize)}${marker(output.length - keep)}${output.slice(output.length - tail)}`;
+}
+
+/** `content` (a result of `tool`) cut to at most `room` characters, its loop warning kept whole. Null when it cannot. */
+function cutResult(tool: string, args: string | undefined, content: string, room: number): string | null {
+  const { output, warning } = withoutWarning(content);
+  const left = room - warning.length;
+  const cut = (tool === 'read_file' ? cutReadFile(output, left, pathArgument(args)) : null) ?? cutMiddle(output, left);
+  return cut === null ? null : cut + warning;
+}
+
 /**
  * `messages` (from requestPlan) fitted into `budgetTokens`, one replacement at a time until the request fits: first
- * the earlier messages holding perception reports take their `plainer` form, the oldest first; then the oldest tool
- * results OF THE TURN IN PROGRESS are replaced by a short notice. Nothing else of the earlier turns is cut here: if
- * the request still does not fit, nothing is sent (CONTEXT_FULL). The input array is not modified.
+ * the earlier messages holding perception reports take their `plainer` form, the oldest first; then the older tool
+ * results OF THE TURN IN PROGRESS are replaced by a notice saying how to read a part again, the oldest first. The
+ * results of the newest calls are never replaced (audit A1: the model asked for the same read again and hit the loop
+ * guard): they are cut to what the budget leaves, with where to go on. A loop warning always stays. Nothing of the
+ * earlier turns is cut here: if the request still does not fit, nothing is sent (CONTEXT_FULL). The input array is
+ * not modified.
  */
 export function fitToBudget(messages: readonly ChatMessage[], options: { system: string; tools: readonly ToolSchema[]; budgetTokens: number; plainer?: ReadonlyMap<number, ChatMessage> }): ChatMessage[] {
   const fitted = messages.slice();
@@ -127,14 +203,40 @@ export function fitToBudget(messages: readonly ChatMessage[], options: { system:
     if (fits()) return fitted;
   }
   const start = Math.max(0, currentTurnStart(fitted));
-  const names = new Map<string, string>();
-  for (const message of fitted.slice(start)) for (const call of message.tool_calls ?? []) names.set(call.id, call.function.name);
+  const calls = new Map<string, { name: string; args: string }>();
+  let newest = start;
   for (let index = start; index < fitted.length; index++) {
+    for (const call of fitted[index].tool_calls ?? []) calls.set(call.id, { name: call.function.name, args: call.function.arguments });
+    if (fitted[index].tool_calls?.length) newest = index;
+  }
+  const results = (from: number, to: number) => {
+    const found: number[] = [];
+    for (let index = from; index < to; index++) if (fitted[index].role === 'tool' && typeof fitted[index].content === 'string') found.push(index);
+    return found;
+  };
+  const callOf = (message: ChatMessage) => calls.get(message.tool_call_id ?? '') ?? { name: 'outil', args: undefined };
+  for (const index of results(start, newest)) {
     const message = fitted[index];
-    if (message.role !== 'tool' || typeof message.content !== 'string') continue;
-    const tool = names.get(message.tool_call_id ?? '') ?? 'outil';
-    fitted[index] = { ...message, content: `[sortie de ${tool} retirée pour tenir dans le contexte : ${characters(message.content)} caractères]` };
+    const { name, args } = callOf(message);
+    fitted[index] = { ...message, content: removedNotice(name, args, message.content as string) };
     if (fits()) return fitted;
+  }
+  // The newest results, the largest first, each cut to what the rest of the request leaves (in characters: the
+  // estimate is 4 per token, rounded down).
+  const allowed = options.budgetTokens * 4 + 3;
+  const total = () => estimateRequestTokens(options.system, options.tools, fitted) * 4;
+  for (const index of results(newest, fitted.length).sort((a, b) => characters(fitted[b].content as string) - characters(fitted[a].content as string))) {
+    const message = fitted[index];
+    const content = message.content as string;
+    const { name, args } = callOf(message);
+    let room = allowed - (total() - characters(content)) - 4;
+    for (let attempt = 0; attempt < 4 && room > 0; attempt++) {
+      const cut = cutResult(name, args, content, Math.min(room, content.length - 1));
+      if (cut === null) break;
+      fitted[index] = { ...message, content: cut };
+      if (fits()) return fitted;
+      room -= (estimateRequestTokens(options.system, options.tools, fitted) - options.budgetTokens) * 4 + 4;
+    }
   }
   throw new Error(CONTEXT_FULL);
 }

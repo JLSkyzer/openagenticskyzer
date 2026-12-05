@@ -71,7 +71,7 @@ test('over budget, the OLDEST tool results of the turn in progress are replaced 
   ];
   const full = estimateRequestTokens('', [], messages);
   const fitted = fitToBudget(messages, { system: '', tools: [], budgetTokens: full - 100 });
-  assert.equal(fitted[4].content, '[sortie de read_file retirée pour tenir dans le contexte : 1000 caractères]');
+  assert.equal(fitted[4].content, '[sortie de read_file retirée pour tenir dans le contexte : 1000 caractères. Pour la revoir, relis seulement la partie utile : read_file avec offset et limit]');
   assert.equal(fitted[6].content, 'b'.repeat(1000), 'the newest result is kept while the budget allows');
   assert.equal(fitted[1].content, 'r'.repeat(400), 'an earlier turn is never cut here');
   assert.equal(messages[4].content, 'a'.repeat(1000), 'the input array is not modified');
@@ -193,7 +193,8 @@ test('plainer is applied before any tool result of the current turn is cut', () 
   assert.equal(first[4].content, 'a'.repeat(1000), 'the tool result is kept while a report can give way');
   const both = fitToBudget(plan.messages, { system: '', tools: [], budgetTokens: full - 250, plainer: plan.plainer });
   assert.equal(both[0].content, '[pièce jointe : p.png]\nq');
-  assert.equal(both[4].content, '[sortie de read_file retirée pour tenir dans le contexte : 1000 caractères]');
+  assert.match(both[4].content as string, /^a+\n\[… \d+ caractères retirés au milieu pour tenir dans le contexte : relance l’outil avec une demande plus ciblée …\]\na+$/, 'the newest result is cut, never removed');
+  assert.ok(estimateRequestTokens('', [], both) <= full - 250);
 });
 
 test('a tool result saved with a report goes out without the field', () => {
@@ -217,4 +218,66 @@ test('reasoning, reasoningMs and timing are never sent: not in the current turn,
   assert.deepEqual(sent.map(message => message.content), ['q1', 'a', 'q2', 'b', 'lu'], 'the contents are unchanged');
   assert.deepEqual(sent[3].tool_calls, stored[3].tool_calls, 'the calls still go out');
   assert.deepEqual(stored, before, 'the saved messages keep them');
+});
+
+// A1 (audit 2026-12-05): a 16 384 window, read_file on a 63 kB file — the newest result was replaced by an empty
+// notice, the model asked for the same read again, and the loop guard refused it.
+const readOutput = (from: number, to: number, total: number, width = 99) => {
+  const lines = Array.from({ length: to - from + 1 }, (_, index) => `${from + index}|${'x'.repeat(width)}`);
+  return from === 1 && to === total ? lines.join('\n') : `[Lignes ${from}–${to} sur ${total}]\n${lines.join('\n')}`;
+};
+
+test('the newest tool result is never removed: it is cut at a line, with the offset and limit to read on', () => {
+  const output = readOutput(1, 490, 640) + '\n[Tronqué : relis avec offset=491]';
+  const messages: any[] = [{ role: 'user', content: 'lis big.txt' }, callMessage('c1', 'read_file', '{"path":"big.txt"}'), result('c1', output)];
+  const budgetTokens = 16384 - 2048 - 6000;
+  const fitted = fitToBudget(messages, { system: 's'.repeat(8000), tools: [], budgetTokens });
+  assert.ok(estimateRequestTokens('s'.repeat(8000), [], fitted) <= budgetTokens, 'the request fits');
+  const cut = fitted[2].content as string;
+  assert.doesNotMatch(cut, /retirée/);
+  assert.match(cut, /^\[Lignes 1–\d+ sur 640\]\n1\|x/);
+  const shownLast = Number(/(\d+)\|x+\n\[Coupé/.exec(cut)![1]);
+  assert.ok(shownLast > 0 && shownLast < 490);
+  assert.match(cut, new RegExp(`lignes 1–${shownLast} affichées sur 640`), 'the notice names the last line shown');
+  assert.ok(cut.endsWith(`read_file path="big.txt" offset=${shownLast + 1} limit=${shownLast}]`), 'the resume offset moves forward, the limit is what fitted');
+  assert.equal(messages[2].content, output, 'the input is not modified');
+});
+
+test('a cut newest result keeps the loop warning at its end', () => {
+  const warning = '[Attention : même appel 3 fois de suite avec les mêmes arguments. Un 4e sera refusé : change d’approche.]';
+  const messages: any[] = [{ role: 'user', content: 'go' }, callMessage('c1', 'read_file', '{"path":"a"}'), result('c1', `${readOutput(1, 300, 300)}\n\n${warning}`)];
+  const fitted = fitToBudget(messages, { system: '', tools: [], budgetTokens: 3000 });
+  assert.ok((fitted[2].content as string).endsWith(`\n\n${warning}`));
+  assert.match(fitted[2].content as string, /\[Coupé pour tenir dans le contexte/);
+});
+
+test('an older result is removed with a notice that says how to read a part again; its loop warning stays', () => {
+  const warning = '[Attention : « a » modifié 4 fois de suite. Relis le fichier entier et corrige tout en une fois.]';
+  const messages: any[] = [
+    { role: 'user', content: 'go' },
+    callMessage('c1', 'read_file', '{"path":"src/a.ts"}'), result('c1', `${'a'.repeat(1000)}\n\n${warning}`),
+    callMessage('c2', 'grep_codebase', '{}'), result('c2', 'b'.repeat(1000)),
+    callMessage('c3', 'list_dir', '{}'), result('c3', 'c'.repeat(100)),
+  ];
+  const full = estimateRequestTokens('', [], messages);
+  const fitted = fitToBudget(messages, { system: '', tools: [], budgetTokens: full - 300 });
+  assert.equal(fitted[2].content, `[sortie de read_file retirée pour tenir dans le contexte : ${1002 + warning.length} caractères. Pour la revoir, relis seulement la partie utile : read_file path="src/a.ts" avec offset et limit]\n\n${warning}`);
+  assert.equal(fitted[4].content, '[sortie de grep_codebase retirée pour tenir dans le contexte : 1000 caractères. Pour la revoir, relance l’outil avec une demande plus ciblée]');
+  assert.equal(fitted[6].content, 'c'.repeat(100));
+});
+
+test('a cut result of another tool keeps its beginning and its end (an error, an exit code)', () => {
+  const output = `debut\n${'m'.repeat(20000)}\nErreur fatale\n[exit code: 2]`;
+  const messages: any[] = [{ role: 'user', content: 'go' }, callMessage('c1', 'run_command', '{"command":"x"}'), result('c1', output)];
+  const fitted = fitToBudget(messages, { system: '', tools: [], budgetTokens: 1500 });
+  const cut = fitted[2].content as string;
+  assert.ok(cut.startsWith('debut\n'));
+  assert.ok(cut.endsWith('Erreur fatale\n[exit code: 2]'));
+  assert.match(cut, /caractères retirés au milieu pour tenir dans le contexte/);
+  assert.ok(estimateRequestTokens('', [], fitted) <= 1500);
+});
+
+test('when not even the cut newest result fits, nothing is sent', () => {
+  const messages: any[] = [{ role: 'user', content: 'go' }, callMessage('c1', 'read_file', '{"path":"a"}'), result('c1', readOutput(1, 300, 300))];
+  assert.throws(() => fitToBudget(messages, { system: 'p'.repeat(4000), tools: [], budgetTokens: 1000 }), { message: CONTEXT_FULL });
 });

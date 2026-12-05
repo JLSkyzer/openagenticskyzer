@@ -135,7 +135,7 @@ test('over budget, the oldest tool result of the turn in progress is replaced; t
   assert.equal(run.events.at(-1).kind, 'done', JSON.stringify(run.events.at(-1)));
   const toolsIn = (body: any) => body.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.content);
   assert.deepEqual(toolsIn(bodies[2]), [output], 'one result fits as is');
-  assert.deepEqual(toolsIn(bodies[3]), [`[sortie de read_file retirée pour tenir dans le contexte : ${output.length} caractères]`, output]);
+  assert.deepEqual(toolsIn(bodies[3]), [`[sortie de read_file retirée pour tenir dans le contexte : ${output.length} caractères. Pour la revoir, relis seulement la partie utile : read_file path="big1.txt" avec offset et limit]`, output]);
   assert.deepEqual((await saved()).filter((m: any) => m.role === 'tool').map((m: any) => m.content), [output, output], 'the saved conversation never changes');
 });
 

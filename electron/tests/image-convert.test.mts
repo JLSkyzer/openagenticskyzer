@@ -431,7 +431,8 @@ test('a clean-up that hangs or fails never holds the forced exit', async () => {
 test('main wires the exit handler, the forced exit and the quit as tested above', () => {
   const source = readFileSync(fileURLToPath(new URL('../main.cjs', import.meta.url)), 'utf8');
   assert.match(source, /const dataHome = resolveMainDataHome\(\);/, 'the data folder is read when the worker starts, as the worker reads it');
-  assert.match(source, /backend\.on\('exit', \(\) => \{\s*void handleWorkerExit\(\{ superseded: Boolean\(backend && backend !== started\), dataHome \}\);/);
+  // C4 (2026-12-05): the exit handler also clears a worker that died on its own and restarts it once (main-worker-death).
+  assert.match(source, /backend\.on\('exit', code => \{[\s\S]*?const cleanUp = handleWorkerExit\(\{ superseded: Boolean\(backend && backend !== started\), dataHome,/);
   assert.match(source, /createLastResort\(\{\s*cleanUp: \(\) => killPerceptionServers\(workerDataHome\)/);
   assert.match(source, /if \(lastResort\.started\(\)\) \{ event\.preventDefault\(\); return; \}/, 'no second quit ends the process normally meanwhile');
   assert.match(source, /closeImageConversions\(\)/, 'a quit leaves no conversion window');

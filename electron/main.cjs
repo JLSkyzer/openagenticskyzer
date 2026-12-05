@@ -217,11 +217,46 @@ async function killPerceptionServers(dataHome, options) {
 
 /** A worker's thread has ended. Unless a newer worker owns what is pending (and the servers recorded since): its pending
  * requests are refused, and the perception servers it left are killed, behind — nothing waits for it. */
-function handleWorkerExit({ superseded, dataHome, options }) {
+function handleWorkerExit({ superseded, dataHome, options, reason = 'Moteur Node arrêté' }) {
   if (superseded) return undefined;
-  for (const item of pending.values()) item.reject(new Error('Moteur Node arrêté'));
+  for (const item of pending.values()) item.reject(new Error(reason));
   pending.clear();
   return killPerceptionServers(dataHome, options);
+}
+
+// The worker's thread ending on its own (an uncaught error, a native crash of the thread): the requests in flight are
+// refused with this, and any later one with WORKER_GONE until a worker runs again.
+const WORKER_DIED = 'Le moteur de l’app s’est arrêté de façon inattendue : cette action n’a pas abouti. Réessaie dans un instant.';
+const WORKER_GONE = 'Le moteur de l’app ne répond plus : redémarre openagent pour continuer.';
+// One restart per app session (never a loop): a worker that dies again stays down, and the page says to restart.
+const workerRestart = { restarted: false };
+
+/**
+ * After the worker's thread died on its own (C4): logs its exit code and cause, tells the page (a 'backend-stopped'
+ * event on the channel of the worker's events), then — once, never while the app quits — starts a new worker, after
+ * the clean-up of the perception servers the dead one left (`cleanUp`). Every dependency is a parameter for tests.
+ */
+async function afterWorkerDeath({ code, error, cleanUp, quitting = appQuitting, state = workerRestart, restart = startBackend, notify = sendToPage, log = line => console.error(line) }) {
+  const cause = error ? (error instanceof Error ? (error.stack || error.message) : String(error)) : 'aucune erreur transmise par le fil';
+  const willRestart = !quitting && !state.restarted;
+  const outcome = quitting ? 'l’app se ferme' : willRestart ? 'relance du moteur' : 'déjà relancé une fois, pas de nouvelle relance';
+  log(`[moteur] le fil du moteur s’est arrêté de lui-même (code ${code}) — ${outcome} : ${cause}`);
+  if (!quitting) {
+    notify({
+      type: 'event', event: 'backend-stopped', restarting: willRestart,
+      message: willRestart
+        ? 'Le moteur de l’app s’est arrêté de façon inattendue : il redémarre. Une action en cours a pu échouer : réessaie-la.'
+        : 'Le moteur de l’app s’est de nouveau arrêté de façon inattendue : redémarre openagent pour continuer.',
+    });
+  }
+  if (!willRestart) return;
+  state.restarted = true;
+  await cleanUp;
+  if (!appQuitting && !backend) restart();
+}
+
+function sendToPage(message) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('backend-message', message);
 }
 
 // The data folder of the running worker (a promise), read when it starts as worker.mjs reads it: a later move of the
@@ -245,9 +280,21 @@ function startBackend() {
     // The window may already be gone while the worker is still shutting down.
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('backend-message', message);
   });
-  backend.on('error', error => { for (const item of pending.values()) item.reject(error); pending.clear(); });
-  backend.on('exit', () => {
-    void handleWorkerExit({ superseded: Boolean(backend && backend !== started), dataHome });
+  // An uncaught error ends the thread: kept for the exit line below, and logged at once.
+  let fatal = null;
+  backend.on('error', error => {
+    fatal = error;
+    console.error(`[moteur] erreur non rattrapée dans le fil du moteur : ${error instanceof Error ? (error.stack || error.message) : error}`);
+    for (const item of pending.values()) item.reject(new Error(WORKER_DIED));
+    pending.clear();
+  });
+  backend.on('exit', code => {
+    // Still the running worker: nobody asked it to stop (stopBackend clears `backend` first) — it died (C4). Gone from
+    // `backend` at once, so no request waits for it until « Délai IPC dépassé ».
+    const unexpected = backend === started;
+    if (unexpected) backend = undefined;
+    const cleanUp = handleWorkerExit({ superseded: Boolean(backend && backend !== started), dataHome, ...(unexpected ? { reason: WORKER_DIED } : {}) });
+    if (unexpected) void afterWorkerDeath({ code, error: fatal, cleanUp });
   });
 }
 
@@ -527,7 +574,7 @@ async function handleBackendRequest(event, request) {
   if (request.op === 'restart-app') return restartApp();
   if (request.op === 'open-turn-logs') return openTurnLogs(startupDataHome, target => shell.openPath(target), () => resolveMainDataHome());
   if (!allowed.has(request.op)) throw new Error('Opération IPC inconnue');
-  if (!backend) throw new Error('Moteur Node indisponible');
+  if (!backend) throw new Error(WORKER_GONE);
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const cap = ipcCapFor(request.op);
   return new Promise((resolve, reject) => {
@@ -624,4 +671,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };
+module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, afterWorkerDeath, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };

@@ -71,6 +71,7 @@ import './worker-hf-token.test.mts';
 import './data-dir.test.mts';
 import './home-paths.test.mts';
 import './worker-data-dir.test.mts';
+import './worker-data-protection.test.mts';
 import './project-analyzer.test.mts';
 import './worker-project-analyzer.test.mts';
 import './worker-project-tool.test.mts';

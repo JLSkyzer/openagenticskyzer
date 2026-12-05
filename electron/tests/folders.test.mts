@@ -192,3 +192,18 @@ test('R1: an unparsable last_used is "unknown": a known date wins the merge, and
   assert.equal(lastUsedTime('2026-10-03T08:00:00.000Z'), Date.UTC(2026, 9, 3, 8));
   assert.equal(lastUsedTime('2026-10-03T08:00:00.000001'), new Date(2026, 9, 3, 8).getTime(), 'a Python date without a zone is local time');
 });
+
+// C2 (audit 2026-12-05): a project used every day without being activated again kept its old last_used, and the
+// retention archived its conversation. A send or a compaction marks it used (touch).
+test('C2: touch() dates a known folder now, whatever spelling names it; an unknown folder is not added', async t => {
+  const { home, a, b } = await fixture(t);
+  await writeFile(join(home, 'folders.json'), JSON.stringify([{ path: await realpath(a), last_used: '2020-01-01T00:00:00.000Z' }]));
+  const { FoldersService } = await import('../core/folders.mts');
+  const service = new FoldersService(home);
+  const before = Date.now();
+  await service.touch(a.split('\\').join('/'));
+  const [entry] = await service.list();
+  assert.ok(Date.parse(entry.last_used) >= before - 1000, entry.last_used);
+  await service.touch(b);
+  assert.deepEqual((await service.list()).map(item => item.name), ['project-a'], 'touch never records a folder');
+});

@@ -497,8 +497,20 @@ function logModelReady(model, contextTokens, loadMs, log, load = null) {
  * is capped at 30 s, a summary is not). Nothing is written unless the model answered AND the branch
  * is still exactly what it was when the summary was requested.
  */
+/** Dates `folder` as used now in the folder history (a send, a compaction): the retention reads that date. In the
+ * background, its failure logged. */
+function touchFolder(folder) {
+  const write = folders.touch(folder).catch(error => console.warn(`[historique des dossiers] date d’utilisation de ${folder} non enregistrée : ${error instanceof Error ? error.message : error}`));
+  folderTouches.add(write);
+  void write.then(() => folderTouches.delete(write));
+  track(write, 'date d’utilisation du projet');
+}
+// The folder-history writes of touchFolder still running: a move of the data home waits for them (folders.json moves).
+const folderTouches = new Set();
+
 async function runCompaction(compactionId, folder, branchId, before, { provider, model }) {
   const post = message => parentPort.postMessage({ type: 'event', event: 'agent', runId: compactionId, ...message });
+  touchFolder(folder);
   let outcome;
   try {
     // max_tokens is a global setting only (core/settings.mts), so the global config is the whole answer here.
@@ -1083,6 +1095,9 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       pendingPermission: waiting ? waiting.request : null,
     };
   };
+  // The project is in use: the retention (core/cleanup.mts) must not take it for abandoned (C2). Never awaited by
+  // the turn; a failure is logged.
+  touchFolder(folder);
   try {
     phase('preparing');
     const globalConfig = await settings.global().catch(() => null);
@@ -1747,7 +1762,7 @@ async function handle(message) {
       migrating = true;
       try {
         // A perception write already past its checks ends first; none starts from here (HOME_WRITE_OPS).
-        if (moving) await Promise.all([...perceptionWrites]);
+        if (moving) await Promise.all([...perceptionWrites, ...folderTouches]);
         // Test seam (workerData.testReplacement, never passed by main.cjs): holds the move, standing for a long copy a
         // send or a compaction can land in.
         if (testReplacement?.migrateDelayMs > 0) await new Promise(resolve => setTimeout(resolve, testReplacement.migrateDelayMs));

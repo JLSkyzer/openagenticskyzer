@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm, lstat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm, lstat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -28,15 +28,20 @@ async function seedFoldersJson(home: string, entries: Array<{ path: string; last
   await writeFile(join(home, 'folders.json'), JSON.stringify(entries, null, 2));
 }
 
+// A seeded history is dated long ago, as one left untouched since its project's last_used: a history written after the
+// retention limit is never archived (C2).
+const LONG_AGO = new Date(Date.now() - 5000 * 24 * 60 * 60 * 1000);
 async function seedConversation(folder: string, content = 'salut') {
   const dir = join(folder, '.openagent');
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'conversations.json'), JSON.stringify({ version: 1, branches: [{ id: 'main', label: 'Principale', messages: [{ role: 'user', content }], created_at: new Date().toISOString() }] }, null, 2));
+  await utimes(join(dir, 'conversations.json'), LONG_AGO, LONG_AGO);
   return readFile(join(dir, 'conversations.json'));
 }
 async function seedPythonHistory(folder: string, content = 'ancien') {
   const file = join(folder, '.openagent', 'chat_history.json');
   await writeFile(file, JSON.stringify([{ role: 'human', content }]));
+  await utimes(file, LONG_AGO, LONG_AGO);
   return readFile(file);
 }
 
@@ -205,4 +210,18 @@ test('cleanupOldFolders leaves the folder history entry itself intact (only the 
   assert.equal(list[0].path, await realpath(old));
   assert.deepEqual(await readFile(join(await expectedArchive(home, old, now), 'conversations.json')), before, 'archived byte for byte');
   await absent(join(old, '.openagent', 'conversations.json'));
+});
+
+// C2 (audit 2026-12-05): last_used only moved on activation, so a project used every day without being re-activated
+// looked expired. A history written after the limit is never archived, whatever last_used says.
+test('C2: a project whose conversations were written after the limit is never archived, even with an old last_used', async t => {
+  const { home, old } = await fixture(t);
+  await seedFoldersJson(home, [{ path: old, last_used: daysAgo(400) }]);
+  const before = await seedConversation(old);
+  await utimes(join(old, '.openagent', 'conversations.json'), new Date(), new Date(Date.now() - 2 * 24 * 60 * 60 * 1000));
+  const { FoldersService } = await import('../core/folders.mts');
+  const { cleanupOldFolders } = await import('../core/cleanup.mts');
+  assert.deepEqual(await cleanupOldFolders(new FoldersService(home), 30, home), { cleaned: 0, failed: 0 });
+  assert.deepEqual(await readFile(join(old, '.openagent', 'conversations.json')), before);
+  await absent(join(home, 'retention-archive'));
 });

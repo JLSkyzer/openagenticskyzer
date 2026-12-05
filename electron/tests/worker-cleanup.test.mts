@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
@@ -34,6 +34,9 @@ test('worker startup ARCHIVES (never deletes) the conversation data of a project
   await writeFile(join(home, 'folders.json'), JSON.stringify([{ path: old, last_used: daysAgo(400) }], null, 2));
   await mkdir(join(old, '.openagent'), { recursive: true });
   await writeFile(join(old, '.openagent', 'conversations.json'), JSON.stringify({ version: 1, branches: [{ id: 'main', label: 'Principale', messages: [{ role: 'user', content: 'vieux message' }], created_at: new Date().toISOString() }] }, null, 2));
+  // Untouched since then: a history written after the retention limit is never archived (C2).
+  const longAgo = new Date(Date.parse(daysAgo(400)));
+  await utimes(join(old, '.openagent', 'conversations.json'), longAgo, longAgo);
   const original = await readFile(join(old, '.openagent', 'conversations.json'));
 
   const worker = new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), {

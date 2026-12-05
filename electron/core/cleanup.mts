@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { metadataDirectory } from './json-store.mts';
@@ -28,12 +28,25 @@ export function archiveDirectory(home: string, canonicalPath: string, date: Date
   return join(home, ARCHIVE_DIR, localDay(date), `${name}-${hash}`);
 }
 
+/** True when one of the history files in `dir` was modified at or after `cutoff`, or its date cannot be read. */
+async function writtenSince(dir: string, cutoff: number): Promise<boolean> {
+  for (const name of HISTORY_FILES) {
+    try {
+      if ((await lstat(join(dir, name))).mtimeMs >= cutoff) return true;
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Archives — never deletes — the conversation history (the Python app's chat_history.json, then conversations.json)
  * of every project whose `last_used` is older than `retentionDays`: the files are MOVED into the data home's
  * retention-archive/ (core/safe-move.mts: rename, or a copy checked byte for byte across drives; never over an
  * existing file). A move that fails leaves the file where it was, is logged, and stops that project's archiving.
- * A `last_used` that is not a date is unknown and never expires. The folder-history entry itself is never touched,
+ * A `last_used` that is not a date is unknown and never expires, and a project whose history was written after the
+ * limit is never archived, whatever its `last_used`. The folder-history entry itself is never touched,
  * and nothing ever empties retention-archive/. `retentionDays <= 0` means "keep forever" (no-op), the setting's `0`.
  * Returns `cleaned`, the projects with at least one file archived, and `failed`, the projects whose archiving
  * stopped on a move that failed — at most one per project, since a failure stops that project.
@@ -49,6 +62,10 @@ export async function cleanupOldFolders(folders: FoldersService, retentionDays: 
     let dir: string;
     try { dir = await metadataDirectory(entry.path); }
     catch { continue; }
+    // A history written after the limit is in use, whatever last_used says (a send or a compaction there without a new
+    // activation, under a version that dated only activations): never archived. A file whose date cannot be read
+    // counts as recent.
+    if (await writtenSince(dir, cutoff)) continue;
     const target = archiveDirectory(home, entry.path, now);
     let moved = 0;
     for (const name of HISTORY_FILES) {

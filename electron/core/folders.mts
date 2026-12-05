@@ -127,6 +127,20 @@ export class FoldersService {
     });
     return { folder: canonical, folders: await this.list() };
   }
+  /** Dates a folder already in the history as used now — a send or a compaction there (the worker), not only its
+   * activation: the retention (core/cleanup.mts) reads this date. A folder not in the history is never added, and
+   * folders.json is then not rewritten. */
+  async touch(folder: string): Promise<void> {
+    const key = folderKey(await canonicalFolderPath(folder));
+    const now = new Date().toISOString();
+    await this.store.update<unknown>(this.path(), [], async current => {
+      const entries = await mergedFrom(current);
+      const entry = entries.find(item => folderKey(item.path) === key);
+      if (!entry) return current;
+      entry.last_used = now;
+      return entries;
+    });
+  }
   /** The canonical path open() would record `folder` under, with the same refusals, writing nothing (the worker uses
    * it after a data-folder move, when folders.json belongs to the new home). */
   async checked(folder: string): Promise<string> {

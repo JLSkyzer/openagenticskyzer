@@ -132,8 +132,14 @@ function markdownReport(report: RenderedReport): string {
 }
 
 // exporter.py::export_markdown, string for string.
+/** The folder's own name, never its full path (which names the user's account): an export is a file meant to be shared.
+ * A drive root keeps its letter (`D:`). */
+function folderName(folder: string): string {
+  return folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder;
+}
+
 export function buildMarkdown(entries: readonly RenderedEntry[], options: { folder: string; model: string; provider: string; date: Date }): string {
-  const lines = [`# Conversation — ${formatDate(options.date)}\n`, `Dossier : \`${options.folder}\`\n`, `Modèle : \`${options.model}\` (${options.provider})\n\n---\n`];
+  const lines = [`# Conversation — ${formatDate(options.date)}\n`, `Dossier : \`${folderName(options.folder)}\`\n`, `Modèle : \`${options.model}\` (${options.provider})\n\n---\n`];
   for (const entry of entries) {
     if (entry.kind === 'user') lines.push(`\n## 👤 Utilisateur\n\n${entry.content}\n`);
     else if (entry.kind === 'assistant') lines.push(`\n## 🤖 Assistant\n\n${entry.content}\n`);

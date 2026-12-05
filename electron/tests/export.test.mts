@@ -88,9 +88,13 @@ test('exportFilename: conversation_YYYYMMDD_HHMMSS.ext, from the given date', ()
 
 test('buildMarkdown: header, then a section per message', () => {
   const entries = renderEntries([{ role: 'user', content: 'Bonjour' }, { role: 'assistant', content: 'Salut !' }], categoryOf);
-  const markdown = buildMarkdown(entries, { folder: 'D:\\proj', model: 'llama3', provider: 'groq', date: new Date(2026, 8, 23, 9, 5) });
+  const markdown = buildMarkdown(entries, { folder: 'C:\\Users\\killian\\code\\proj\\', model: 'llama3', provider: 'groq', date: new Date(2026, 8, 23, 9, 5) });
   assert.match(markdown, /^# Conversation — 2026-09-23 09:05\n/);
-  assert.match(markdown, /Dossier : `D:\\proj`\n/);
+  // C10 (audit 2026-12-05): the folder's name only — its full path names the user's account.
+  assert.match(markdown, /Dossier : `proj`\n/);
+  assert.doesNotMatch(markdown, /Users|killian/);
+  assert.match(buildMarkdown([], { folder: '/home/k/projet', model: 'm', provider: 'p', date: new Date() }), /Dossier : `projet`\n/);
+  assert.match(buildMarkdown([], { folder: 'D:\\', model: 'm', provider: 'p', date: new Date() }), /Dossier : `D:`\n/, 'a drive root keeps its letter');
   assert.match(markdown, /Modèle : `llama3` \(groq\)\n\n---\n/);
   assert.match(markdown, /\n## 👤 Utilisateur\n\nBonjour\n/);
   assert.match(markdown, /\n## 🤖 Assistant\n\nSalut !\n/);
@@ -265,7 +269,7 @@ test('a conversation without reports exports exactly as before', () => {
   const entries = renderEntries(plain.map((message, i) => (noise[i] === undefined ? message : { ...message, perception: noise[i] })), categoryOf);
   assert.deepEqual(entries, renderEntries(plain, categoryOf));
   assert.equal(entries.some(entry => 'perception' in entry), false);
-  assert.equal(markdownOf(entries), '# Conversation — 2026-09-23 09:05\nDossier : `/p`\nModèle : `m` (local)\n\n---\n'
+  assert.equal(markdownOf(entries), '# Conversation — 2026-09-23 09:05\nDossier : `p`\nModèle : `m` (local)\n\n---\n'
     + '\n## 👤 Utilisateur\n\na\n\n> **[READ]** `read_file` —\n> lu\n\n> **[READ]** `voir` —\n> vu\n\n## 🤖 Assistant\n\nb\n');
   assert.ok(htmlOf(entries).endsWith("<hr style='border-color:#222'><div class='user'><div class='role'>Utilisateur</div>a</div>"
     + "<div class='tool'>[READ] <b>read_file</b> — lu</div><div class='tool'>[READ] <b>voir</b> — vu</div>"

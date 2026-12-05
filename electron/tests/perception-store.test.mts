@@ -267,11 +267,15 @@ test('a perception state file of the wrong shape is unreadable, said so, and nev
 
 test('an unreadable perception state gives the reason « unreadable », with a sentence, instead of nothing', async () => {
   const { perceptionReadinessOf } = await import('../core/perception-store.mts');
-  const readiness = await perceptionReadinessOf(async () => { throw new Error('JSON illisible : x. Le fichier est conservé.'); });
+  const failure = new Error('JSON illisible : x. Le fichier est conservé.');
+  const given: unknown[] = [];
+  const readiness = await perceptionReadinessOf(async () => { throw failure; }, error => given.push(error));
   assert.deepEqual(readiness, { ready: false, reason: 'unreadable' });
+  assert.deepEqual(given, [failure], 'the error goes back to the caller, which logs it');
   assert.equal(NOT_READY_TEXT.unreadable, 'l’état de la perception est illisible (un de ses fichiers est corrompu ou inaccessible, et il est laissé tel quel)');
-  const ready = await perceptionReadinessOf(async () => ({ enabled: false, globalModel: '', project: null, runtime: 'installed', installed: [] }));
+  const ready = await perceptionReadinessOf(async () => ({ enabled: false, globalModel: '', project: null, runtime: 'installed', installed: [] }), error => given.push(error));
   assert.deepEqual(ready, { ready: false, reason: 'off' });
+  assert.equal(given.length, 1, 'nothing given back when the state reads');
 });
 
 test('a stored project model this build does not know reads as model-missing, never as the global model', async t => {

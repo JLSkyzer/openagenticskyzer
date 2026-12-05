@@ -177,11 +177,15 @@ export interface ReadinessInputs {
 }
 
 /** perceptionReadiness of what `read` gathers; a `read` that throws (a state file unreadable) is the reason
- * 'unreadable' — said to the user like the others, never a silent skip. A turn's caller logs the error itself. */
-export async function perceptionReadinessOf(read: () => Promise<ReadinessInputs>): Promise<PerceptionReadiness> {
+ * 'unreadable' — said to the user like the others, never a silent skip — and its error is given to `onError`, for the
+ * caller to log (the file's path is in it: it goes to the app log, not to the notice). */
+export async function perceptionReadinessOf(read: () => Promise<ReadinessInputs>, onError: (error: unknown) => void): Promise<PerceptionReadiness> {
   let inputs: ReadinessInputs;
   try { inputs = await read(); }
-  catch { return { ready: false, reason: 'unreadable' }; }
+  catch (error) {
+    onError(error);
+    return { ready: false, reason: 'unreadable' };
+  }
   return perceptionReadiness(inputs);
 }
 

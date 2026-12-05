@@ -5,6 +5,9 @@ import type { ReuseFigures } from './reuse.mts';
 export interface ToolCall {
   id: string; type: 'function'; function: { name: string; arguments: string };
   extra_content?: unknown;
+  // Set by the local engine on the call the output limit cut while its arguments were being written (its `arguments`
+  // are what was written). agent.mts refuses it with TRUNCATED_ARGUMENTS and drops the flag: never stored nor sent.
+  truncated?: true;
 }
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'; content: string | unknown[] | null;

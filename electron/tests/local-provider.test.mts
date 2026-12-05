@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compactSchema, historyFromMessages, responseToMessage, toGgufFunctions } from '../core/local-provider.mts';
+import { CallInProgress, compactSchema, historyFromMessages, responseToMessage, toGgufFunctions } from '../core/local-provider.mts';
 
 // core/local-provider.mts is PURE — it never imports node-llama-cpp itself (that native binding lives in
 // local-engine.mts, loaded on first actual use). Every test here runs against plain fixtures shaped like
@@ -193,4 +193,31 @@ test('a full round trip is stable: a real agent turn (assistant + tool_calls, th
 test('responseToMessage flags a reply cut at maxTokens as truncated — the engine\'s own finish_reason "length"', () => {
   assert.deepEqual(responseToMessage({ response: 'abc', metadata: { stopReason: 'maxTokens' } }, () => 'x'), { role: 'assistant', content: 'abc', truncated: true });
   assert.equal('truncated' in responseToMessage({ response: 'abc', metadata: { stopReason: 'eogToken' } }, () => 'x'), false);
+});
+
+// A2: on maxTokens node-llama-cpp 3.21.1 returns only the finished calls (LlamaChat.js, handleMaxTokensTrigger maps
+// resFunctionCalls, which the call being written is pushed to only once its params are done).
+test('CallInProgress follows the params chunks: the call a cut left out of functionCalls is reported, marked', () => {
+  let n = 0;
+  const calls = new CallInProgress();
+  calls.chunk({ callIndex: 0, functionName: 'read_file', paramsChunk: '{"path":"a"}', done: true });
+  calls.chunk({ callIndex: 1, functionName: 'create_file', paramsChunk: '{"path":"b",', done: false });
+  calls.chunk({ callIndex: 1, functionName: 'create_file', paramsChunk: '"content":"abc', done: false });
+  const response = { response: '', functionCalls: [{ functionName: 'read_file', params: { path: 'a' } }], metadata: { stopReason: 'maxTokens' } };
+  assert.deepEqual(calls.leftOut(1), { name: 'create_file', params: '{"path":"b","content":"abc' });
+  assert.deepEqual(responseToMessage(response, () => `id${++n}`, calls.leftOut(1)), {
+    role: 'assistant', content: '', truncated: true, tool_calls: [
+      { id: 'id1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a"}' } },
+      { id: 'id2', type: 'function', function: { name: 'create_file', arguments: '{"path":"b","content":"abc' }, truncated: true },
+    ],
+  });
+});
+
+test('CallInProgress reports nothing when every call it saw finished, and responseToMessage adds nothing without a cut', () => {
+  const calls = new CallInProgress();
+  assert.equal(calls.leftOut(0), null, 'no chunk: nothing in progress');
+  calls.chunk({ callIndex: 0, functionName: 'read_file', paramsChunk: '{"path":"a"}', done: true });
+  assert.equal(calls.leftOut(1), null);
+  const finished = { response: '', functionCalls: [{ functionName: 'read_file', params: { path: 'a' } }] };
+  assert.deepEqual(responseToMessage(finished, () => 'x', { name: 'list_dir', params: '{' }).tool_calls?.length, 1, 'not cut: the in-progress call is ignored');
 });

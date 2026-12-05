@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import { LlamaChat, JinjaTemplateChatWrapper, InsufficientMemoryError, readGgufFileInfo, GgufInsights, GgmlType, type Llama, type LlamaModel, type LlamaContext, type LlamaContextSequence, type ChatWrapper, type ChatHistoryItem, type ChatModelFunctions, type Token, type Tokenizer } from 'node-llama-cpp';
-import { historyFromMessages, responseToMessage, toGgufFunctions, type GgufFunctions, type GgufHistoryItem } from './local-provider.mts';
+import { CallInProgress, historyFromMessages, responseToMessage, toGgufFunctions, type GgufFunctions, type GgufHistoryItem } from './local-provider.mts';
 import type { ChatMessage, ChatWrapperInfo, CompletionOptions, GenerationStats, LoadStage, ModelArchitecture, ModelProvider, ToolSchema, WindowOptions } from './model-types.mts';
 import { localContextSize, DEFAULT_LOCAL_CONTEXT, type LocalContextSetting } from './context-budget.mts';
 import { runtimeLlama, runtimeGeneration, backendOf } from './llama-runtime.mts';
@@ -843,12 +843,15 @@ async function completeHeld(options: LocalCompletionOptions): Promise<ChatMessag
   const generation = new GenerationMeter();
   const startedAt = performance.now();
   let promptCheckpoint: PromptCheckpointFigures | null = null;
+  const inProgress = new CallInProgress();
   let response: Awaited<ReturnType<LlamaChat['generateResponse']>>;
   try {
     const history = historyFromMessages(options.messages);
     const functions = toGgufFunctions(options.tools ?? []);
     const generate = () => tracked(chat.generateResponse(chatHistoryOf(history), {
       functions: functions as ChatModelFunctions | undefined,
+      // The call being written: a cut leaves it out of functionCalls (local-provider.mts::CallInProgress, audit A2).
+      onFunctionCallParamsChunk: chunk => inProgress.chunk(chunk),
       onResponseChunk: chunk => {
         generation.chunk(chunk.tokens.length);
         deliver(reply.chunk(chunk));
@@ -892,7 +895,7 @@ async function completeHeld(options: LocalCompletionOptions): Promise<ChatMessag
   deliver(reply.end());
   const { reasoning } = reply;
   return {
-    ...responseToMessage(response, mintCallId),
+    ...responseToMessage(response, mintCallId, inProgress.leftOut(response.functionCalls?.length ?? 0)),
     content: reply.text,
     ...(reasoning ? { reasoning, reasoningMs: reply.reasoningMs ?? 0 } : {}),
   };

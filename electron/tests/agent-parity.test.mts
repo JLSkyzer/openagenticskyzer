@@ -171,3 +171,55 @@ test('an agent turn sends the provider cap, never reserved_tokens', async t => {
   await turn(128_000);
   assert.equal(bodies[1].max_tokens, 16_384, 'with a window too: reserved_tokens sizes the request budget, never the output asked for');
 });
+
+// A2 (audit 2026-12-05): the local engine returns only the finished calls when the output limit cuts one; the cut call
+// is now reported, marked (`truncated` on the call), so the model hears TRUNCATED_ARGUMENTS instead of the turn ending.
+/** A provider answering reply N with next(N), recording each request's messages. */
+function fakeProvider(next: (index: number) => any) {
+  const requests: any[][] = [];
+  return {
+    requests,
+    provider: {
+      complete: async (options: any) => { requests.push(structuredClone(options.messages)); return next(requests.length - 1); },
+      contextWindow: async () => 32_768, outputCap: () => undefined,
+    },
+  };
+}
+const toolCall = (id: string, name: string, args: string, cut = false) => ({ id, type: 'function' as const, function: { name, arguments: args }, ...(cut ? { truncated: true } : {}) });
+
+test('in a cut reply, the finished calls before the cut one run; only the cut one is refused, and the turn goes on', async t => {
+  const count = { runs: 0 };
+  const { requests, provider } = fakeProvider(index => index === 0
+    ? { role: 'assistant', content: '', truncated: true, tool_calls: [toolCall('c1', 'step', '{"n":1}'), toolCall('c2', 'step', '{"n":', true)] }
+    : { role: 'assistant', content: 'Fini.' });
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'go' }], instructions: '', tools: [step(count)], settings: auto, confirm: async () => true });
+  assert.equal(count.runs, 1, 'the finished call ran, the cut one did not');
+  assert.deepEqual(result.filter(m => m.role === 'tool').map(m => m.content), ['étape 1', 'Erreur : arguments tronqués par la limite de sortie — découpe le travail en appels plus petits']);
+  assert.equal(requests.length, 2, 'the model was called again');
+  assert.equal(result.at(-1)?.content, 'Fini.');
+  assert.equal(result.some(m => m.tool_calls?.some(call => Object.hasOwn(call, 'truncated'))), false, 'the call flag is never stored');
+  assert.equal(requests[1].some((m: any) => m.tool_calls?.some((call: any) => Object.hasOwn(call, 'truncated'))), false, 'nor sent');
+});
+
+test('a call marked cut is refused even when its arguments happen to parse', async t => {
+  const count = { runs: 0 };
+  const { provider } = fakeProvider(index => index === 0
+    ? { role: 'assistant', content: '', truncated: true, tool_calls: [toolCall('c1', 'step', '{"n":1}', true)] }
+    : { role: 'assistant', content: 'ok' });
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'go' }], instructions: '', tools: [step(count)], settings: auto, confirm: async () => true });
+  assert.equal(count.runs, 0);
+  assert.match(result.find(m => m.role === 'tool')!.content as string, /arguments tronqués/);
+});
+
+test('after 3 cut calls in a row the turn ends on the cut-reply notice; a reply that is not cut resets the count', async t => {
+  const count = { runs: 0 };
+  const cutReply = (id: string) => ({ role: 'assistant', content: 'Je crée le fichier.', truncated: true, tool_calls: [toolCall(id, 'step', '{"n":', true)] });
+  const { requests, provider } = fakeProvider(index => index === 2
+    ? { role: 'assistant', content: '', tool_calls: [toolCall('ok', 'step', '{"n":9}')] }
+    : cutReply(`c${index}`));
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'go' }], instructions: '', tools: [step(count)], settings: auto, confirm: async () => true });
+  assert.equal(requests.length, 6, 'two cuts, a good call (reset), then three cuts');
+  assert.equal(count.runs, 1);
+  assert.deepEqual(result.at(-1), { role: 'assistant', content: `Je crée le fichier.\n\n${TRUNCATED_NOTICE}` }, 'the last reply keeps its text and the notice, without its cut call');
+  assert.equal(result.filter(m => m.role === 'tool').length, 5, 'every call left in the transcript has its result');
+});

@@ -156,14 +156,43 @@ export function historyFromMessages(messages: readonly ChatMessage[]): GgufHisto
   return history;
 }
 
+/** What node-llama-cpp's `onFunctionCallParamsChunk` reports (3.21.1). */
+export interface ParamsChunk { callIndex: number; functionName: string; paramsChunk: string; done: boolean }
+/** A call the output limit cut while its arguments were being written: its name and the arguments written so far. */
+export interface LeftOutCall { name: string; params: string }
+
+/**
+ * The call being written, followed through its params chunks. When the output limit cuts a call, node-llama-cpp
+ * 3.21.1 returns only the finished ones (LlamaChat.js, handleMaxTokensTrigger maps `resFunctionCalls`, which a call
+ * joins only once its params are done): this is the one it left out (audit A2). A cut while the function NAME is being
+ * written reports no chunk, and stays unseen.
+ */
+export class CallInProgress {
+  #index = -1;
+  #name = '';
+  #params = '';
+
+  chunk(chunk: ParamsChunk): void {
+    if (chunk.callIndex !== this.#index) { this.#index = chunk.callIndex; this.#name = chunk.functionName; this.#params = ''; }
+    this.#params += chunk.paramsChunk;
+  }
+
+  /** The call left out of a response holding `finished` calls, or null when the last one it saw is among them. */
+  leftOut(finished: number): LeftOutCall | null {
+    return this.#index >= finished ? { name: this.#name, params: this.#params } : null;
+  }
+}
+
 /** node-llama-cpp's response → our ChatMessage, in the exact shape `ModelProvider.complete()` returns: no
  * `tool_calls` key at all when there are none. `mintId` supplies a fresh, unique id per call (node-llama-cpp
- * does not generate one) — the SAME id then correlates the later 'tool' role message back to this call. */
-export function responseToMessage(response: GgufResponse, mintId: () => string): ChatMessage & { content: string } {
+ * does not generate one) — the SAME id then correlates the later 'tool' role message back to this call. On a cut
+ * reply, `leftOut` (CallInProgress) is added after the finished calls, marked `truncated` for agent.mts. */
+export function responseToMessage(response: GgufResponse, mintId: () => string, leftOut: LeftOutCall | null = null): ChatMessage & { content: string } {
   const tool_calls: ToolCall[] = (response.functionCalls ?? []).map(call => ({
     id: mintId(), type: 'function', function: { name: call.functionName, arguments: JSON.stringify(call.params) },
   }));
   // The engine's own finish_reason "length": the `truncated` flag of model-types.mts::ChatMessage.
   const truncated = response.metadata?.stopReason === 'maxTokens';
+  if (truncated && leftOut) tool_calls.push({ id: mintId(), type: 'function', function: { name: leftOut.name, arguments: leftOut.params }, truncated: true });
   return { role: 'assistant', content: response.response, ...(tool_calls.length ? { tool_calls } : {}), ...(truncated ? { truncated: true } : {}) };
 }

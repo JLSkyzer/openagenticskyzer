@@ -35,6 +35,13 @@ export const DEFAULT_MAX_STEPS = 100;
 export const MAX_STEPS_LIMIT = 150;
 export const TRUNCATED_NOTICE = '[Réponse tronquée : limite de sortie atteinte]';
 export const TRUNCATED_ARGUMENTS = 'arguments tronqués par la limite de sortie — découpe le travail en appels plus petits';
+/** Cut calls in a row after which the turn ends (audit A2): a model that keeps writing too long a call cannot loop. */
+export const MAX_CUTS_IN_A_ROW = 3;
+
+function isJsonObject(text: string): boolean {
+  try { const value: unknown = JSON.parse(text); return typeof value === 'object' && value !== null && !Array.isArray(value); }
+  catch { return false; }
+}
 
 async function approval<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -91,6 +98,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
   // Refuses only the SAME call repeated back to back: counting identical calls over the whole run refused a
   // legitimate git_status before and after every edit. Other circles are warned about (loop-watch.mts).
   const loops = createLoopWatch();
+  let cutsInARow = 0;
   for (let step = 0; step < maxSteps; step++) {
     signal.throwIfAborted();
     emit?.({ type: 'turn', step });
@@ -118,6 +126,21 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
     // The cut is the provider's report: the conversation keeps a visible notice, never the flag itself.
     const { truncated, ...reply } = answer;
     if (truncated) reply.content = reply.content ? `${reply.content}\n\n${TRUNCATED_NOTICE}` : TRUNCATED_NOTICE;
+    // The call the limit cut: marked by the engine, or — a provider that does not mark it — one whose arguments are not
+    // a JSON object in a cut reply. Only it is refused (TRUNCATED_ARGUMENTS); the finished calls before it run.
+    const cut = new Set<string>();
+    if (reply.tool_calls?.length) {
+      reply.tool_calls = reply.tool_calls.map(({ truncated: marked, ...call }) => {
+        if (marked || (truncated && !isJsonObject(call.function.arguments))) cut.add(call.id);
+        return call;
+      });
+    }
+    // Bounded: the third cut call in a row ends the turn on the notice, its calls dropped (none of them runs).
+    cutsInARow = cut.size ? cutsInARow + 1 : 0;
+    if (cutsInARow >= MAX_CUTS_IN_A_ROW) {
+      delete reply.tool_calls;
+      if (!truncated) reply.content = reply.content ? `${reply.content}\n\n${TRUNCATED_NOTICE}` : TRUNCATED_NOTICE;
+    }
     messages.push(reply); emit?.({ type: 'message', message: reply });
     if (!reply.tool_calls?.length) return messages.slice(1);
     for (const call of reply.tool_calls) {
@@ -128,7 +151,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
       let warning: string | undefined;
       try {
         // A call cut by the output limit has incomplete arguments: never executed, whatever the permissions.
-        if (truncated) throw new Error(TRUNCATED_ARGUMENTS);
+        if (cut.has(call.id)) throw new Error(TRUNCATED_ARGUMENTS);
         if (!tool) throw new Error('Outil inconnu : exécution refusée');
         if (executed.has(call.id)) throw new Error('Appel outil dupliqué : exécution refusée');
         executed.add(call.id);

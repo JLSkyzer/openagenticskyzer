@@ -164,3 +164,4 @@ import './settings-save.test.mts';
 import './folder-activation.test.mts';
 import './edit-cancel.test.mts';
 import './bridge-errors.test.mts';
+import './markdown-links.test.mts';

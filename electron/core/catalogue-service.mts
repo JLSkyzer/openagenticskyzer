@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { untilAborted } from './abortable.mts';
 import { HfError, isRepoId, modelVariants, searchModels, type CatalogueModel, type CatalogueSort, type ModelVariant } from './hf-catalogue.mts';
 import { chooseVariant, codeQualityOf, fitOf, recommend, scoreModel, type Fit, type Recommendation, type RecommendationInput } from './model-score.mts';
 import { ModelDownloads, DOWNLOADS_CLOSED, type DownloadJob, type DownloadKind, type ModelDownloadsOptions } from './model-download.mts';
@@ -247,12 +248,19 @@ export class CatalogueService {
   private readonly search: typeof searchModels;
   private readonly fetchVariants: typeof modelVariants;
   private readonly listings = new Map<string, { at: number; view: CatalogueView }>();
+  private readonly closing = new AbortController();
 
   constructor(deps: CatalogueDeps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
     this.search = deps.search ?? searchModels;
     this.fetchVariants = deps.variants ?? modelVariants;
+  }
+
+  /** The app is closing: the requests to Hugging Face in flight are cancelled, the waits on the hardware given up, and
+   * nothing more is asked. */
+  close(): void {
+    this.closing.abort();
   }
 
   /** The recommendation and the listing for this query and sort, in Hugging Face's order. Hugging Face unreachable is
@@ -264,8 +272,9 @@ export class CatalogueService {
     const key = JSON.stringify([query, sort]);
     const kept = this.listings.get(key);
     if (kept && this.now() - kept.at < CATALOGUE_TTL_MS) return kept.view;
+    this.closing.signal.throwIfAborted();
 
-    const signal = AbortSignal.timeout(this.deps.listBudgetMs ?? LIST_BUDGET_MS);
+    const signal = AbortSignal.any([AbortSignal.timeout(this.deps.listBudgetMs ?? LIST_BUDGET_MS), this.closing.signal]);
     const late = new Promise<null>(resolve => { signal.addEventListener('abort', () => resolve(null), { once: true }); });
     const machine = Promise.all([this.deps.hardware(), this.deps.contextSize()]);
     machine.catch(() => {});
@@ -281,7 +290,7 @@ export class CatalogueService {
     // The tool checks start now, all queued (the checker runs them one at a time and keeps each answer), not after
     // the hardware: on a first opening the engine's start can take most of the budget (final review I3).
     const checks = models.map(model => Promise.race([this.deps.toolSupport(model.chatTemplate).catch((): ToolSupport => 'unknown'), late]));
-    const [hardware, contextSize] = await machine;
+    const [hardware, contextSize] = await untilAborted(machine, this.closing.signal);
 
     let complete = true;
     let toolChecksCut = false;
@@ -322,11 +331,13 @@ export class CatalogueService {
    * first pages of the repository were read. */
   async variants(repo: unknown): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true }> {
     const id = checkRepoId(repo);
+    const { signal } = this.closing;
+    signal.throwIfAborted();
     const machine = Promise.all([this.deps.hardware(), this.deps.contextSize()]);
     machine.catch(() => {});
     let truncated = false;
-    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined), onTruncated: () => { truncated = true; } });
-    const [hardware, contextSize] = await machine;
+    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined), signal, onTruncated: () => { truncated = true; } });
+    const [hardware, contextSize] = await untilAborted(machine, signal);
     return {
       variants: variants.map(variant => ({ ...variant, fit: fitOf(variant, hardware, contextSize), hashed: hashed(variant) })),
       chosen: chooseVariant(variants, hardware, contextSize)?.name ?? null,
@@ -338,7 +349,8 @@ export class CatalogueService {
   async variant(repo: unknown, name: unknown): Promise<ModelVariant> {
     const id = checkRepoId(repo);
     if (typeof name !== 'string' || name === '' || name.length > 500) throw new Error(VARIANT_NOT_FOUND);
-    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined) });
+    this.closing.signal.throwIfAborted();
+    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined), signal: this.closing.signal });
     const found = variants.find(variant => variant.name === name);
     if (!found) throw new Error(VARIANT_NOT_FOUND);
     return found;

@@ -2066,6 +2066,7 @@ async function shutdownSteps() {
   for (const run of active.values()) run.controller.abort();
   cancelReplacement();
   estimateJobs.cancelAll();
+  catalogue.close(); // its requests to Hugging Face in flight: nobody waits for their answers any more
   cudaInstall?.controller.abort();
   perceptionInstall?.controller.abort();
   stopEmbeddings();

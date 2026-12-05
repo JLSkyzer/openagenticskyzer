@@ -50,6 +50,7 @@ export async function startFakeHf() {
   let apiStatus: number | null = null;
   let apiElsewhere = false;
   let treePage = Infinity;
+  let apiHeld = false;
   const hits: FakeHit[] = [];
 
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -150,6 +151,7 @@ export async function startFakeHf() {
     const path = url.pathname;
 
     if (path.startsWith('/api/')) {
+      if (apiHeld) return;
       if (apiStatus !== null) { json(res, apiStatus, { error: 'failed on purpose' }); return; }
       if (apiElsewhere && (path === '/api/models' || path.startsWith('/api/models/'))) {
         res.writeHead(307, { location: `${otherUrl}${req.url}` });
@@ -203,6 +205,8 @@ export async function startFakeHf() {
     failApi(status: number | null) { apiStatus = status; },
     redirectApi(on: boolean) { apiElsewhere = on; },
     pageTrees(entries: number) { treePage = entries; },
+    /** /api/* requests are received (see `hits`) and never answered. */
+    holdApi() { apiHeld = true; },
     async close() {
       main.closeAllConnections();
       other.closeAllConnections();

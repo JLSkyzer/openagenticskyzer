@@ -15,7 +15,9 @@ import type { RuntimeState } from './perception-runtime.mts';
 export interface InstalledPerceptionModel { id: string; dir: string; files: { name: string; size: number }[]; installedAt: string }
 export type ProjectPerceptionMode = 'inherit' | 'on' | 'off';
 export interface ProjectPerception { mode: ProjectPerceptionMode; modelId: string | null }
-export type NotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing';
+/** 'unreadable': the state perception depends on could not be read (a state file corrupted or inaccessible, the
+ * global settings unreadable): whether it is on is not known, and the message's images go unseen. */
+export type NotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing' | 'unreadable';
 export type PerceptionReadiness =
   | { ready: true; model: PerceptionModelInfo; installed: InstalledPerceptionModel }
   | { ready: false; reason: NotReadyReason };
@@ -26,6 +28,7 @@ export const NOT_READY_TEXT: Record<NotReadyReason, string> = {
   'outdated-runtime': 'le programme de perception est à mettre à jour',
   'no-model': 'aucun modèle de perception n\'est choisi',
   'model-missing': 'le modèle de perception choisi n\'est pas téléchargé',
+  unreadable: 'l’état de la perception est illisible (un de ses fichiers est corrompu ou inaccessible, et il est laissé tel quel)',
 };
 
 const NOT_A_PERCEPTION_JOB = 'Téléchargement de perception invalide';
@@ -71,8 +74,9 @@ function hasCatalogueFiles(entry: InstalledPerceptionModel): boolean {
 }
 
 const hasId = (value: unknown, id: string) => isObject(value) && value.id === id;
-const entriesOf = (raw: unknown): unknown[] => (Array.isArray(raw) ? raw : []);
-const choicesOf = (raw: unknown): Record<string, unknown> => (isObject(raw) ? { ...raw } : {});
+/** A state file whose JSON reads but is not of its shape is refused like an unreadable one (JsonStore): never taken as
+ * empty, which made the next write replace it — every recorded model, or every project's choice, lost. */
+const unreadableState = (file: string) => new Error(`État de la perception illisible : ${file}. Le fichier est conservé.`);
 
 async function isComplete(entry: InstalledPerceptionModel): Promise<boolean> {
   const checks = entry.files.map(async file => {
@@ -96,10 +100,20 @@ export class PerceptionStore {
     this.projectsFile = join(home, 'project-perception.json');
   }
 
+  private entriesOf(raw: unknown): unknown[] {
+    if (!Array.isArray(raw)) throw unreadableState(this.modelsFile);
+    return raw;
+  }
+
+  private choicesOf(raw: unknown): Record<string, unknown> {
+    if (!isObject(raw)) throw unreadableState(this.projectsFile);
+    return { ...raw };
+  }
+
   /** The recorded models whose files are all there at their recorded size — for a catalogue model, its two files by
    * the catalogue's names. A hidden entry is kept in the file. */
   async installed(): Promise<InstalledPerceptionModel[]> {
-    const entries = entriesOf(await this.store.read<unknown>(this.modelsFile, [])).filter(isEntry).filter(hasCatalogueFiles);
+    const entries = this.entriesOf(await this.store.read<unknown>(this.modelsFile, [])).filter(isEntry).filter(hasCatalogueFiles);
     const complete = await Promise.all(entries.map(isComplete));
     return entries.filter((_, index) => complete[index]);
   }
@@ -114,14 +128,14 @@ export class PerceptionStore {
       installedAt: new Date().toISOString(),
     };
     if (!isEntry(entry)) throw new Error(NOT_A_PERCEPTION_JOB);
-    await this.store.update<unknown>(this.modelsFile, [], current => [...entriesOf(current).filter(other => !hasId(other, id)), entry], { backup: false });
+    await this.store.update<unknown>(this.modelsFile, [], current => [...this.entriesOf(current).filter(other => !hasId(other, id)), entry], { backup: false });
   }
 
   /** Deletes the model's files, then its entry. A file that cannot be deleted throws and the entry stays. */
   async remove(id: string): Promise<void> {
     // Inside the file's write queue: a record() of the same model cannot slip between the removals and the entry's.
     await this.store.update<unknown>(this.modelsFile, [], async current => {
-      const entries = entriesOf(current);
+      const entries = this.entriesOf(current);
       for (const entry of entries.filter(isEntry).filter(other => other.id === id)) {
         for (const file of entry.files) await rm(join(entry.dir, file.name), { force: true, maxRetries: 3 });
       }
@@ -136,7 +150,7 @@ export class PerceptionStore {
     const none: ProjectPerception = { mode: 'inherit', modelId: null };
     if (typeof folder !== 'string' || !isAbsolute(folder)) return none;
     const key = folderKey(await canonicalFolderPath(folder));
-    const saved = choicesOf(await this.store.read<unknown>(this.projectsFile, {}))[key];
+    const saved = this.choicesOf(await this.store.read<unknown>(this.projectsFile, {}))[key];
     if (!isObject(saved)) return none;
     return { mode: isMode(saved.mode) ? saved.mode : 'inherit', modelId: isModelId(saved.modelId) ? saved.modelId : null };
   }
@@ -148,7 +162,7 @@ export class PerceptionStore {
     if (modelId !== null && !isKnownModel(modelId)) throw new Error(UNKNOWN_MODEL);
     const key = folderKey(await canonicalFolderPath(folder));
     await this.store.update<unknown>(this.projectsFile, {}, current => {
-      const choices = choicesOf(current);
+      const choices = this.choicesOf(current);
       if (mode === 'inherit' && modelId === null) delete choices[key];
       else choices[key] = { mode, modelId };
       return choices;
@@ -157,11 +171,22 @@ export class PerceptionStore {
   }
 }
 
-/** Whether a turn may use perception, and with which model: the first thing missing is the one reported. */
-export function perceptionReadiness(p: {
+export interface ReadinessInputs {
   enabled: boolean; globalModel: string; project: ProjectPerception | null; runtime: RuntimeState;
   installed: readonly InstalledPerceptionModel[];
-}): PerceptionReadiness {
+}
+
+/** perceptionReadiness of what `read` gathers; a `read` that throws (a state file unreadable) is the reason
+ * 'unreadable' — said to the user like the others, never a silent skip. A turn's caller logs the error itself. */
+export async function perceptionReadinessOf(read: () => Promise<ReadinessInputs>): Promise<PerceptionReadiness> {
+  let inputs: ReadinessInputs;
+  try { inputs = await read(); }
+  catch { return { ready: false, reason: 'unreadable' }; }
+  return perceptionReadiness(inputs);
+}
+
+/** Whether a turn may use perception, and with which model: the first thing missing is the one reported. */
+export function perceptionReadiness(p: ReadinessInputs): PerceptionReadiness {
   const mode = p.project?.mode ?? 'inherit';
   if (!(mode === 'on' || (mode === 'inherit' && p.enabled))) return { ready: false, reason: 'off' };
   if (p.runtime === 'absent') return { ready: false, reason: 'no-runtime' };

@@ -210,6 +210,7 @@ test('perceptionReadiness: every reason, and ready', () => {
     'outdated-runtime': 'le programme de perception est à mettre à jour',
     'no-model': 'aucun modèle de perception n\'est choisi',
     'model-missing': 'le modèle de perception choisi n\'est pas téléchargé',
+    unreadable: 'l’état de la perception est illisible (un de ses fichiers est corrompu ou inaccessible, et il est laissé tel quel)',
   });
 });
 
@@ -242,6 +243,35 @@ test('settings: a saved perception_model this build does not know reads as none,
   await assert.rejects(settings.saveGlobal({ perception_model: 'modele-retire' }), /Paramètre invalide : perception_model/);
   await writeFile(join(home, 'config.json'), JSON.stringify({ perception_model: 42 }));
   await assert.rejects(settings.global(), /Paramètre historique invalide : perception_model/);
+});
+
+test('a perception state file of the wrong shape is unreadable, said so, and never overwritten', async t => {
+  const { root, home, project, store } = await fixture(t);
+  const models = join(home, 'perception-models.json');
+  const choices = join(home, 'project-perception.json');
+  const unreadable = /^Error: État de la perception illisible : .*perception-models\.json\. Le fichier est conservé\.$/;
+  for (const content of ['{"id":"gemma-4-e4b"}', '{ not json']) {
+    await writeFile(models, content);
+    await assert.rejects(store.installed(), content.startsWith('{ not') ? /JSON illisible/ : unreadable);
+    await assert.rejects(store.record(await downloaded(root)), content.startsWith('{ not') ? /JSON illisible/ : unreadable);
+    await assert.rejects(store.remove('gemma-4-e4b'), content.startsWith('{ not') ? /JSON illisible/ : unreadable);
+    assert.equal(await readFile(models, 'utf8'), content, 'the file is left byte for byte');
+  }
+  for (const content of ['[{"mode":"on"}]', '"on"']) {
+    await writeFile(choices, content);
+    await assert.rejects(store.project(project), /^Error: État de la perception illisible : .*project-perception\.json\. Le fichier est conservé\.$/);
+    await assert.rejects(store.setProject(project, { mode: 'on', modelId: null }), /État de la perception illisible/);
+    assert.equal(await readFile(choices, 'utf8'), content, 'the file is left byte for byte');
+  }
+});
+
+test('an unreadable perception state gives the reason « unreadable », with a sentence, instead of nothing', async () => {
+  const { perceptionReadinessOf } = await import('../core/perception-store.mts');
+  const readiness = await perceptionReadinessOf(async () => { throw new Error('JSON illisible : x. Le fichier est conservé.'); });
+  assert.deepEqual(readiness, { ready: false, reason: 'unreadable' });
+  assert.equal(NOT_READY_TEXT.unreadable, 'l’état de la perception est illisible (un de ses fichiers est corrompu ou inaccessible, et il est laissé tel quel)');
+  const ready = await perceptionReadinessOf(async () => ({ enabled: false, globalModel: '', project: null, runtime: 'installed', installed: [] }));
+  assert.deepEqual(ready, { ready: false, reason: 'off' });
 });
 
 test('a stored project model this build does not know reads as model-missing, never as the global model', async t => {

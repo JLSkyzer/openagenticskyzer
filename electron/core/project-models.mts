@@ -8,9 +8,20 @@ import { JsonStore } from './json-store.mts';
 
 type Choices = Record<string, string>;
 
-/** The stored choices that can be read: string ids under their key; anything else counts for nothing. */
+export const PROJECT_MODELS_UNREADABLE = 'Le fichier des modèles par projet (project-models.json) est illisible : aucun choix de modèle ne peut être enregistré. Le fichier est laissé intact.';
+
+/** The file is there but cannot be read as an object of choices. Its message never holds a path of the profile. */
+export class ProjectModelsUnreadable extends Error {
+  constructor() {
+    super(PROJECT_MODELS_UNREADABLE);
+    this.name = 'ProjectModelsUnreadable';
+  }
+}
+
+/** The stored choices: string ids under their key; any other value of a key counts for nothing. A file that holds
+ * something else than an object is unreadable: writing over it would erase it. */
 function choicesOf(raw: unknown): Choices {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ProjectModelsUnreadable();
   return Object.fromEntries(Object.entries(raw).filter(([, id]) => typeof id === 'string' && id.length > 0)) as Choices;
 }
 
@@ -22,11 +33,18 @@ export class ProjectModels {
     this.file = join(home, 'project-models.json');
   }
 
-  /** The model id chosen for `folder`, or null (« Par défaut »). A relative folder has none: no choice is stored so. */
+  private async choices(): Promise<Choices> {
+    let raw: unknown;
+    try { raw = await this.store.read<unknown>(this.file, {}); } catch { throw new ProjectModelsUnreadable(); }
+    return choicesOf(raw);
+  }
+
+  /** The model id chosen for `folder`, or null (« Par défaut »). A relative folder has none: no choice is stored so.
+   * Throws ProjectModelsUnreadable. */
   async get(folder: string): Promise<string | null> {
     if (typeof folder !== 'string' || !isAbsolute(folder)) return null;
     const key = folderKey(await canonicalFolderPath(folder));
-    return choicesOf(await this.store.read<unknown>(this.file, {}))[key] ?? null;
+    return (await this.choices())[key] ?? null;
   }
 
   /** Chooses `modelId` for `folder`; null or '' goes back to the default model. */
@@ -34,6 +52,7 @@ export class ProjectModels {
     if (typeof folder !== 'string' || !isAbsolute(folder)) throw new Error('Dossier absolu requis');
     if (modelId !== null && typeof modelId !== 'string') throw new Error('Identifiant de modèle invalide');
     const key = folderKey(await canonicalFolderPath(folder));
+    await this.choices(); // an unreadable file refuses the choice, in these words, and is never rewritten
     // No .pre-electron.bak: this file has no older app's content to keep.
     await this.store.update<unknown>(this.file, {}, current => {
       const choices = choicesOf(current);

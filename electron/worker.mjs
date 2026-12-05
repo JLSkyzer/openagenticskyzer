@@ -1419,7 +1419,7 @@ function cancelReplacement() {
 // re-placement event never repeats it.
 function postReplacing(model, replacing, folder) {
   try {
-    const { fallback: _fallback, notice: _notice, ...status } = turnModelStatus(model);
+    const { fallback: _fallback, unreadable: _unreadable, notice: _notice, ...status } = turnModelStatus(model);
     parentPort.postMessage({ type: 'event', event: 'model', ...status, folder, ...(replacing ? { replacing: true } : {}) });
   } catch { /* the page keeps its last status */ }
 }

@@ -137,6 +137,7 @@ import './model-score.test.mts';
 import './model-download.test.mts';
 import './worker-catalogue.test.mts';
 import './project-models.test.mts';
+import './project-models-unreadable.test.mts';
 import './worker-folder-runs.test.mts';
 import './run-reattach.test.mts';
 import './worker-send-busy.test.mts';

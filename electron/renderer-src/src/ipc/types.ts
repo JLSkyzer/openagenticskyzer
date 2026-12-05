@@ -55,6 +55,8 @@ export interface ModelStatus {
   /** The project's model is gone and the default one answers (a turn's 'model' event, or model-status with a folder);
    * `notice` says so. A re-placement event never carries it: a turn says it once. */
   fallback?: true;
+  /** With `fallback`: it is the file of the projects' choices that cannot be read, so no choice can be saved either. */
+  unreadable?: true;
   notice?: string;
   /** model-status with a folder: the model is the one chosen for that project. */
   project?: true;

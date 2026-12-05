@@ -117,14 +117,15 @@ export function ModelButton({ activeFolder }: { activeFolder: string | null }) {
               {badge.text}
             </button>
           )}
-          {/* The project's own model is gone: the default one answers, and the user is told how to choose again. */}
+          {/* The project's own model is gone: the default one answers, and the user is told how to choose again. With
+              the file of the choices unreadable, no choice can be made: the notice alone. */}
           {status?.fallback && (
             <span
               data-testid="oa-model-fallback"
-              title={`${status.notice ?? ''} Choisis-en un autre dans Réglages › Dossier.`}
+              title={status.unreadable ? status.notice : `${status.notice ?? ''} Choisis-en un autre dans Réglages › Dossier.`}
               className="text-yellow-600"
             >
-              ⚠ modèle du projet introuvable
+              {status.unreadable ? '⚠ modèles par projet illisibles' : '⚠ modèle du projet introuvable'}
             </span>
           )}
           {/* Between turns, a model on the processor or with fewer layers is reloaded when the card has room again

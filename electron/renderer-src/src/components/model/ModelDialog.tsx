@@ -290,7 +290,7 @@ export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void;
       )}
       {status?.fallback && (
         <div data-testid="oa-model-fallback-note" className="-mt-2 mb-4 px-3 text-xs text-yellow-600">
-          {status.notice} Choisis-en un autre dans Réglages › Dossier, ou reviens sur « Par défaut ».
+          {status.notice}{status.unreadable ? '' : ' Choisis-en un autre dans Réglages › Dossier, ou reviens sur « Par défaut ».'}
         </div>
       )}
 

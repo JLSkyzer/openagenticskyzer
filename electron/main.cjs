@@ -297,6 +297,8 @@ async function stopWorker(worker, capMs = QUIT_CAP_MS, silentMs = QUIT_SILENT_MS
       return;
     }
     if (message?.id !== id) return;
+    // A step of the shutdown that failed: said in the log (C11), the stop still waits for the thread to end.
+    if (!message.ok) console.error(`[quit] le moteur a signalé une erreur pendant son arrêt : ${message.error ?? 'erreur inconnue'}`);
     const steps = message.ok ? message.result?.steps : null;
     if (steps) console.info(`[quit] moteur arrêté en ${steps.total} ms (serveurs ${steps.servers} ms, travail en cours ${steps.work} ms, modèle libéré ${steps.dispose} ms)`);
   };

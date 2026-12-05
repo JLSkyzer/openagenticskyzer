@@ -150,6 +150,20 @@ test('stopWorker on a real worker: it answers, then its thread ends by itself; o
   assert.equal(await stopWorker(worker, 100), 'exited', 'a worker already gone is not waited for');
 });
 
+// C11 (audit 2026-12-05): the worker's shutdown answers an error when a step fails; main never wrote it anywhere.
+test('C11: an error the worker answers to the shutdown is logged by main, and the stop still waits for its thread', async t => {
+  const worker = new FakeWorker(false);
+  worker.postMessage = (message: any) => {
+    worker.calls.push(`post:${message.op}`);
+    setImmediate(() => { worker.emit('message', { id: message.id, ok: false, error: 'arrêt des serveurs impossible : EPERM' }); worker.emit('exit', 1); });
+  };
+  const errors: string[] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+  assert.equal(await stopWorker(worker as any, 1000), 'exited');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^\[quit\] .*arrêt des serveurs impossible : EPERM/);
+});
+
 test('stopWorker tolerates no worker at all', async () => {
   assert.equal(await stopWorker(undefined as any, 100), 'exited');
 });

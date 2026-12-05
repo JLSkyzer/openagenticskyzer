@@ -31,5 +31,19 @@ openagent — à ne pas oublier (noté le 2026-12-04)
    - Pendant l'installation, rien n'indique « en cours » tant que la liste des fichiers du dépôt se lit.
    - Le câblage React de ces écrans n'a pas de test automatique en dehors des tests de fenêtre.
 
+6. Perception (lot 1, images, livré le 2026-12-05)
+   - Qualité : sur une capture d'écran entière, ni Qwen3.5 4B ni Gemma 4 E4B n'ont vu le bouton dupliqué de la capture
+     d'essai ; à l'essai du 2026-12-04, Qwen l'a vu sur une image zoomée. Piste à étudier : laisser « voir » recadrer ou
+     zoomer une zone, ou découper les grandes captures.
+   - Modèles de vision de plus grande puissance : fiches présentes (fort, très fort), jamais essayés.
+   - Audio puis vidéo.
+   - llama-server b12988 annonce « --no-webui » comme déprécié au profit de « --no-ui » : à changer à la prochaine
+     version épinglée de llama.cpp.
+   - Beaucoup d'images dans un même tour peuvent dépasser un contexte de 16 000 jetons (CONTEXT_FULL).
+   - Retirer un modèle pendant que son téléchargement se termine peut le faire revenir.
+   - L'installation du programme n'est pas refusée pendant un tour ; après un déplacement des données, l'état de la
+     perception lit encore l'ancien dossier.
+   - Autres mineurs : voir le bilan du lot dans tasks/todo.md.
+
 5. À vérifier chez soi
    - Un vrai téléchargement depuis le catalogue (jamais essayé sur le vrai réseau).

@@ -3779,3 +3779,30 @@ Conception `docs/superpowers/specs/2026-11-09-huggingface-catalogue-design.md`, 
 **Vérifications.** Suite complète 1356/1356 et `renderer:build` à 0ed9dc0 (commits suivants : documentation seule). Tests de fenêtre, une fois chacun : `catalogue`, `localmodel`, `sidebar`, `permission`, `datadir`, `theme` — PASS. `package:win` non relancé après ces correctifs.
 
 **Restes.** Annulation d'un thème : course possible quand deux enregistrements finissent différemment. `activate_folder` et l'estimation peuvent encore écrire pendant un déplacement long. Mineurs de la relecture catalogue (m-2 à m-5) et outils (M-2 à M-6). Audit des 34 outils : tous présents ; D5 (schémas MCP `anyOf`/objet libre) et D6 (détection de boucle plus faible) non corrigés ; les propositions de nouveaux outils attendent ta décision.
+
+## Bilan du lot — perception, lot 1 : les images (2026-12-04 → 2026-12-05)
+
+Conception `docs/superpowers/specs/2026-12-04-perception-images-design.md`, plan `docs/superpowers/plans/2026-12-04-perception-images.md`.
+
+**Ce que l'utilisateur obtient.** Réglages › Perception : installation de llama.cpp b12988 (`llama-server`) sur un clic, cinq modèles de vision classés par puissance avec taille et mémoire estimées, interrupteur global et choix par projet. Une image jointe est analysée avant la réponse ; le modèle de discussion peut aussi appeler l'outil `voir`. Le rapport est gardé dans la conversation, présenté comme indicatif et comme donnée (jamais une instruction), et réutilisé à la régénération. Sur une carte trop petite pour les deux, le modèle de discussion est déchargé puis rechargé.
+
+**Vérifications.** Suite complète 1588/1588 et `renderer:build` à 494ce26. Tests de fenêtre, une fois chacun à 494ce26 : `preload`, `attach`, `settings`, `settings-tabs`, `sidebar` PASS ; `perception` a expiré sans sortie (son `main()` n'était jamais appelé sous Electron), corrigé puis relancé une fois avec l'accord de l'utilisateur : PASS. `package:win` et `test:package` réussis ; `image-convert.cjs` et les modules de perception sont dans `app.asar`. Constat antérieur au lot : le paquet embarque aussi des restes d'une compilation locale de llama.cpp du 2026-10-27 (`node-llama-cpp/llama/localBuilds` et `llama.cpp/`), à exclure avant toute publication.
+
+**Essai réel** (RTX 4060 8 Go, Vulkan, 265 s ; pilote sans fenêtre qui lance le vrai worker ; programme et modèles servis en local depuis des fichiers déjà présents) — tous les contrôles passés : installation, téléchargements vérifiés dont une reprise après coupure, régime `exclusive`, `voir` appelé par le modèle de discussion (Qwen3.5 4B), régénération sans nouveau serveur, Stop pendant le chargement (193 ms) sans processus restant, écoute sur 127.0.0.1 seulement, `-np 1` et `--no-webui` acceptés, pas d'interface web, clé absente de la ligne de commande et des sorties, `/health` public mais `/v1/models` refusé sans clé (401), aucun `llama-server` ni enregistrement après la fermeture.
+
+| Mesuré (une fois) | Qwen3.5 4B (léger) | Gemma 4 E4B (moyen) |
+|---|---|---|
+| Chargement du serveur | 9,5 s (6,1 s la 2e fois) | 26,4 s |
+| Analyse d'une image | 6,1 s (3,0 s via `voir`) | 7,3 s |
+| Rechargement du modèle de discussion | 12,9 s (15,0 s) | 9,7 s |
+| Mémoire carte, écart au repos (carte entière, relevé 1 s) | ≈ 4,7 Gio (estimé 4,3) | ≈ 5,3 Gio (estimé 6,0) |
+
+**Qualité constatée.** Sur la capture d'essai qui porte un bouton « Rechercher » dupliqué, aucun des deux modèles ne l'a signalé en regardant l'image entière. Le rapport reste indicatif ; pistes dans `tasks/plus-tard.txt`.
+
+**Non vérifié.** Téléchargement réel depuis GitHub et Hugging Face (remplacés par un serveur local) ; parcours à la main dans l'application de développement ; captures `a-original` et `c-ligne-decalee` dans l'application ; modèles « fort » et « très fort » ; conflit de port.
+
+**Écarts de méthode.** `tests/quit.test.mts` (charge un modèle) lancé deux fois sans le verrou par un implémenteur ; l'agent de la vague finale a utilisé `git stash` sur des fichiers isolés (modifications de l'utilisateur vérifiées intactes, pile vide).
+
+**Choix faits sans l'utilisateur** (et coût d'une erreur). Pas de relecture du plan avant exécution (des commits à annuler). Travail commencé seulement après la fin de la suite en cours. Règle R1 : rien dans un tour ne prend le verrou partagé du moteur pendant que la perception en tient l'exclusivité (sinon tour bloqué). Modèle de perception enregistré mais inconnu lu comme « aucun » (quelques lignes). Fichiers de perception décrits dans le LISEZMOI. 4e paramètre `analyzeAll(…, reused?)` (signature). Export d'un résultat `voir` : citation neutralisée au lieu du contenu brut (quelques lignes). Un enregistrement par `llama-server` dans `perception/servers/` au lieu du `server.json` unique du plan (un correctif). Image convertie en PNG si elle tient, sinon JPEG 0,92 sur fond blanc (grandes photos légèrement dégradées). Taille affichée « environ 37 Mio » au lieu de « 36,8 Mo » (une chaîne). Paramètres facultatifs ajoutés à `modelCard` et `removePerceptionModel`. Revue finale et correctifs placés avant les lancements lourds (un échec tardif coûte un correctif). Vague finale étendue aux chemins utilisateur retirés du rapport enregistré et au coût de relecture visible après un rechargement. Signature Opus conservée sur un commit (attribution). Essai réel fait par un pilote sans fenêtre avec des fichiers servis en local au lieu d'un essai à la main avec téléchargements réels (ces deux points restent à vérifier).
+
+**Laissé pour plus tard.** Voir `tasks/plus-tard.txt`, point 6. Autres mineurs relevés par les revues : appels concurrents sur une même session non protégés ; `voir` en attente de permission garde le moteur et bloque les générations d'un autre dossier ; décodage et hachage de toutes les images à chaque `voir` ; pas de plafond en pixels à la conversion WebP ; export Markdown qui laisse les URL nues cliquables et les caractères invisibles dans les noms ; un outil `voir` étranger peut forger un rapport quand la perception n'est pas prête.

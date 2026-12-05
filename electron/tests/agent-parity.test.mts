@@ -223,3 +223,14 @@ test('after 3 cut calls in a row the turn ends on the cut-reply notice; a reply 
   assert.deepEqual(result.at(-1), { role: 'assistant', content: `Je crée le fichier.\n\n${TRUNCATED_NOTICE}` }, 'the last reply keeps its text and the notice, without its cut call');
   assert.equal(result.filter(m => m.role === 'tool').length, 5, 'every call left in the transcript has its result');
 });
+
+test('cut calls alternating with good ones still end the turn: 6 cuts in a turn at most (review I1)', async t => {
+  const count = { runs: 0 };
+  const { requests, provider } = fakeProvider(index => index % 2
+    ? { role: 'assistant', content: '', tool_calls: [toolCall(`ok${index}`, 'step', `{"n":${index}}`)] }
+    : { role: 'assistant', content: 'Je crée le fichier.', truncated: true, tool_calls: [toolCall(`c${index}`, 'step', '{"n":', true)] });
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'go' }], instructions: '', tools: [step(count)], settings: auto, confirm: async () => true });
+  assert.equal(requests.length, 11, 'six cuts with a good call between each, the sixth ends the turn');
+  assert.equal(count.runs, 5);
+  assert.deepEqual(result.at(-1), { role: 'assistant', content: `Je crée le fichier.\n\n${TRUNCATED_NOTICE}` });
+});

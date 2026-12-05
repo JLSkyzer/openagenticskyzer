@@ -112,6 +112,11 @@ export function estimateRequestTokens(system: string, tools: readonly ToolSchema
   return tokensFor(total);
 }
 
+/** `end` moved back one unit when it would leave a high surrogate without its pair (review M5). */
+const pairEnd = (text: string, end: number) => (end > 0 && end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]) ? end - 1 : end);
+/** `start` moved on one unit when it would begin on a low surrogate. */
+const pairStart = (text: string, start: number) => (start > 0 && start < text.length && /[\uDC00-\uDFFF]/.test(text[start]) ? start + 1 : start);
+
 /** The loop warning agent.mts appends to a result (core/loop-watch.mts), apart from the output: it must survive a cut. */
 function withoutWarning(content: string): { output: string; warning: string } {
   const at = content.lastIndexOf('\n\n[Attention : ');
@@ -144,8 +149,10 @@ function cutReadFile(output: string, room: number, path: string | null): string 
   const first = parseInt(numbered[0], 10);
   const total = header ? Number(header[3]) : parseInt(numbered.at(-1)!, 10);
   const where = path ? ` path="${path}"` : '';
+  // A line shown in part cannot be read further with read_file (review M4): the rest is reached by a search, and the
+  // file goes on at the next line.
   const notice = (last: number, kept: number, partial: boolean) => partial
-    ? `\n[Coupé pour tenir dans le contexte : ligne ${first} affichée en partie, sur ${total}. Suite : read_file${where} offset=${first + 1} limit=1]`
+    ? `\n[Coupé pour tenir dans le contexte : ligne ${first} affichée en partie. Pour le reste de cette ligne, cherche ce qu’il te faut avec grep_codebase ou run_command${first < total ? ` ; la suite du fichier : read_file${where} offset=${first + 1}` : ''}]`
     : `\n[Coupé pour tenir dans le contexte : lignes ${first}–${last} affichées sur ${total}. Suite : read_file${where} offset=${last + 1} limit=${kept}]`;
   const head = (last: number) => `[Lignes ${first}–${last} sur ${total}]\n`;
   // The longest the notice and the header can be: the room left for the lines never depends on how many there are.
@@ -164,7 +171,7 @@ function cutReadFile(output: string, room: number, path: string | null): string 
   }
   const partialRoom = room - head(first).length - notice(first, 1, true).length;
   if (partialRoom < 20) return null;
-  return `${head(first)}${numbered[0].slice(0, partialRoom)}${notice(first, 1, true)}`;
+  return `${head(first)}${numbered[0].slice(0, pairEnd(numbered[0], partialRoom))}${notice(first, 1, true)}`;
 }
 
 /** Any other output cut to `room` characters: its beginning and, first, its end (an error, an exit code). */
@@ -172,9 +179,9 @@ function cutMiddle(output: string, room: number): string | null {
   const marker = (removed: number) => `\n[… ${removed} caractères retirés au milieu pour tenir dans le contexte : relance l’outil avec une demande plus ciblée …]\n`;
   const keep = room - marker(output.length).length;
   if (keep < 40) return null;
-  const tail = Math.ceil(keep * 0.6);
-  const headSize = keep - tail;
-  return `${output.slice(0, headSize)}${marker(output.length - keep)}${output.slice(output.length - tail)}`;
+  const headEnd = pairEnd(output, keep - Math.ceil(keep * 0.6));
+  const tailStart = pairStart(output, output.length - Math.ceil(keep * 0.6));
+  return `${output.slice(0, headEnd)}${marker(tailStart - headEnd)}${output.slice(tailStart)}`;
 }
 
 /** `content` (a result of `tool`) cut to at most `room` characters, its loop warning kept whole. Null when it cannot. */
@@ -218,25 +225,42 @@ export function fitToBudget(messages: readonly ChatMessage[], options: { system:
   for (const index of results(start, newest)) {
     const message = fitted[index];
     const { name, args } = callOf(message);
-    fitted[index] = { ...message, content: removedNotice(name, args, message.content as string) };
+    const notice = removedNotice(name, args, message.content as string);
+    // A result already shorter than its notice stays (review M3).
+    if (notice.length >= (message.content as string).length) continue;
+    fitted[index] = { ...message, content: notice };
     if (fits()) return fitted;
   }
-  // The newest results, the largest first, each cut to what the rest of the request leaves (in characters: the
-  // estimate is 4 per token, rounded down).
-  const allowed = options.budgetTokens * 4 + 3;
-  const total = () => estimateRequestTokens(options.system, options.tools, fitted) * 4;
-  for (const index of results(newest, fitted.length).sort((a, b) => characters(fitted[b].content as string) - characters(fitted[a].content as string))) {
-    const message = fitted[index];
-    const content = message.content as string;
-    const { name, args } = callOf(message);
-    let room = allowed - (total() - characters(content)) - 4;
-    for (let attempt = 0; attempt < 4 && room > 0; attempt++) {
-      const cut = cutResult(name, args, content, Math.min(room, content.length - 1));
-      if (cut === null) break;
-      fitted[index] = { ...message, content: cut };
-      if (fits()) return fitted;
-      room -= (estimateRequestTokens(options.system, options.tools, fitted) - options.budgetTokens) * 4 + 4;
+  // The newest results share what the rest of the request leaves, in characters (the estimate is 4 per token, rounded
+  // down, so a request fits while it holds at most budget × 4 + 3): equal parts, a result smaller than its part kept
+  // whole and what it leaves shared by the others (review C1: each one's room assumed the others whole).
+  const newestResults = results(newest, fitted.length);
+  const originals = new Map(newestResults.map(index => [index, fitted[index].content as string]));
+  for (const index of newestResults) fitted[index] = { ...fitted[index], content: '' };
+  const others = characters(options.system) + (options.tools.length ? characters(JSON.stringify(options.tools)) : 0)
+    + fitted.reduce((sum, message) => sum + messageCharacters(message), 0);
+  let room = options.budgetTokens * 4 + 3 - others;
+  const parts = new Map<number, number>();
+  const bySize = [...newestResults].sort((a, b) => originals.get(a)!.length - originals.get(b)!.length);
+  bySize.forEach((index, rank) => {
+    const part = Math.max(0, Math.min(originals.get(index)!.length, Math.floor(room / (bySize.length - rank))));
+    parts.set(index, part);
+    room -= part;
+  });
+  // Lengths in UTF-16 units are never below the estimate's characters: a request built to them fits. The retries only
+  // guard against a cut longer than asked.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    for (const index of newestResults) {
+      const content = originals.get(index)!;
+      const part = parts.get(index)!;
+      if (part >= content.length) { fitted[index] = { ...fitted[index], content }; continue; }
+      const { name, args } = callOf(fitted[index]);
+      const cut = cutResult(name, args, content, part);
+      if (cut === null) throw new Error(CONTEXT_FULL);
+      fitted[index] = { ...fitted[index], content: cut };
     }
+    if (fits()) return fitted;
+    for (const index of newestResults) parts.set(index, Math.max(0, parts.get(index)! - 16));
   }
   throw new Error(CONTEXT_FULL);
 }

@@ -281,3 +281,56 @@ test('when not even the cut newest result fits, nothing is sent', () => {
   const messages: any[] = [{ role: 'user', content: 'go' }, callMessage('c1', 'read_file', '{"path":"a"}'), result('c1', readOutput(1, 300, 300))];
   assert.throws(() => fitToBudget(messages, { system: 'p'.repeat(4000), tools: [], budgetTokens: 1000 }), { message: CONTEXT_FULL });
 });
+
+// Review C1: the room of each newest result assumed the others whole — two parallel reads gave « Contexte plein ».
+const lonePair = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const twoCalls = (a: [string, string, string], b: [string, string, string]) => ({ role: 'assistant' as const, content: '',
+  tool_calls: [a, b].map(([id, name, args]) => ({ id, type: 'function' as const, function: { name, arguments: args } })) });
+
+test('the newest results share the room: two parallel reads of 41 500 characters both fit, cut', () => {
+  const big = readOutput(1, 403, 403);
+  assert.ok(big.length > 41_000 && big.length < 42_000, `${big.length}`);
+  const messages: any[] = [{ role: 'user', content: 'lis a et b' },
+    twoCalls(['c1', 'read_file', '{"path":"a.txt"}'], ['c2', 'read_file', '{"path":"b.txt"}']), result('c1', big), result('c2', big)];
+  const fitted = fitToBudget(messages, { system: 's'.repeat(8000), tools: [], budgetTokens: 12_000 });
+  assert.ok(estimateRequestTokens('s'.repeat(8000), [], fitted) <= 12_000);
+  for (const [index, path] of [[2, 'a.txt'], [3, 'b.txt']] as const) {
+    const cut = fitted[index].content as string;
+    assert.ok(cut.length > 15_000, `each gets about half of the room: ${cut.length}`);
+    assert.match(cut, new RegExp(`Suite : read_file path="${path.replace('.', '\\.')}" offset=\\d+ limit=\\d+\\]$`));
+  }
+});
+
+test('a small newest result stays whole; the room it does not use goes to the large one', () => {
+  const messages: any[] = [{ role: 'user', content: 'go' },
+    twoCalls(['c1', 'list_dir', '{}'], ['c2', 'read_file', '{"path":"b.txt"}']), result('c1', 'a\nb\nc'), result('c2', readOutput(1, 403, 403))];
+  const fitted = fitToBudget(messages, { system: '', tools: [], budgetTokens: 5000 });
+  assert.equal(fitted[2].content, 'a\nb\nc');
+  assert.ok((fitted[3].content as string).length > 19_000, `${(fitted[3].content as string).length}`);
+  assert.ok(estimateRequestTokens('', [], fitted) <= 5000);
+});
+
+test('an older result shorter than its notice is kept as it is (review M3)', () => {
+  const messages: any[] = [{ role: 'user', content: 'go' },
+    callMessage('c1', 'list_dir', '{}'), result('c1', 'ok'),
+    callMessage('c2', 'read_file', '{"path":"b"}'), result('c2', readOutput(1, 300, 300))];
+  const fitted = fitToBudget(messages, { system: '', tools: [], budgetTokens: 4000 });
+  assert.equal(fitted[2].content, 'ok');
+});
+
+test('one over-long line shown in part says how to reach the rest, never to read that same line again (review M4)', () => {
+  const messages: any[] = [{ role: 'user', content: 'go' }, callMessage('c1', 'read_file', '{"path":"min.js"}'),
+    result('c1', `[Lignes 1–1 sur 3]\n1|${'x'.repeat(40_000)}\n[Ligne 1 coupée : 40000 caractères affichés sur 90000 ; la suite de cette ligne n'est pas lisible avec read_file]\n[Tronqué : relis avec offset=2]`)];
+  const cut = fitToBudget(messages, { system: '', tools: [], budgetTokens: 2000 })[2].content as string;
+  assert.match(cut, /^\[Lignes 1–1 sur 3\]\n1\|x+\n\[Coupé pour tenir dans le contexte : ligne 1 affichée en partie\. Pour le reste de cette ligne, cherche ce qu’il te faut avec grep_codebase ou run_command ; la suite du fichier : read_file path="min\.js" offset=2\]$/);
+  assert.doesNotMatch(cut, /limit=1/);
+});
+
+test('a cut never splits a surrogate pair (review M5)', () => {
+  for (let budget = 900; budget < 912; budget++) {
+    const out = fitToBudget([{ role: 'user', content: 'go' }, callMessage('c1', 'run_command', '{}'), result('c1', 'a😀'.repeat(5000))] as any, { system: '', tools: [], budgetTokens: budget })[2].content as string;
+    assert.doesNotMatch(out, lonePair, `budget ${budget}`);
+    const read = fitToBudget([{ role: 'user', content: 'go' }, callMessage('c1', 'read_file', '{}'), result('c1', `1|${'a😀'.repeat(5000)}\n2|b`)] as any, { system: '', tools: [], budgetTokens: budget })[2].content as string;
+    assert.doesNotMatch(read, lonePair, `read_file, budget ${budget}`);
+  }
+});

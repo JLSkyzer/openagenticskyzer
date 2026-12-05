@@ -37,6 +37,8 @@ export const TRUNCATED_NOTICE = '[Réponse tronquée : limite de sortie atteinte
 export const TRUNCATED_ARGUMENTS = 'arguments tronqués par la limite de sortie — découpe le travail en appels plus petits';
 /** Cut calls in a row after which the turn ends (audit A2): a model that keeps writing too long a call cannot loop. */
 export const MAX_CUTS_IN_A_ROW = 3;
+/** Cut replies in one turn after which it ends, whatever came between them. */
+export const MAX_CUTS_IN_A_TURN = 6;
 
 /** What a tool returned that is not a ToolOutput, as the text the model reads; throws (a tool error) when it is nothing
  * or cannot be written as JSON. */
@@ -111,6 +113,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
   // legitimate git_status before and after every edit. Other circles are warned about (loop-watch.mts).
   const loops = createLoopWatch();
   let cutsInARow = 0;
+  let cutsInTurn = 0;
   for (let step = 0; step < maxSteps; step++) {
     signal.throwIfAborted();
     emit?.({ type: 'turn', step });
@@ -147,9 +150,11 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         return call;
       });
     }
-    // Bounded: the third cut call in a row ends the turn on the notice, its calls dropped (none of them runs).
+    // Bounded: the third cut reply in a row, or the sixth of the turn (a good call between cuts reset the row: review
+    // I1), ends the turn on the notice, its calls dropped (none of them runs).
     cutsInARow = cut.size ? cutsInARow + 1 : 0;
-    if (cutsInARow >= MAX_CUTS_IN_A_ROW) {
+    if (cut.size) cutsInTurn++;
+    if (cutsInARow >= MAX_CUTS_IN_A_ROW || cutsInTurn >= MAX_CUTS_IN_A_TURN) {
       delete reply.tool_calls;
       if (!truncated) reply.content = reply.content ? `${reply.content}\n\n${TRUNCATED_NOTICE}` : TRUNCATED_NOTICE;
     }

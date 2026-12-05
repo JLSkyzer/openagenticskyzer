@@ -1,11 +1,11 @@
 // Downloads Hugging Face models one at a time, in the order they were asked for, and never lets an incomplete or
 // corrupt file reach its final name. Each file is written to `<dir>/<name>.part`, resumed with a Range after a network
-// cut or an app restart, hashed off this thread, and only when EVERY file of the variant matches its SHA-256 are they
-// all renamed: a split model never appears half-installed. The queue lives in `<home>/model-downloads.json`, which also
+// cut or an app restart, hashed off this thread, and only when EVERY file of the variant matches its SHA-256 do they
+// all take their final names: a split model never appears half-installed. The queue lives in `<home>/model-downloads.json`, which also
 // records which expected file each `.part` was started for (`parts`), so that a changed file restarts at zero.
-// `baseUrl`, `freeBytes`, `writeChunk`, `retryDelaysMs` and `idleTimeoutMs` are seams for the tests.
+// `baseUrl`, `freeBytes`, `writeChunk`, `retryDelaysMs`, `idleTimeoutMs` and `linkFile` are seams for the tests.
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, rm, stat, type FileHandle } from 'node:fs/promises';
+import { link, lstat, mkdir, open, rm, stat, type FileHandle } from 'node:fs/promises';
 import { join, resolve as resolvePath } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -53,7 +53,8 @@ export const DISK_FULL = 'Le disque est plein : le téléchargement est arrêté
 export const MODELS_DIR_GONE = 'Le dossier des modèles de ce téléchargement est introuvable : rebranche le disque ou relance le téléchargement.';
 export const NO_HASH = "Ce fichier n'a pas d'empreinte SHA-256 sur Hugging Face : il ne peut pas être vérifié, donc pas installé en un clic.";
 export const FILE_EXISTS = 'Un autre fichier porte déjà ce nom dans le dossier des modèles : il a été laissé intact et rien n\'a été installé.';
-export const FILE_BUSY = 'Un autre téléchargement en cours écrit déjà ce fichier.';
+export const FILE_APPEARED = 'Un fichier du même nom est apparu pendant le téléchargement ; il n’a pas été remplacé.';
+export const FILE_BUSY ='Un autre téléchargement en cours écrit déjà ce fichier.';
 export const FILE_CHANGED = 'Ce fichier a changé sur Hugging Face depuis son affichage : relance le téléchargement depuis le catalogue.';
 export const NETWORK_FAILED = 'Hugging Face est injoignable : le téléchargement est arrêté, et il reprendra où il en était si tu le relances.';
 export const ACCESS_DENIED = "Accès refusé par Hugging Face : ce modèle est restreint.";
@@ -209,6 +210,7 @@ export interface ModelDownloadsOptions {
   writeChunk?: (handle: FileHandle, chunk: Uint8Array) => Promise<void>;
   retryDelaysMs?: readonly number[];
   idleTimeoutMs?: number;
+  linkFile?: (existing: string, path: string) => Promise<void>;
 }
 
 export class ModelDownloads {
@@ -222,6 +224,7 @@ export class ModelDownloads {
   private readonly write: (handle: FileHandle, chunk: Uint8Array) => Promise<void>;
   private readonly retryDelays: readonly number[];
   private readonly idleTimeoutMs: number;
+  private readonly linkFile: (existing: string, path: string) => Promise<void>;
   private jobs: DownloadJob[] = [];
   private parts: Record<string, string> = {};   // .part path -> `size:sha256` of the file it was started for
   private ready: Promise<void> | null = null;
@@ -241,6 +244,7 @@ export class ModelDownloads {
     this.write = options.writeChunk ?? writeAll;
     this.retryDelays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
     this.idleTimeoutMs = options.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+    this.linkFile = options.linkFile ?? link;
   }
 
   /**
@@ -699,6 +703,27 @@ export class ModelDownloads {
   }
 
   /**
+   * Gives a verified .part its final name, never over a file that appeared there meanwhile (FILE_APPEARED). A hard
+   * link refuses that by itself, and leaves the .part (true: the caller removes it). A volume without hard links
+   * (exFAT, some network shares) gets a look then a rename (false).
+   */
+  private async place(target: Target): Promise<boolean> {
+    try {
+      await this.linkFile(target.part, target.final);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new DownloadFailure(FILE_APPEARED);
+    }
+    const there = await lstat(target.final).then(() => true, error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    });
+    if (there) throw new DownloadFailure(FILE_APPEARED);
+    await renameWithRetry(target.part, target.final);
+    return false;
+  }
+
+  /**
    * Every file matched its hash: they take their final names, then the caller is told. The line says `done` only after
    * onDone: a crash before that replays the (idempotent) verification and onDone at the next resume().
    */
@@ -706,9 +731,21 @@ export class ModelDownloads {
     const { job } = run;
     run.control.signal.throwIfAborted();
     run.committing = true;
+    const placed: { target: Target; linked: boolean }[] = [];
+    try {
+      for (const target of targets) {
+        if (!target.alreadyFinal) placed.push({ target, linked: await this.place(target) });
+      }
+    } catch (error) {
+      // All or nothing: what already took its name goes back to being a .part.
+      for (const { target, linked } of placed) {
+        await (linked ? rm(target.final, { force: true, maxRetries: 3 }) : renameWithRetry(target.final, target.part))
+          .catch(failure => { console.warn(`[model-download] ${(failure as Error).message}`); });
+      }
+      throw error;
+    }
     for (const target of targets) {
-      if (target.alreadyFinal) await rm(target.part, { force: true, maxRetries: 3 });
-      else await renameWithRetry(target.part, target.final);
+      await rm(target.part, { force: true, maxRetries: 3 });
       delete this.parts[target.part];
     }
     job.finalPath = targets[0].final;

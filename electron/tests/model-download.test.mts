@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   ModelDownloads, sha256File, HASH_MISMATCH, NOT_ENOUGH_DISK, MODEL_DISK_MARGIN_BYTES, DISK_FULL, MODELS_DIR_GONE,
-  NO_HASH, FILE_EXISTS, FILE_BUSY, NETWORK_FAILED, ACCESS_DENIED, URL_REFUSED,
+  NO_HASH, FILE_EXISTS, FILE_APPEARED, FILE_BUSY, NETWORK_FAILED, ACCESS_DENIED, URL_REFUSED,
   type DownloadJob,
 } from '../core/model-download.mts';
 import { CatalogueInstalls } from '../core/catalogue-service.mts';
@@ -912,3 +912,59 @@ test('« Installer et utiliser » asked right after a cancel keeps its wish: the
   assert.equal(jobs.findLast(job => job.id === again.id)!.state, 'done');
   assert.deepEqual(saved, [{ active_local_model: 'added' }]);
 });
+
+const noHardLinks = async () => { throw Object.assign(new Error('not supported'), { code: 'ENOTSUP' }); };
+
+for (const [volume, link] of [['a volume with hard links', undefined], ['a volume without hard links', noHardLinks]] as const) {
+  test(`a file that appears under the final name during the download is not replaced (${volume})`, async t => {
+    const b = await bench(t);
+    const bytes = randomBytes(10 * KB);
+    const mine = randomBytes(7 * KB);
+    b.hf.setFile(`${REPO}/a.gguf`, bytes, { redirect: 'none' });
+    const { manager, done, settled } = b.open({
+      ...(link ? { linkFile: link } : {}),
+      writeChunk: async (handle, chunk) => {
+        await writeFile(join(b.dir, 'a.gguf'), mine);
+        await handle.write(chunk);
+      },
+    });
+    const variant = variantOf('a', ['a.gguf', bytes]);
+    const job = await settled((await manager.add(REPO, variant, b.dir)).id);
+    assert.equal(job.state, 'error');
+    assert.equal(job.error, 'Un fichier du même nom est apparu pendant le téléchargement ; il n’a pas été remplacé.');
+    assert.deepEqual(await readFile(join(b.dir, 'a.gguf')), mine);
+    assert.deepEqual(await readFile(join(b.dir, 'a.gguf.part')), bytes, 'the partial file is kept');
+    assert.equal(done.length, 0);
+
+    // Once the foreign file is out of the way, the kept .part is installed without being fetched again.
+    await rm(join(b.dir, 'a.gguf'));
+    const requests = b.resolveHits().length;
+    const again = await settled((await manager.add(REPO, variant, b.dir)).id);
+    assert.equal(again.state, 'done', again.error ?? '');
+    assert.equal(b.resolveHits().length, requests);
+    assert.deepEqual(await readFile(join(b.dir, 'a.gguf')), bytes);
+    assert.equal(existsSync(join(b.dir, 'a.gguf.part')), false);
+  });
+
+  test(`a split model whose second name appears during the download installs none of its parts (${volume})`, async t => {
+    const b = await bench(t);
+    const names = ['m-00001-of-00002.gguf', 'm-00002-of-00002.gguf'];
+    const parts = [randomBytes(10 * KB), randomBytes(12 * KB)];
+    const mine = randomBytes(3 * KB);
+    names.forEach((name, i) => b.hf.setFile(`${REPO}/${name}`, parts[i], { redirect: 'none' }));
+    const { manager, done, settled } = b.open({
+      ...(link ? { linkFile: link } : {}),
+      writeChunk: async (handle, chunk) => {
+        await writeFile(join(b.dir, names[1]), mine);
+        await handle.write(chunk);
+      },
+    });
+    const job = await settled((await manager.add(REPO, variantOf('m', [names[0], parts[0]], [names[1], parts[1]]), b.dir)).id);
+    assert.equal(job.state, 'error');
+    assert.equal(job.error, FILE_APPEARED);
+    assert.equal(existsSync(join(b.dir, names[0])), false);
+    assert.deepEqual(await readFile(join(b.dir, names[1])), mine);
+    for (const [i, name] of names.entries()) assert.deepEqual(await readFile(join(b.dir, `${name}.part`)), parts[i]);
+    assert.equal(done.length, 0);
+  });
+}

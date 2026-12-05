@@ -3818,3 +3818,7 @@ Conception `docs/superpowers/specs/2026-12-04-perception-images-design.md`, plan
 **Choix faits sans l'utilisateur** (et coût d'une erreur). « Rattrapage » des appels d'outil écrits en texte non repris de la version Python, pour la sécurité (une fonction à ajouter). Alternance et modifications répétées : avertissement au lieu d'un blocage (un seuil à changer). Dernier correctif d'une ligne validé par son test et la suite, sans quatrième passe de relecture.
 
 **Limites.** Voir `tasks/plus-tard.txt`, point 7.
+
+## Bilan — restes de compilation retirés de l'installeur (2026-12-05)
+
+Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localBuilds` (sortie CMake d'une compilation locale du 2026-10-27, dont un journal avec des chemins du profil). Les deux sont exclus dans `build.files`, et `test:package` vérifie leur absence. Installeur : 232 Mio → 204 Mio (`du`). `package:win` puis `test:package` réussis une fois sous le verrou (03:26 → 03:28) ; 51/51 sur les tests légers qui lisent la configuration ; aucun fichier livré ne contient le chemin du profil ni celui du dépôt (recherche dans `release/win-unpacked`). Rien publié.

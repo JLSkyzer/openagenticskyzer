@@ -74,6 +74,12 @@ async function main() {
   assert.equal(packagedPkg.version, committedPkg.version, 'the packaged package.json is this version');
   assert.equal(releaseBaseUrl(packagedPkg), expectedRelease, `the packaged package.json names the release (keys: ${Object.keys(packagedPkg).join(', ')})`);
   process.stdout.write(`packaged package.json: repository ${JSON.stringify(packagedPkg.repository)} -> ${expectedRelease}\n`);
+  // What a local llama.cpp build leaves in node_modules (sources, CMake output naming the machine's folders) never
+  // ships; the prebuilt binaries' grammars do.
+  const llama = path.join(__dirname, '..', 'release', 'win-unpacked', 'resources', 'app.asar.unpacked', 'node_modules', 'node-llama-cpp', 'llama');
+  for (const leftover of ['llama.cpp', 'localBuilds']) await assert.rejects(stat(path.join(llama, leftover)), { code: 'ENOENT' }, `llama/${leftover} is not packaged`);
+  assert.ok((await stat(path.join(llama, 'grammars'))).isDirectory(), 'llama/grammars is packaged');
+  process.stdout.write('node-llama-cpp packaged without llama/llama.cpp nor llama/localBuilds\n');
   const userData = await mkdtemp(join(tmpdir(), 'openagent-package-userdata-'));
   const openagentHome = await mkdtemp(join(tmpdir(), 'openagent-package-home-'));
   const port = 9334;

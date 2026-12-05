@@ -318,16 +318,19 @@ export class CatalogueService {
     return view;
   }
 
-  /** A repository's variants with their fit on this machine, and the one an install would take. */
-  async variants(repo: unknown): Promise<{ variants: CatalogueVariant[]; chosen: string | null }> {
+  /** A repository's variants with their fit on this machine, and the one an install would take. `truncated`: only the
+   * first pages of the repository were read. */
+  async variants(repo: unknown): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true }> {
     const id = checkRepoId(repo);
     const machine = Promise.all([this.deps.hardware(), this.deps.contextSize()]);
     machine.catch(() => {});
-    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined) });
+    let truncated = false;
+    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined), onTruncated: () => { truncated = true; } });
     const [hardware, contextSize] = await machine;
     return {
       variants: variants.map(variant => ({ ...variant, fit: fitOf(variant, hardware, contextSize), hashed: hashed(variant) })),
       chosen: chooseVariant(variants, hardware, contextSize)?.name ?? null,
+      ...(truncated ? { truncated: true as const } : {}),
     };
   }
 

@@ -82,6 +82,38 @@ test('401 and 403 are `gated`, on the listing and on the tree', async t => {
   await assert.rejects(searchModels({ baseUrl: hf.baseUrl }), (e: any) => e instanceof HfError && e.kind === 'bad-answer');
 });
 
+// One .gguf per page of the tree: `files` pages in all.
+async function pagedRepo(t: { after(fn: () => unknown): void }, files: number) {
+  const hf = await server(t);
+  hf.pageTrees(1);
+  for (let i = 0; i < files; i++) hf.setFile(`o/n/m${String(i).padStart(2, '0')}.gguf`, new Uint8Array(i + 1));
+  let truncated = 0;
+  const variants = await modelVariants('o/n', { baseUrl: hf.baseUrl, onTruncated: () => { truncated++; } });
+  return { hf, variants, truncated };
+}
+
+test('a tree of several pages is read to its end', async t => {
+  const { hf, variants, truncated } = await pagedRepo(t, 3);
+  assert.deepEqual(variants.map(v => v.name), ['m00', 'm01', 'm02']);
+  assert.equal(hf.hits.length, 3);
+  assert.equal(truncated, 0);
+});
+
+test('a tree of exactly 20 pages is complete', async t => {
+  const { hf, variants, truncated } = await pagedRepo(t, 20);
+  assert.equal(variants.length, 20);
+  assert.equal(hf.hits.length, 20);
+  assert.equal(truncated, 0);
+});
+
+test('past 20 pages the reading stops, and says so', async t => {
+  const { hf, variants, truncated } = await pagedRepo(t, 22);
+  assert.equal(variants.length, 20);
+  assert.equal(variants.at(-1)!.name, 'm19');
+  assert.equal(hf.hits.length, 20);
+  assert.equal(truncated, 1);
+});
+
 test('429 is a request limit, in words, not offline', async t => {
   const hf = await server(t);
   hf.failApi(429);

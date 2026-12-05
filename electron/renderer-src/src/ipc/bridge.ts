@@ -399,7 +399,7 @@ export function catalogueList(query?: string, sort?: CatalogueSort): Promise<Cat
   return request('catalogue-list', { query, sort });
 }
 
-export function catalogueVariants(repo: string): Promise<{ variants: CatalogueVariant[]; chosen: string | null }> {
+export function catalogueVariants(repo: string): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true }> {
   return request('catalogue-variants', { repo });
 }
 

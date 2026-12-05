@@ -41,6 +41,18 @@ test('429 on the listing, the versions and the install: said as a request limit,
   assert.equal((await catalogue.list({})).error, null, 'a limited answer is not kept');
 });
 
+test('the versions of a repository past 20 pages are said incomplete; a repository read whole says nothing', async t => {
+  const hf = await server(t);
+  hf.pageTrees(1);
+  for (let i = 0; i < 21; i++) hf.setFile(`owner/long/m${i}.gguf`, new Uint8Array(i + 1));
+  hf.setFile('owner/short/a.gguf', new Uint8Array(1));
+  const catalogue = service({ baseUrl: hf.baseUrl });
+  const long = await catalogue.variants('owner/long');
+  assert.equal(long.truncated, true);
+  assert.equal(long.variants.length, 20);
+  assert.equal('truncated' in await catalogue.variants('owner/short'), false);
+});
+
 test('429 on every file tree: the listing says the request limit', async () => {
   const catalogue = service({
     search: async () => [model('owner/a'), model('owner/b')],

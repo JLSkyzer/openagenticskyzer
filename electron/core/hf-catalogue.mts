@@ -181,7 +181,8 @@ function nextLink(response: Response, current: URL): URL | null {
   } catch { return null; }
 }
 
-export async function modelVariants(id: string, options: { baseUrl?: string; token?: string; signal?: AbortSignal } = {}): Promise<ModelVariant[]> {
+/** `onTruncated`: the tree has more than MAX_TREE_PAGES pages, so the answer covers only the first ones. */
+export async function modelVariants(id: string, options: { baseUrl?: string; token?: string; signal?: AbortSignal; onTruncated?: () => void } = {}): Promise<ModelVariant[]> {
   if (!isRepoId(id)) throw new HfError('bad-answer', 'Identifiant de dépôt invalide');
   let url: URL | null = new URL(`/api/models/${id}/tree/main`, options.baseUrl ?? HF_BASE_URL);
   url.searchParams.set('recursive', 'true');
@@ -193,6 +194,7 @@ export async function modelVariants(id: string, options: { baseUrl?: string; tok
     entries.push(...body);
     url = nextLink(response, url);
   }
+  if (url) options.onTruncated?.();
   return groupVariants(entries);
 }
 

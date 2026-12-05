@@ -16,7 +16,7 @@ import { cleanIpcError } from '../../ipc/errors';
 import { formatBytes } from '../../../../core/units.mts';
 import {
   closeDropsJob, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, jobDoneText, NO_HASH_TEXT,
-  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, retryInstall, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall,
+  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, retryInstall, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall, VARIANTS_TRUNCATED_TEXT,
   type CatalogueSortChoice,
 } from './catalogue-view';
 
@@ -131,7 +131,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
   busyKey: string | null;
 }) {
   const action = variantInstall(tools);
-  const [answer, setAnswer] = useState<{ variants: CatalogueVariant[]; chosen: string | null } | null>(null);
+  const [answer, setAnswer] = useState<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -142,10 +142,19 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
   }, [repo]);
   if (error) return <div data-testid="oa-catalogue-variants-error" className="text-xs text-red-400">{error}</div>;
   if (!answer) return <div className="text-xs text-gray-600">Lecture des versions…</div>;
-  if (answer.variants.length === 0) return <div className="text-xs text-gray-500">Aucun fichier .gguf installable dans ce dépôt.</div>;
+  const incomplete = answer.truncated && <span data-testid="oa-catalogue-variants-truncated" className="text-xs text-yellow-600">{VARIANTS_TRUNCATED_TEXT}</span>;
+  if (answer.variants.length === 0) {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-gray-500">Aucun fichier .gguf installable dans ce dépôt.</span>
+        {incomplete}
+      </div>
+    );
+  }
   const ordered = [...answer.variants].sort((a, b) => b.totalBytes - a.totalBytes);
   return (
     <div data-testid="oa-catalogue-variants" className="flex flex-col gap-1">
+      {incomplete}
       <span className="text-xs text-gray-500">
         Versions disponibles : plus une version est grosse, meilleures sont ses réponses, si ta machine peut la faire tourner.
       </span>

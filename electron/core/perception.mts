@@ -29,7 +29,8 @@ export interface PerceptionImage { name: string; mime: ImageMime; bytes: Buffer;
 
 export const IMAGE_UNREADABLE = 'image illisible ou format non pris en charge';
 /** A WebP that was read, but whose conversion gave nothing usable (and gave no reason of its own): the tool's failure. */
-export const IMAGE_CONVERT_FAILED = 'l’outil de conversion des images WebP a échoué : ton image n’est pas forcément en cause';
+// Read by the chat model in the report: impersonal, no « ton/ta ».
+export const IMAGE_CONVERT_FAILED = 'l’outil de conversion des images WebP a échoué : l’image n’est pas forcément en cause';
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const REPORT_MAX_TOKENS = 700;
 export const CONTEXT_CHARS = 2000;

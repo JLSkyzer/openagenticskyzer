@@ -32,8 +32,9 @@ const UNDECODABLE = 'image WebP illisible : son contenu ne se décode pas';
 const TOO_HEAVY = 'image WebP trop volumineuse (10 Mio au plus)';
 const TOO_LARGE = `image trop grande (${IMAGE_CONVERT_MAX_SIDE} pixels par côté au plus)`;
 const OUTPUT_TOO_HEAVY = 'image convertie trop volumineuse (10 Mio au plus)';
-// The tool's fault (its window, its script, an answer it could not give): not the image's.
-const FAILED = 'conversion de l’image WebP impossible : l’outil de conversion a échoué (ton image n’est pas forcément en cause)';
+// The tool's fault (its window, its script, an answer it could not give): not the image's. Impersonal: it can reach the
+// perception report the chat model reads.
+const FAILED = 'conversion de l’image WebP impossible : l’outil de conversion a échoué (l’image n’est pas forcément en cause)';
 const TIMED_OUT = 'conversion de l’image WebP impossible : délai dépassé';
 const BUSY = 'conversion de l’image WebP impossible : trop de conversions en cours';
 const CLOSING = 'conversion de l’image WebP impossible : l’app se ferme';

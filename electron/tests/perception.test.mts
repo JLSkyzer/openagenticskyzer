@@ -315,7 +315,8 @@ test('a conversion answer that is neither a PNG nor a JPEG, or lies about being 
   assert.deepEqual(reports.map(report => report.status), ['failed', 'failed', 'failed', 'failed', 'failed', 'ok']);
   // The WebP was read; what the conversion tool gave back is wrong: the tool is named, not the user's image.
   for (const report of reports.slice(0, -1)) assert.equal(report.text, IMAGE_CONVERT_FAILED);
-  assert.equal(IMAGE_CONVERT_FAILED, 'l’outil de conversion des images WebP a échoué : ton image n’est pas forcément en cause');
+  // Read by the chat model in the report: no « ton/ta », which it would take as addressed to itself.
+  assert.equal(IMAGE_CONVERT_FAILED, 'l’outil de conversion des images WebP a échoué : l’image n’est pas forcément en cause');
   assert.equal((await h.requests()).length, 1);
 });
 

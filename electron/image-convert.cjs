@@ -27,10 +27,13 @@ const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
 
 const NOT_WEBP = 'ce n’est pas une image WebP';
 const UNREADABLE = 'image WebP illisible';
+// The image's own fault: Chromium's decoder refused its content.
+const UNDECODABLE = 'image WebP illisible : son contenu ne se décode pas';
 const TOO_HEAVY = 'image WebP trop volumineuse (10 Mio au plus)';
 const TOO_LARGE = `image trop grande (${IMAGE_CONVERT_MAX_SIDE} pixels par côté au plus)`;
 const OUTPUT_TOO_HEAVY = 'image convertie trop volumineuse (10 Mio au plus)';
-const FAILED = 'conversion de l’image WebP impossible';
+// The tool's fault (its window, its script, an answer it could not give): not the image's.
+const FAILED = 'conversion de l’image WebP impossible : l’outil de conversion a échoué (ton image n’est pas forcément en cause)';
 const TIMED_OUT = 'conversion de l’image WebP impossible : délai dépassé';
 const BUSY = 'conversion de l’image WebP impossible : trop de conversions en cours';
 const CLOSING = 'conversion de l’image WebP impossible : l’app se ferme';
@@ -98,7 +101,9 @@ async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose) {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }));
+  let bitmap;
+  try { bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/webp' })); }
+  catch { return { refused: 'decode' }; } // the decoder refused the content: the image's fault, not the tool's
   try {
     if (bitmap.width > maxSide || bitmap.height > maxSide) return { refused: 'side' };
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -133,6 +138,7 @@ function pageScript(bytes) {
 
 /** The PNG or JPEG the page answered, checked: the renderer that decoded hostile bytes is not trusted. */
 function readResult(result) {
+  if (result?.refused === 'decode') throw new ConvertError(UNDECODABLE);
   if (result?.refused === 'side') throw new ConvertError(TOO_LARGE);
   if (result?.refused === 'bytes') throw new ConvertError(OUTPUT_TOO_HEAVY);
   const data = result?.data;
@@ -204,7 +210,9 @@ function createWebpConverter({ openWindow = () => openConversionWindow(), timeou
       if (job.done) return;
       settle(job, null, readResult(await window.webContents.executeJavaScript(pageScript(job.bytes))));
     } catch (error) {
-      settle(job, error instanceof Error ? error : new ConvertError(FAILED));
+      // A refusal written here keeps its words; anything else is the tool failing: logged, and said as FAILED.
+      if (!(error instanceof ConvertError)) console.error(`[perception] ${FAILED} : ${String(error instanceof Error ? error.message : error).slice(0, 300)}`);
+      settle(job, error instanceof ConvertError ? error : new ConvertError(FAILED));
     }
   }
 

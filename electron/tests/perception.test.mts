@@ -17,7 +17,7 @@ import { START_TOLERANCE_MS, describeProcess, serverRecordFile } from '../core/p
 import type { PerceptionReport } from '../core/perception-report.mts';
 import { ANSWER_FAILED, ANSWER_TOO_LONG, PerceptionServer, SERVER_EXITED, stopAllPerceptionServers, type StartOptions } from '../core/perception-server.mts';
 import {
-  CONTEXT_CHARS, EMPTY_ANSWER, IMAGE_UNREADABLE, MESSAGE_CHARS, PERCEPTION_INSTRUCTION, PerceptionSession, REPORT_MAX_TOKENS,
+  CONTEXT_CHARS, EMPTY_ANSWER, IMAGE_CONVERT_FAILED, IMAGE_UNREADABLE, MESSAGE_CHARS, PERCEPTION_INSTRUCTION, PerceptionSession, REPORT_MAX_TOKENS,
   SESSION_CLOSED, TOGETHER_MARGIN_BYTES, TRUNCATED_REPORT, VOIR_LIMIT_REACHED, VOIR_SWAP_LIMIT, contextExcerpt, imageFromBytes,
   imageFromDataUri, perceptionBody, perceptionQuestion, reusableReports, voirTool, type PerceptionImage, type SessionDeps,
 } from '../core/perception.mts';
@@ -313,8 +313,31 @@ test('a conversion answer that is neither a PNG nor a JPEG, or lies about being 
   const reports = await h.session().analyzeAll(sources, 'q', '');
   t.after(() => h.session().close());
   assert.deepEqual(reports.map(report => report.status), ['failed', 'failed', 'failed', 'failed', 'failed', 'ok']);
-  for (const report of reports.slice(0, -1)) assert.equal(report.text, IMAGE_UNREADABLE);
+  // The WebP was read; what the conversion tool gave back is wrong: the tool is named, not the user's image.
+  for (const report of reports.slice(0, -1)) assert.equal(report.text, IMAGE_CONVERT_FAILED);
+  assert.equal(IMAGE_CONVERT_FAILED, 'l’outil de conversion des images WebP a échoué : ton image n’est pas forcément en cause');
   assert.equal((await h.requests()).length, 1);
+});
+
+test('a WebP whose conversion fails says the conversion’s reason, never « image illisible ou format non pris en charge »', async t => {
+  const h = await harness(t, { vramFree: ENOUGH });
+  const reasons: Record<string, Error | string> = {
+    'tool.webp': new Error('conversion de l’image WebP impossible : délai dépassé'),
+    'file.webp': new Error('image WebP illisible'),
+    'bare.webp': new Error(''),
+    'thrown.webp': 'pas une Error',
+  };
+  h.deps.convert = async image => { throw reasons[image.name]; };
+  const sources = [...Object.keys(reasons).map(name => imageFromDataUri(name, dataUri('image/webp', WEBP))), png('good.png')];
+  const reports = await h.session().analyzeAll(sources, 'q', '');
+  t.after(() => h.session().close());
+  assert.deepEqual(reports.map(report => [report.status, report.text]), [
+    ['failed', 'conversion de l’image WebP impossible : délai dépassé'],
+    ['failed', 'image WebP illisible'],
+    ['failed', IMAGE_CONVERT_FAILED],
+    ['failed', IMAGE_CONVERT_FAILED],
+    ['ok', 'fake reply'],
+  ]);
 });
 
 test('a GIF is sent as is', async t => {

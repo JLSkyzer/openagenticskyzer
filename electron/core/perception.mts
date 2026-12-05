@@ -28,6 +28,8 @@ export type ImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 export interface PerceptionImage { name: string; mime: ImageMime; bytes: Buffer; sha256: string }
 
 export const IMAGE_UNREADABLE = 'image illisible ou format non pris en charge';
+/** A WebP that was read, but whose conversion gave nothing usable (and gave no reason of its own): the tool's failure. */
+export const IMAGE_CONVERT_FAILED = 'l’outil de conversion des images WebP a échoué : ton image n’est pas forcément en cause';
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const REPORT_MAX_TOKENS = 700;
 export const CONTEXT_CHARS = 2000;
@@ -240,9 +242,9 @@ export class PerceptionSession {
       this.#deps.phase('perception-preparing');
       const ready = new Map<number, PerceptionImage>();
       for (const index of pending) {
-        const image = await this.#prepare(images[index]);
-        if (image) ready.set(index, image);
-        else reports[index] = this.#failed(source(index), question, IMAGE_UNREADABLE, 0);
+        const prepared = await this.#prepare(images[index]);
+        if ('image' in prepared) ready.set(index, prepared.image);
+        else reports[index] = this.#failed(source(index), question, prepared.failure, 0);
       }
       let loadMs: number | null = null;
       let startFailure: string | null = null;
@@ -289,9 +291,10 @@ export class PerceptionSession {
       this.#deps.phase('perception-preparing');
       let loadMs: number | null = null;
       let report!: PerceptionReport;
-      const ready = await this.#prepare(image);
-      if (!ready) report = this.#failed(from, question, IMAGE_UNREADABLE, 0);
+      const prepared = await this.#prepare(image);
+      if ('failure' in prepared) report = this.#failed(from, question, prepared.failure, 0);
       else {
+        const ready = prepared.image;
         let server: PerceptionServer | null = null;
         try {
           const started = await this.#ensureServer();
@@ -346,18 +349,23 @@ export class PerceptionSession {
     return { source, model: { id: this.#model.id, name: this.#model.name }, question, status: 'failed', text, durationMs };
   }
 
-  /** The image as it will be sent, or null when it cannot be: checked, a WebP converted to a PNG or a JPEG (checked
-   * again: its type is what its bytes say, and that is the type sent). */
-  async #prepare(image: PerceptionImage): Promise<PerceptionImage | null> {
-    if (!imageReadable(image)) return null;
-    if (image.mime !== 'image/webp') return image;
+  /** The image as it will be sent, or why it cannot be: checked, a WebP converted to a PNG or a JPEG (checked
+   * again: its type is what its bytes say, and that is the type sent). The user's file is blamed (IMAGE_UNREADABLE) only
+   * when it fails the checks itself; a conversion that fails says its own reason (it tells the file's fault from the
+   * tool's), or IMAGE_CONVERT_FAILED when it gives none or answers something unusable. */
+  async #prepare(image: PerceptionImage): Promise<{ image: PerceptionImage } | { failure: string }> {
+    if (!imageReadable(image)) return { failure: IMAGE_UNREADABLE };
+    if (image.mime !== 'image/webp') return { image };
+    let converted: PerceptionImage;
     try {
-      const converted = await untilAborted(this.#deps.convert(image, this.#signal), this.#signal);
-      return (converted.mime === 'image/png' || converted.mime === 'image/jpeg') && imageReadable(converted) ? converted : null;
+      converted = await untilAborted(this.#deps.convert(image, this.#signal), this.#signal);
     } catch (error) {
       if (this.#signal.aborted) throw error;
-      return null;
+      const reason = error instanceof Error ? error.message.trim() : '';
+      return { failure: reason || IMAGE_CONVERT_FAILED };
     }
+    return converted && (converted.mime === 'image/png' || converted.mime === 'image/jpeg') && imageReadable(converted)
+      ? { image: converted } : { failure: IMAGE_CONVERT_FAILED };
   }
 
   async #analyze(server: PerceptionServer, image: PerceptionImage, question: string, context: string, source: ReportSource): Promise<PerceptionReport> {

@@ -88,7 +88,7 @@ test('a convert that throws answers ok: false with a French error', async () => 
   assert.equal(replies.length, 1);
   assert.equal(replies[0].ok, false);
   assert.equal(replies[0].id, 'r1');
-  assert.equal(replies[0].error, 'conversion de l’image WebP impossible');
+  assert.equal(replies[0].error, 'conversion de l’image WebP impossible : l’outil de conversion a échoué (ton image n’est pas forcément en cause)');
   assert.equal('base64' in replies[0], false);
 });
 
@@ -190,6 +190,23 @@ test('the page script decodes exactly the given bytes in about:blank, and the wi
   assert.deepEqual(closed, ['bitmap']);
   assert.equal(subject.windows.length, 1);
   assert.deepEqual(subject.windows[0].calls, ['load:about:blank', 'destroy']);
+});
+
+test('a WebP the decoder cannot read blames the image; a window that fails blames the tool', async () => {
+  const globals = pageGlobals();
+  const undecodable = converter(async code => runInNewContext(code, {
+    ...globals, createImageBitmap: async () => { throw new Error('The source image could not be decoded.'); },
+  }));
+  await assert.rejects(undecodable.convert(WEBP), { message: 'image WebP illisible : son contenu ne se décode pas' });
+  assert.deepEqual(undecodable.windows[0].calls, ['load:about:blank', 'destroy']);
+
+  const broken = converter(async () => { throw new Error('Script failed to execute'); });
+  await assert.rejects(broken.convert(WEBP), { message: 'conversion de l’image WebP impossible : l’outil de conversion a échoué (ton image n’est pas forcément en cause)' });
+  const crashed = converter(async () => new Promise<never>(() => {}));
+  const pending = crashed.convert(WEBP);
+  await new Promise(resolve => setImmediate(resolve));
+  crashed.windows[0].webContents.emit('render-process-gone');
+  await assert.rejects(pending, { message: 'conversion de l’image WebP impossible : l’outil de conversion a échoué (ton image n’est pas forcément en cause)' });
 });
 
 test('the size is checked from the header, before any window, for every kind of WebP chunk', async () => {

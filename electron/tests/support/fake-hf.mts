@@ -17,7 +17,8 @@
 // pageTrees(n) serves each tree n entries at a time, with a `Link: <…?cursor=…>; rel="next"` header while more remain.
 // failApi(status) makes /api/* answer that status until failApi(null). redirectApi(true) answers the listing and the
 // trees with a 307 to the same path on the second server (another origin). refuseToken(token) answers 401 to any request
-// carrying that token, as for a revoked one. `hits` records every request.
+// carrying that token, as for a revoked one (X-Error-Message « Invalid credentials in Authorization header »);
+// removeRepo(repo) answers 401 X-Error-Code RepoNotFound for that repository. `hits` records every request.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -43,6 +44,8 @@ export interface FakeHit {
   revision: string | undefined;
 }
 
+const INVALID_CREDENTIALS = 'Invalid credentials in Authorization header';
+
 interface StoredFile { bytes: Uint8Array; options: FakeFileOptions; cuts: number; holds: number }
 
 export async function startFakeHf() {
@@ -53,6 +56,7 @@ export async function startFakeHf() {
   let treePage = Infinity;
   let apiHeld = false;
   let refused: string | null = null;
+  const removed = new Set<string>();
   const hits: FakeHit[] = [];
 
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -149,9 +153,23 @@ export async function startFakeHf() {
 
   const main: Server = createServer((req, res) => {
     record(req);
-    // A refused token: 401 on every path, as huggingface.co answers a revoked or invalid token, public files included.
-    if (refused !== null && req.headers.authorization === `Bearer ${refused}`) { json(res, 401, { error: 'Invalid credentials in Authorization header' }); return; }
+    // A refused token: 401 on every path, as huggingface.co answers a revoked or invalid token, public files included,
+    // with the X-Error-Message huggingface_hub reads (utils/_http.py::hf_raise_for_status).
+    if (refused !== null && req.headers.authorization === `Bearer ${refused}`) {
+      res.setHeader('x-error-message', INVALID_CREDENTIALS);
+      json(res, 401, { error: INVALID_CREDENTIALS });
+      return;
+    }
     const url = new URL(req.url ?? '/', 'http://x');
+    // A repository removed (or private): 401 with X-Error-Code RepoNotFound on its tree and its files, token or not.
+    const repoOf = /^\/api\/models\/([^/]+\/[^/]+)\/|^\/([^/]+\/[^/]+)\/resolve\//.exec(url.pathname);
+    const repo = repoOf ? decodeURIComponent(repoOf[1] ?? repoOf[2]) : null;
+    if (repo !== null && removed.has(repo)) {
+      res.setHeader('x-error-code', 'RepoNotFound');
+      res.setHeader('x-error-message', 'Repository not found');
+      json(res, 401, { error: 'Repository not found' });
+      return;
+    }
     const path = url.pathname;
 
     if (path.startsWith('/api/')) {
@@ -210,6 +228,8 @@ export async function startFakeHf() {
     redirectApi(on: boolean) { apiElsewhere = on; },
     /** Every request that carries `Bearer <token>` is answered 401 (a revoked token); null accepts every token again. */
     refuseToken(token: string | null) { refused = token; },
+    /** The repository answers 401 RepoNotFound on its tree and its files (removed or made private). */
+    removeRepo(repo: string) { removed.add(repo); },
     pageTrees(entries: number) { treePage = entries; },
     /** /api/* requests are received (see `hits`) and never answered. */
     holdApi() { apiHeld = true; },

@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { freeBytes as diskFreeBytes, renameWithRetry } from './cuda-pack.mts';
-import { HF_BASE_URL, HF_RATE_LIMITED, mayCarryToken, safeModelFileName, type ModelVariant } from './hf-catalogue.mts';
+import { HF_BASE_URL, HF_RATE_LIMITED, isTokenRefusal, mayCarryToken, safeModelFileName, type ModelVariant } from './hf-catalogue.mts';
 import { JsonStore } from './json-store.mts';
 
 export type DownloadState = 'queued' | 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
@@ -628,8 +628,8 @@ export class ModelDownloads {
     }
   }
 
-  /** GET with redirects followed by hand. The token, once dropped for a foreign host, never comes back. A 401 to a
-   * request that carried the token (Hugging Face refuses the token: revoked, expired, mistyped) is asked once more
+  /** GET with redirects followed by hand. The token, once dropped for a foreign host, never comes back. An answer
+   * that refuses the token itself (hf-catalogue.mts::isTokenRefusal: revoked, expired, mistyped) is asked once more
    * without it, so that a public file still downloads; `tokenRefused` says it happened. */
   private async follow(start: URL, offset: number, signal: AbortSignal): Promise<{ response: Response; tokenRefused: boolean }> {
     let token = (await this.token().catch(() => undefined))?.trim() || undefined;
@@ -642,7 +642,7 @@ export class ModelDownloads {
       if (offset > 0) headers.Range = `bytes=${offset}-`;
       let response: Response;
       try { response = await fetch(target, { headers, redirect: 'manual', signal }); } catch { throw new Retryable('injoignable'); }
-      if (token && response.status === 401) {
+      if (token && isTokenRefusal(target, response)) {
         await response.body?.cancel().catch(() => {});
         token = undefined;
         tokenRefused = true;

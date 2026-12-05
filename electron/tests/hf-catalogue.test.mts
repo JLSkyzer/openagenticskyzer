@@ -107,6 +107,36 @@ test('a refused token on a restricted repository: still `gated`, and the token r
   assert.equal(refusals, 1);
 });
 
+test('a repository removed (401 RepoNotFound) with a valid token is not a token refusal: no retry, the token still sent', async t => {
+  const hf = await server(t);
+  hf.setModels([listing()]);
+  hf.setFile('owner/name/a.gguf', new Uint8Array(3));
+  hf.removeRepo('owner/name');
+  let refusals = 0;
+  const onTokenRefused = () => { refusals++; };
+  await assert.rejects(modelVariants('owner/name', { baseUrl: hf.baseUrl, token: 'hf_good', onTokenRefused }), (e: any) => e instanceof HfError);
+  assert.equal(refusals, 0);
+  assert.deepEqual(hf.hits.map(h => h.authorization), ['Bearer hf_good'], 'asked once, with the token');
+});
+
+test('a 401 on a repository URL is a token refusal only with « Invalid credentials in Authorization header »; on the search, unless a repository error code says otherwise', async t => {
+  const { isTokenRefusal } = await import('../core/hf-catalogue.mts');
+  const answer = (headers: Record<string, string>, status = 401) => new Response(null, { status, headers });
+  const repo = new URL('https://huggingface.co/api/models/o/n/tree/main');
+  const file = new URL('https://huggingface.co/o/n/resolve/main/a.gguf');
+  const search = new URL('https://huggingface.co/api/models?filter=gguf');
+  const invalid = { 'x-error-message': 'Invalid credentials in Authorization header' };
+  assert.equal(isTokenRefusal(repo, answer(invalid)), true);
+  assert.equal(isTokenRefusal(file, answer(invalid)), true);
+  assert.equal(isTokenRefusal(repo, answer({})), false);
+  assert.equal(isTokenRefusal(file, answer({ 'x-error-message': 'Repository not found' })), false);
+  assert.equal(isTokenRefusal(search, answer({})), true);
+  assert.equal(isTokenRefusal(search, answer({ 'x-error-code': 'RepoNotFound' })), false);
+  assert.equal(isTokenRefusal(search, answer({ 'x-error-code': 'GatedRepo' })), false);
+  assert.equal(isTokenRefusal(repo, answer({ ...invalid, 'x-error-code': 'GatedRepo' })), false);
+  assert.equal(isTokenRefusal(search, answer(invalid, 403)), false);
+});
+
 test('a 401 without a token, or a 403 with one, is not a token refusal', async t => {
   const hf = await server(t);
   let refusals = 0;

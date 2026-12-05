@@ -144,6 +144,18 @@ test('a revoked token on a restricted file: the refusal says the token, not « r
   assert.match(ACCESS_DENIED_TOKEN_REFUSED, /^Hugging Face refuse ton jeton \(révoqué, expiré ou mal copié\) et ce modèle est restreint : corrige le jeton dans Réglages › Général › HuggingFace\.$/);
 });
 
+test('a file of a removed repository (401 RepoNotFound) with a valid token: access denied, not « jeton », and asked once', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(10 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { redirect: 'none' });
+  b.hf.removeRepo(REPO);
+  const { manager, settled } = b.open({ token: async () => 'hf_good' });
+  const job = await settled((await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir)).id);
+  assert.equal(job.state, 'error');
+  assert.equal(job.error, ACCESS_DENIED);
+  assert.deepEqual(b.resolveHits().map(h => h.authorization), ['Bearer hf_good']);
+});
+
 test('a relative redirect stays on the host, so it keeps the token', async t => {
   const b = await bench(t);
   const bytes = randomBytes(10 * KB);

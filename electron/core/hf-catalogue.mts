@@ -43,8 +43,8 @@ export class HfError extends Error {
   }
 }
 
-/** `onTokenRefused`: Hugging Face answered 401 to a request that carried the token — the token itself is refused
- * (revoked, expired, mistyped). The request is then made once more without it, so that what is public stays readable. */
+/** `onTokenRefused`: Hugging Face refused the token itself (isTokenRefusal) on a request that carried it. The request
+ * is then made once more without it, so that what is public stays readable. */
 interface CallOptions { baseUrl?: string; token?: string; signal?: AbortSignal; onTokenRefused?: () => void }
 
 /** The token goes only to huggingface.co (or, in tests, to the host of the injected base URL). */
@@ -52,6 +52,25 @@ export function mayCarryToken(url: URL, baseUrl: string): boolean {
   if (url.hostname === 'huggingface.co') return true;
   if (baseUrl === HF_BASE_URL) return false;
   try { return url.host === new URL(baseUrl).host; } catch { return false; }
+}
+
+const INVALID_CREDENTIALS = 'Invalid credentials in Authorization header';
+/** A repository's own URL: its API (`/api/models/<org>/<name>…`) or one of its files (`/<org>/<name>/resolve/…`). */
+const REPO_URL = /^\/api\/models\/[^/]+\/[^/]+(?:\/|$)|^\/[^/]+\/[^/]+\/resolve\//;
+
+/**
+ * Whether a 401 answered to a request that carried the token means the token itself is refused (revoked, expired,
+ * mistyped), as huggingface_hub reads it (utils/_http.py::hf_raise_for_status): `X-Error-Code: GatedRepo` is a
+ * restricted repository, `RepoNotFound` a repository removed or private; on a repository's URL, a 401 whose
+ * X-Error-Message is not exactly « Invalid credentials in Authorization header » is also a repository not found. The
+ * token is refused only when that message says so, or on another URL (the search) without a repository error code.
+ */
+export function isTokenRefusal(url: URL, response: Response): boolean {
+  if (response.status !== 401) return false;
+  const code = response.headers.get('x-error-code');
+  if (code === 'GatedRepo' || code === 'RepoNotFound') return false;
+  if (response.headers.get('x-error-message') === INVALID_CREDENTIALS) return true;
+  return !REPO_URL.test(url.pathname);
 }
 
 async function getResponse(url: URL, options: CallOptions): Promise<Response> {
@@ -71,9 +90,9 @@ async function getResponse(url: URL, options: CallOptions): Promise<Response> {
   };
   const withToken = !!token && mayCarryToken(url, baseUrl);
   let response = await send(withToken);
-  if (withToken && response.status === 401) {
-    // A 401 to a request with the token: Hugging Face refuses the token (a restricted repository answers 403 to a valid
-    // one). Said to the caller, and asked again without it: a public listing or tree needs no token.
+  if (withToken && isTokenRefusal(url, response)) {
+    // Hugging Face refuses the token itself: said to the caller, and asked again without it (a public listing or tree
+    // needs no token). A repository removed, private or restricted is not that: its answer is handled below as it is.
     await response.body?.cancel().catch(() => {});
     options.onTokenRefused?.();
     response = await send(false);

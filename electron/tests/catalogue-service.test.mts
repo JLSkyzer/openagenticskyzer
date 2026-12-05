@@ -68,6 +68,25 @@ test('a revoked token: the listing and the versions are read without it and say 
   assert.equal('tokenRefused' in await accepted.variants('owner/name'), false);
 });
 
+test('a model removed between the listing and its tree, with a valid token: no « jeton refusé », the token still sent', async t => {
+  const hf = await server(t);
+  const entry = (id: string) => ({
+    id, gated: false, lastModified: '', likes: 1, downloads: 1, tags: ['gguf'],
+    gguf: { architecture: 'llama', context_length: 4096, chat_template: null },
+  });
+  hf.setModels([entry('owner/gone'), entry('owner/kept')]);
+  hf.setFile('owner/gone/a.gguf', new Uint8Array(1000));
+  hf.setFile('owner/kept/a.gguf', new Uint8Array(1000));
+  hf.removeRepo('owner/gone');
+  const catalogue = service({ baseUrl: hf.baseUrl, token: async () => 'hf_good' });
+  const view = await catalogue.list({});
+  assert.equal('tokenRefused' in view, false);
+  assert.ok(view.items.some(item => item.model.id === 'owner/kept'));
+  assert.ok(hf.hits.every(h => h.authorization === 'Bearer hf_good'), JSON.stringify(hf.hits.map(h => [h.path, h.authorization])));
+  await assert.rejects(catalogue.variants('owner/gone'));
+  assert.ok(hf.hits.every(h => h.authorization === 'Bearer hf_good'));
+});
+
 test('the versions of a repository past 20 pages are said incomplete; a repository read whole says nothing', async t => {
   const hf = await server(t);
   hf.pageTrees(1);

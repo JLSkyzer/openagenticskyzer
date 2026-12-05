@@ -13,7 +13,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, statfs, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CUDA_PACK_CORRUPT, CUDA_PACK_DEFAULT_LIMITS, extractPack, type CudaPackManifest } from './cuda-pack-format.mts';
+import { renameWithRetry } from './rename-retry.mts';
 import { formatBytes } from './units.mts';
+
+export { renameWithRetry };
 
 export type CudaPackState = 'unavailable' | 'absent' | 'installing' | 'installed' | 'mismatch';
 export interface CudaPackStatus { state: CudaPackState; downloadBytes: number | null; installedBytes: number | null; installedVersion: string | null; expectedVersion: string }
@@ -24,35 +27,12 @@ export const CUDA_PACK_BUSY = 'Une installation du pack CUDA est déjà en cours
 export const CUDA_PACK_TURN_BUSY = "Une réponse du modèle est en cours : attends la fin avant d'installer ou de désinstaller le pack CUDA.";
 const MAX_REDIRECTS = 5;
 export const CUDA_PACK_IDLE_TIMEOUT_MS = 60_000;
-// The final rename's waits between tries (5 tries, about 2 s in all): an antivirus often holds fresh DLLs a moment.
-const RENAME_DELAYS_MS = [150, 300, 600, 950];
-
 export function cudaPackUnsafeBase(base: string): string {
   return `Dossier du pack CUDA refusé : ${base} doit être un vrai dossier, sans lien ni jonction.`;
 }
 
 export function cudaPackStalled(part: string, idleMs: number): string {
   return `Téléchargement du pack CUDA interrompu : aucune donnée reçue depuis ${String(idleMs / 1000).replace('.', ',')} s (${part}). Rien n'a été installé.`;
-}
-
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-/**
- * rename(from, to), retried on EPERM, EACCES and EBUSY with growing waits (about 2 s in all): Windows refuses to
- * rename a folder while a file in it is open, which an antivirus scan of freshly written DLLs does. The last error is
- * rethrown unchanged.
- */
-export async function renameWithRetry(from: string, to: string, delaysMs: readonly number[] = RENAME_DELAYS_MS): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rename(from, to);
-      return;
-    } catch (error) {
-      const code = errorCode(error);
-      if ((code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') || attempt >= delaysMs.length) throw error;
-      await sleep(delaysMs[attempt]);
-    }
-  }
 }
 
 export function cudaPackDiskNotice(required: number, free: number): string {

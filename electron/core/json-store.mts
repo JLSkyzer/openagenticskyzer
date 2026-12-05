@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readFile, rename, rm, realpath } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readFile, rm, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { renameWithRetry } from './rename-retry.mts';
 
 export function object(value: unknown): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Un objet JSON est attendu');
@@ -70,7 +71,7 @@ export class JsonStore {
         const handle = await open(temp, 'wx', 0o600);
         try { await handle.writeFile(encoded + '\n', 'utf8'); await handle.sync(); }
         finally { await handle.close(); }
-        await rename(temp, file);
+        await renameWithRetry(temp, file);
       } finally { await rm(temp, { force: true }); }
       return structuredClone(value);
     });

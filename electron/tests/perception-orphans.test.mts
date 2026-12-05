@@ -94,7 +94,9 @@ test('a real process run from a folder with an accented name is described and ki
   removeAtEnd(t, dir);
   const exe = join(dir, 'llama-server.exe');
   await copyFile(process.execPath, exe); // a node.exe under an accented path, standing in for llama-server
-  const child = spawn(exe, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000); setTimeout(() => process.exit(4), 60000)'],
+  // Taken just before the spawn: a slow system query below (describeProcess) cannot push it out of tolerance.
+  const startedAt = Date.now();
+  const child = spawn(exe, ['-e','process.stdout.write("ready"); setInterval(() => {}, 1000); setTimeout(() => process.exit(4), 60000)'],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
   // Through terminateAtEnd: the child ends before the folder holding its executable is removed.
   terminateAtEnd(t, { terminate: async () => { if (running(child)) { child.kill(); await once(child, 'exit'); } } });
@@ -102,7 +104,7 @@ test('a real process run from a folder with an accented name is described and ki
   const found = await describeProcess(child.pid!);
   assert.equal(found?.path, exe);
   const file = join(dir, 'server.json');
-  await recordServer(file, { pid: child.pid!, exe, startedAt: Date.now() });
+  await recordServer(file, { pid: child.pid!, exe, startedAt });
   const exited = once(child, 'exit');
   assert.equal(await killRecordedServer(file), 'killed');
   await exited;

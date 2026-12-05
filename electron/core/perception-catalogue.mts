@@ -86,7 +86,7 @@ export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
     model: { path: 'gemma-4-E4B-it-Q4_0.gguf', size: 4_590_807_392, sha256: 'a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2' },
     mmproj: { path: 'mmproj-gemma-4-E4B-it-Q8_0.gguf', size: 559_874_848, sha256: '9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34' },
     tried: true, imageTokens: 1120,
-    strengths: 'N’a rien inventé aux essais du 2026-12-04. Sait aussi écouter (lot 2).',
+    strengths: 'N’a rien inventé aux essais du 2026-12-04. Sait aussi écouter.',
     weaknesses: 'N’a pas vu les défauts d’affichage des essais du 2026-12-04.',
   }),
   entry({
@@ -104,7 +104,7 @@ export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
     model: { path: 'gemma-4-26B-A4B-it-Q4_0.gguf', size: 14_618_145_824, sha256: 'd208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03' },
     mmproj: { path: 'mmproj-gemma-4-26B-A4B-it-Q8_0.gguf', size: 806_408_320, sha256: 'cc4e855736da450bf1e162d8cccfe0ad685727d0c9e04ef7dd8d884f3121039b' },
     tried: false, imageTokens: 1120,
-    strengths: 'Modèle à experts : environ 4 milliards de paramètres actifs par mot.',
+    strengths: 'Modèle à experts : environ 4 milliards de paramètres actifs par mot, d’après Google.',
     weaknesses: UNTRIED,
   }),
   entry({

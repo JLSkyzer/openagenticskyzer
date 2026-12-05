@@ -77,7 +77,7 @@ export default function App() {
           }}
         />
         <ChatProvider key={chatEpoch} activeFolder={activeFolder} initialMessages={initialMessages} onBranchChange={setBranch}>
-          <CommandPalette onOpenSettings={() => openSettingsOn('general')}onHistoryCleared={historyCleared} />
+          <CommandPalette onOpenSettings={() => openSettingsOn('general')} onHistoryCleared={historyCleared} />
           <div style={{ display: 'flex', flex: 1, flexDirection: 'column', minWidth: 0, minHeight: 0 }}>
             <ChatView />
             <ContextBar />

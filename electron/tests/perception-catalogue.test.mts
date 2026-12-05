@@ -57,10 +57,10 @@ test('strengths and weaknesses are the written texts', () => {
   assert.deepEqual(PERCEPTION_MODELS.map((m) => [m.strengths, m.weaknesses]), [
     ['Lit bien le texte d’une capture d’écran (essai du 2026-12-04).',
       'Sur une capture sans défaut, il a signalé un défaut d’affichage qui n’existait pas (essai du 2026-12-04).'],
-    ['N’a rien inventé aux essais du 2026-12-04. Sait aussi écouter (lot 2).',
+    ['N’a rien inventé aux essais du 2026-12-04. Sait aussi écouter.',
       'N’a pas vu les défauts d’affichage des essais du 2026-12-04.'],
     ['Version QAT publiée par Google (entraînée pour la quantification 4 bits).', unknown],
-    ['Modèle à experts : environ 4 milliards de paramètres actifs par mot.', unknown],
+    ['Modèle à experts : environ 4 milliards de paramètres actifs par mot, d’après Google.', unknown],
     ['Le plus grand modèle de la liste.', unknown],
   ]);
 });

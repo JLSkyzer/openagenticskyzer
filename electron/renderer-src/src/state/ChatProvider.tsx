@@ -188,6 +188,8 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
           if (recentEvents.current.length > RECENT_EVENTS) recentEvents.current.splice(0, recentEvents.current.length - RECENT_EVENTS);
         }
         dispatch({ type: 'agent-event', event });
+        // An ended run is never re-attached: its notice is no longer needed here (the one on screen is in the state).
+        if (event.kind === 'done' || event.kind === 'stopped' || event.kind === 'error') unseenImages.current.delete(event.runId);
       }),
     [],
   );

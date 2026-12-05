@@ -7,6 +7,7 @@ import { useRegisterAction } from '../state/ActionRegistry';
 import { useToast } from '../state/ToastProvider';
 import { ACCEPT_ATTRIBUTE, processUpload } from '../state/upload';
 import { withUnsent } from '../state/unsent';
+import { editCancelledBy } from '../state/editing';
 import type { Attachment } from '../ipc/bridge';
 
 // Uncontrolled textarea (ref, not useState) — matches input_bar.py's intent (plain text
@@ -31,6 +32,30 @@ export function InputBar() {
     el.focus();
     el.setSelectionRange(draft.text.length, draft.text.length);
   }, [draft?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A change of branch, a fork or a summary cancelled the ✏️ edit (reducer `editCancels`): the edited text and its files
+  // leave the box, so they are neither sent into another conversation nor appended instead of replacing.
+  const clearBox = useCallback(() => {
+    if (textRef.current) textRef.current.value = '';
+    setAttachments([]);
+  }, []);
+  const editCancels = useRef(state.editCancels);
+  useEffect(() => {
+    if (editCancels.current === state.editCancels) return;
+    editCancels.current = state.editCancels;
+    clearBox();
+  }, [state.editCancels, clearBox]);
+  // A change of folder cancels it too. Handled here, in the same commit as the folder change and BEFORE the effect
+  // below: a message refused in the new folder comes back after the box was emptied, never wiped with it. The state
+  // read is still the previous folder's (its 'folder-loaded' is dispatched after this commit).
+  const editPending = useRef(false);
+  const shownFolder = useRef(activeFolder);
+  useEffect(() => {
+    if (shownFolder.current === activeFolder) return;
+    shownFolder.current = activeFolder;
+    if (editPending.current) clearBox();
+  }, [activeFolder, clearBox]);
+  editPending.current = editCancelledBy(state);
 
   // A message the worker refused comes back here once its folder is on screen (at once, or when that folder is opened
   // again): unlike ✏️ it never replaces what was typed since — it goes first, the new text and files stay (state/unsent.ts).

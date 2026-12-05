@@ -200,7 +200,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(await assistantBubbles(), ['réponse 1', 'réponse 3']);
 
     // ── 6. ✏️ then send the edited text: the saved tail is replaced ────────────────────────────────────────
-    // The box still holds the text of the abandoned edit (leaving a folder does not empty it): empty it, and wait
+    // Leaving the folder cancelled the edit and emptied the box (lot D, D3); emptied again here all the same, and wait
     // for the CUT (not just the text) before typing — otherwise the send can outrun the edit.
     await js(`(() => { const el = document.getElementById('oa-input-ta'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ''); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await js(`document.querySelectorAll('[data-testid="oa-edit-btn"]')[1].click()`);

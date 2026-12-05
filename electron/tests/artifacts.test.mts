@@ -61,7 +61,8 @@ test('artifact-closed closes the panel; a new folder starts without one', () => 
   assert.equal(chatReducer(open, { type: 'folder-loaded', messages: [] }).artifact, null, 'a project’s preview does not follow you into another project');
 });
 
-test('switching branch keeps the panel (as the NiceGUI app did)', () => {
+// Lot D (D3): the preview of a reply that is no longer on screen closes (the NiceGUI app kept it).
+test('switching branch closes the panel', () => {
   const open = { ...initialChatState, artifact: { type: 'html' as const, content: '<p/>' } };
-  assert.notEqual(chatReducer(open, { type: 'branch-switched', id: 'b', messages: [] }).artifact, null);
+  assert.equal(chatReducer(open, { type: 'branch-switched', id: 'b', messages: [] }).artifact, null);
 });

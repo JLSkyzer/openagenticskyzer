@@ -45,12 +45,12 @@ test('messages-truncated (edit) cuts the view and remembers the cut, so the next
   assert.equal(next.error, null);
 });
 
-test('a pending cut is forgotten on any view swap: folder, branch switch, fork, and after a compaction starts', () => {
+// A compaction only forgets the cut once it succeeds (lot D, D3): see edit-cancel.test.mts.
+test('a pending cut is forgotten on any view swap: folder, branch switch, fork', () => {
   const cut = chatReducer(loaded(), { type: 'messages-truncated', keep: 2 });
   assert.equal(chatReducer(cut, { type: 'folder-loaded', messages: [] }).truncatedTo, null);
   assert.equal(chatReducer(cut, { type: 'branch-switched', id: 'main', messages: [...history] }).truncatedTo, null);
   assert.equal(chatReducer(cut, { type: 'branch-created', id: 'b', label: 'Branche 1', branches: [], messages: [] }).truncatedTo, null);
-  assert.equal(chatReducer(cut, { type: 'compaction-started', id: 'c1' }).truncatedTo, null);
 });
 
 test('messages-truncated is ignored while a run is in flight or a summary is being made', () => {

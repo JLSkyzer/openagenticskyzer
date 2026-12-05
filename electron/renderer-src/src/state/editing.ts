@@ -10,6 +10,12 @@ export function lastUserIndex(messages: readonly RoleContent[]): number {
   return -1;
 }
 
+/** ✏️ left a cut pending (the edited text is in the box): a change of view (folder, branch, summary) cancels that edit,
+ * and the input box empties instead of sending the old text into another conversation or appending it. */
+export function editCancelledBy(state: { truncatedTo: number | null }): boolean {
+  return state.truncatedTo !== null;
+}
+
 /** Index of the last assistant message that has text, or -1: the one 🔄 sits under. A tool-only turn
  * shows no bubble (ChatView skips it), so it can never be the one the button is attached to. */
 export function lastAssistantIndex(messages: readonly RoleContent[]): number {

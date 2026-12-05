@@ -2,7 +2,7 @@ import type { AgentEvent, Attachment, BranchInfo, ChatMessage, FolderRun, TurnTi
 // Explicit `.ts`: the unit tests load this file with Node itself (type stripping), which does not resolve
 // extension-less imports the way Vite does.
 import { extractArtifact, type Artifact } from './artifacts.ts';
-import { lastAssistantIndex, lastUserIndex } from './editing.ts';
+import { editCancelledBy, lastAssistantIndex, lastUserIndex } from './editing.ts';
 import { unseenNotice, type PerceptionNotice } from './perception-reports.ts';
 import { callsById, toolCard, toolDetail, withToolCards, type RenderedMessage } from './tool-cards.ts';
 import type { TurnPhase } from './turn-status.ts';
@@ -54,6 +54,10 @@ export interface ChatState {
   // destroy nothing, as in the NiceGUI app). The next send hands it to the worker as `keep`, which cuts
   // the saved history at the same place. null = the view matches what is saved.
   truncatedTo: number | null;
+  // Counts the ✏️ edits a change of view cancelled (branch, fork, summary): the input box empties each time it moves, so
+  // the edited text is never sent into another conversation nor appended instead of replacing. Kept across folders (a
+  // reset would read as a change); a change of folder is handled by the input bar itself (InputBar.tsx).
+  editCancels: number;
   // The side preview (artifact_panel.py): the first html/svg/mermaid/markdown block of the last reply that
   // ended normally. null = panel closed.
   artifact: Artifact | null;
@@ -95,6 +99,7 @@ export const initialChatState: ChatState = {
   compactionId: null,
   completedTurns: 0,
   truncatedTo: null,
+  editCancels: 0,
   artifact: null,
   phase: null,
   turnStartedAt: null,
@@ -187,7 +192,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case 'folder-loaded':
       // A new folder always opens on main: its fork list arrives separately ('branches-loaded').
-      return { ...initialChatState, messages: withToolCards(action.messages) };
+      return { ...initialChatState, editCancels: state.editCancels, messages: withToolCards(action.messages) };
 
     // Never over a run or a summary the page already follows (the same turn, seen from its own send, included).
     case 'run-attached':
@@ -207,6 +212,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         currentBranchId: action.id,
         messages: withToolCards(action.messages),
         truncatedTo: null,
+        editCancels: state.editCancels + (editCancelledBy(state) ? 1 : 0),
+        artifact: null,
         reasoningChoices: {},
         error: null,
         notice: `Branche '${action.label}' créée.`,
@@ -220,6 +227,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         currentBranchId: action.id,
         messages: withToolCards(action.messages),
         truncatedTo: null,
+        editCancels: state.editCancels + (editCancelledBy(state) ? 1 : 0),
+        // Another branch's conversation: the preview of a reply that is not on screen any more closes.
+        artifact: null,
         reasoningChoices: {},
         streamingText: '',
         streamingReasoning: '',
@@ -239,8 +249,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'show-notice':
       return { ...state, notice: action.notice };
 
+    // The pending cut stays: a summary that fails must not turn the next send into an append. Only its success, which
+    // replaces the view, forgets it ('compacted').
     case 'compaction-started':
-      return { ...state, compacting: true, compactionId: action.id, truncatedTo: null, error: null };
+      return { ...state, compacting: true, compactionId: action.id, error: null };
 
     case 'show-error':
       return { ...state, error: action.error };
@@ -248,7 +260,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     // Like fork and switch, a cut replaces what is on screen: ignored while a run or a summary owns it.
     case 'messages-truncated':
       if (state.agentRunning || state.compacting) return state;
-      return { ...state, messages: state.messages.slice(0, action.keep), truncatedTo: action.keep, reasoningChoices: {}, error: null, notice: null, perceptionNotice: null };
+      // The preview closes: the reply it came from may be cut away.
+      return { ...state, messages: state.messages.slice(0, action.keep), truncatedTo: action.keep, artifact: null, reasoningChoices: {}, error: null, notice: null, perceptionNotice: null };
 
     case 'send-started': {
       // `keep` (🔄 regenerate) cuts the view before the message is added — in the same step, so a send
@@ -314,7 +327,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       if (event.kind === 'compacted' || event.kind === 'compact-failed') {
         if (!state.compacting || event.runId !== state.compactionId) return state;
         if (event.kind === 'compact-failed') return { ...state, compacting: false, compactionId: null, error: event.message };
-        return { ...state, compacting: false, compactionId: null, messages: withToolCards(event.messages), reasoningChoices: {}, error: null, notice: 'Contexte compressé avec résumé IA.' };
+        return {
+          ...state, compacting: false, compactionId: null, messages: withToolCards(event.messages), reasoningChoices: {}, error: null, notice: 'Contexte compressé avec résumé IA.',
+          truncatedTo: null, editCancels: state.editCancels + (editCancelledBy(state) ? 1 : 0),
+        };
       }
       // A stale event from a run that Stop already superseded — ignore it rather than
       // corrupting the view of the (now different) active run.

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -925,6 +925,25 @@ test('« Installer et utiliser » asked right after a cancel keeps its wish: the
 });
 
 const noHardLinks = async () => { throw Object.assign(new Error('not supported'), { code: 'ENOTSUP' }); };
+
+test('a partial name that cannot be removed once the file has its final name does not fail the install', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(10 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { redirect: 'none' });
+  const { manager, done, settled } = b.open({
+    // The final name is given, then the .part cannot be removed (here: a non-empty folder stands in for a lock).
+    linkFile: async (existing, path) => {
+      await link(existing, path);
+      await rm(existing);
+      await mkdir(existing);
+      await writeFile(join(existing, 'held'), '');
+    },
+  });
+  const job = await settled((await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir)).id);
+  assert.equal(job.state, 'done', job.error ?? '');
+  assert.equal(done.length, 1);
+  assert.deepEqual(await readFile(join(b.dir, 'a.gguf')), bytes);
+});
 
 for (const [volume, link] of [['a volume with hard links', undefined], ['a volume without hard links', noHardLinks]] as const) {
   test(`a file that appears under the final name during the download is not replaced (${volume})`, async t => {

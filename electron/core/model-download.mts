@@ -54,7 +54,7 @@ export const MODELS_DIR_GONE = 'Le dossier des modèles de ce téléchargement e
 export const NO_HASH = "Ce fichier n'a pas d'empreinte SHA-256 sur Hugging Face : il ne peut pas être vérifié, donc pas installé en un clic.";
 export const FILE_EXISTS = 'Un autre fichier porte déjà ce nom dans le dossier des modèles : il a été laissé intact et rien n\'a été installé.';
 export const FILE_APPEARED = 'Un fichier du même nom est apparu pendant le téléchargement ; il n’a pas été remplacé.';
-export const FILE_BUSY ='Un autre téléchargement en cours écrit déjà ce fichier.';
+export const FILE_BUSY = 'Un autre téléchargement en cours écrit déjà ce fichier.';
 export const FILE_CHANGED = 'Ce fichier a changé sur Hugging Face depuis son affichage : relance le téléchargement depuis le catalogue.';
 export const NETWORK_FAILED = 'Hugging Face est injoignable : le téléchargement est arrêté, et il reprendra où il en était si tu le relances.';
 export const ACCESS_DENIED = "Accès refusé par Hugging Face : ce modèle est restreint.";
@@ -750,7 +750,9 @@ export class ModelDownloads {
       throw error;
     }
     for (const target of targets) {
-      await rm(target.part, { force: true, maxRetries: 3 });
+      // The file has its final name: a .part that cannot be removed (a lock) is left behind, never a failed install.
+      await rm(target.part, { force: true, maxRetries: 3 })
+        .catch(failure => { console.warn(`[model-download] ${(failure as Error).message}`); });
       delete this.parts[target.part];
     }
     job.finalPath = targets[0].final;

@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join } from 'node:path';
+import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { JsonStore } from './json-store.mts';
 import { chunkText, cosineSimilarity } from './semantic-chunk.mts';
 import { embed } from './embeddings.mts';
@@ -10,6 +10,8 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export interface KnowledgeEntry {
   id: string;
   source: string;
+  /** The file the chunk came from (addFileToKnowledge); absent in entries saved before it was recorded. */
+  path?: string;
   chunk: number;
   text: string;
   vector: number[];
@@ -42,20 +44,50 @@ export function knowledgeStorePath(home: string): string {
  * vectors behind (the same class of leak `indexFolder` fixes, applied per-source instead).
  */
 export async function addToKnowledge(source: string, text: string, home: string): Promise<number> {
+  return (await addChunks(source, text, home)).chunks;
+}
+
+/** A file's identity in the base: its path resolved, case-insensitive under Windows. */
+function fileKey(path: string): string {
+  return process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+}
+
+/**
+ * The source name a file is stored under: its base name, or `<nom> (2)`, `(3)`… when that name already holds the chunks
+ * of another file (C8). A name whose chunks came from this same file is its own (re-adding replaces them); a name
+ * whose chunks carry no path (saved before paths were recorded) belongs to a file that cannot be told apart, so it is
+ * never taken over.
+ */
+export function sourceNameFor(entries: readonly KnowledgeEntry[], name: string, path: string): string {
+  const key = fileKey(path);
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? name : `${name} (${n})`;
+    const owners = entries.filter(entry => entry.source === candidate);
+    if (owners.length === 0 || owners.every(entry => typeof entry.path === 'string' && fileKey(entry.path) === key)) return candidate;
+  }
+}
+
+async function addChunks(source: string, text: string, home: string, path?: string): Promise<{ source: string; chunks: number }> {
   const chunks = chunkText(text);
-  if (!chunks.length) return 0;
+  if (!chunks.length) return { source, chunks: 0 };
   await upgradeKnowledge(home);
   const vectors = await embed(chunks);
-  const newEntries: KnowledgeEntry[] = chunks.map((chunkedText, i) => ({
-    id: `${source}:${i}`,
-    source,
-    chunk: i,
-    text: chunkedText,
-    vector: vectors[i],
-  }));
   const store = new JsonStore();
-  await store.update<KnowledgeFile>(knowledgeStorePath(home), { version: KNOWLEDGE_VERSION, entries: [] }, current => withSource(current, source, newEntries));
-  return newEntries.length;
+  let stored = source;
+  await store.update<KnowledgeFile>(knowledgeStorePath(home), { version: KNOWLEDGE_VERSION, entries: [] }, current => {
+    // Named inside the write: two adds of files of the same name never pick the same name.
+    if (path !== undefined && Array.isArray(current?.entries)) stored = sourceNameFor(current.entries, source, path);
+    const newEntries: KnowledgeEntry[] = chunks.map((chunkedText, i) => ({
+      id: `${stored}:${i}`,
+      source: stored,
+      ...(path === undefined ? {} : { path }),
+      chunk: i,
+      text: chunkedText,
+      vector: vectors[i],
+    }));
+    return withSource(current, stored, newEntries);
+  });
+  return { source: stored, chunks: chunks.length };
 }
 
 /** addToKnowledge's write: `source`'s chunks replaced by `newEntries`. Refuses a base of another version (written
@@ -69,7 +101,7 @@ export function withSource(current: KnowledgeFile, source: string, newEntries: K
  * Real, functional counterpart to sidebar.py's "+ Ajouter un document" button — which, verified by
  * reading the whole Python file, only ever shows a ui.notify() hint and never actually reads a
  * file (add_to_knowledge is never called anywhere in that repo). Reads a real .txt/.md file from
- * disk and adds it under its basename as `source`.
+ * disk and adds it under its basename as `source` — `<nom> (2)`… when another file already holds that name.
  */
 export async function addFileToKnowledge(filePath: string, home: string): Promise<{ source: string; chunks: number }> {
   if (!isAbsolute(filePath) || !isAbsolute(home)) throw new Error('Chemins absolus requis');
@@ -78,9 +110,8 @@ export async function addFileToKnowledge(filePath: string, home: string): Promis
   if (!info.isFile()) throw new Error('Fichier introuvable');
   if (info.size > MAX_FILE_BYTES) throw new Error('Fichier trop volumineux (5 Mio maximum)');
   const text = await readFile(filePath, 'utf8');
-  const source = basename(filePath);
-  const chunks = await addToKnowledge(source, text, home);
-  return { source, chunks };
+  // Under its base name, unless that name already holds another file's chunks (sourceNameFor).
+  return addChunks(basename(filePath), text, home, filePath);
 }
 
 export async function listSources(home: string): Promise<string[]> {

@@ -92,6 +92,37 @@ test('addFileToKnowledge reads a real .txt/.md file from disk and adds it by its
   assert.deepEqual(await listSources(home), ['notes.md']);
 });
 
+// C8 (audit 2026-12-05): the source was the file's base name, so adding another notes.md (from another folder) silently
+// replaced the first one's chunks. Both are kept now; re-adding the same file still replaces its own chunks; an entry
+// saved before (no path recorded) is never taken over by another file.
+test('C8: two files of the same name from two folders are both kept; re-adding one replaces only its own chunks', { timeout: 60000 }, async t => {
+  const { root, home } = await fixture(t);
+  const { addFileToKnowledge, listSources, knowledgeStorePath } = await import('../core/knowledge-base.mts');
+  await mkdir(join(root, 'a'));
+  await mkdir(join(root, 'b'));
+  await writeFile(join(root, 'a', 'notes.md'), 'Les chats dorment beaucoup.');
+  await writeFile(join(root, 'b', 'notes.md'), 'Les trains partent à l’heure.');
+  assert.equal((await addFileToKnowledge(join(root, 'a', 'notes.md'), home)).source, 'notes.md');
+  assert.equal((await addFileToKnowledge(join(root, 'b', 'notes.md'), home)).source, 'notes.md (2)');
+  await writeFile(join(root, 'a', 'notes.md'), 'Les chats dorment toute la journée.');
+  assert.equal((await addFileToKnowledge(join(root, 'a', 'notes.md'), home)).source, 'notes.md', 'the same file keeps its name');
+  assert.deepEqual(await listSources(home), ['notes.md', 'notes.md (2)']);
+  const store = JSON.parse(await readFile(knowledgeStorePath(home), 'utf8'));
+  const texts = (source: string) => store.entries.filter((e: any) => e.source === source).map((e: any) => e.text).join(' ');
+  assert.match(texts('notes.md'), /toute la journée/);
+  assert.doesNotMatch(texts('notes.md'), /beaucoup/, 'its old chunks replaced');
+  assert.match(texts('notes.md (2)'), /trains/);
+});
+
+test('C8: an entry saved before (no path recorded) is kept when a file of the same name is added', { timeout: 60000 }, async t => {
+  const { root, home } = await fixture(t);
+  const { addToKnowledge, addFileToKnowledge, listSources } = await import('../core/knowledge-base.mts');
+  await addToKnowledge('guide.md', 'Ancien guide enregistré avant.', home);
+  await writeFile(join(root, 'guide.md'), 'Nouveau guide.');
+  assert.equal((await addFileToKnowledge(join(root, 'guide.md'), home)).source, 'guide.md (2)');
+  assert.deepEqual(await listSources(home), ['guide.md', 'guide.md (2)']);
+});
+
 test('addFileToKnowledge refuses a file whose extension is not .txt or .md', { timeout: 20000 }, async t => {
   const { root, home } = await fixture(t);
   const filePath = join(root, 'binaire.exe');

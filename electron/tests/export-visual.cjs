@@ -158,7 +158,9 @@ app.whenReady().then(async () => {
     assert.deepEqual(opened.at(-1), { folder: alpha, filename: mdName }, 'main.cjs was asked to open exactly the file that was written');
     const md = await readFile(join(alpha, mdName), 'utf8');
     assert.match(md, /^# Conversation — \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n/);
-    assert.match(md, new RegExp(`Dossier : \`${alpha.replace(/\\/g, '\\\\')}\``));
+    // The folder's name only, never its full path (C10, 2026-12-05).
+    assert.ok(md.includes(`Dossier : \`${path.basename(alpha)}\`\n`), 'the folder is named, its path is not written');
+    assert.ok(!md.includes(alpha), 'the full path is not written');
     // No .gguf is active in this harness: the worker writes the header itself (worker.mjs::exportConversation).
     assert.match(md, /Modèle : `Aucun modèle` \(local\)/);
     assert.match(md, /\*\*\[READ\]\*\* `list_dir` —/);

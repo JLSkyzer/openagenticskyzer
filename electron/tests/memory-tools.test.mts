@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, stat } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -197,6 +197,33 @@ test('a memory.md that is a link is refused, never written through', async t => 
   await refuses(invoke('forget_memory', { keyword: 'x' }), /illisible|redirig/i);
   await refuses(invoke('read_memory', {}), /illisible|redirig/i);
   assert.deepEqual(await readdir(outside), [], 'nothing was written through the link');
+});
+
+// C6 (audit 2026-12-05): replacing memory.md by renaming is refused a moment by Windows while another handle holds the
+// target (an antivirus, a read) — reproduced here with a read-only target made writable again 300 ms later.
+test('C6: save_memory retries the rename when the target is held a moment, and keeps every entry', { skip: process.platform !== 'win32' && 'a read-only target refuses a rename only under Windows' }, async t => {
+  const { invoke, projectFile } = await fixture(t);
+  await invoke('save_memory', { facts: 'premier' });
+  await chmod(projectFile, 0o444);
+  const released = new Promise<void>(resolve => setTimeout(() => { void chmod(projectFile, 0o666).catch(() => {}).then(() => resolve()); }, 300));
+  t.after(() => chmod(projectFile, 0o666).catch(() => {}));
+  assert.match(await invoke('save_memory', { facts: 'second' }), /Mémorisé/);
+  await released;
+  const content = await readFile(projectFile, 'utf8');
+  assert.match(content, /premier/);
+  assert.match(content, /second/);
+});
+
+test('C6: a compaction summary that cannot be written is logged, never thrown', async t => {
+  const { project, home } = await fixture(t);
+  await mkdir(join(project, '.openagent', 'memory.md'), { recursive: true }); // a folder in its place: unreadable
+  const errors: string[] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => { errors.push(args.join(' ')); });
+  const { appendCompactionSummary } = await import('../core/memory-tools.mts');
+  await appendCompactionSummary(project, home, 'résumé perdu');
+  assert.equal(errors.length, 1, 'one line in the log');
+  assert.match(errors[0], /résumé de compaction/);
+  assert.match(errors[0], /memory\.md|illisible/);
 });
 
 test('what the tools save reaches the instructions the model is actually given', async t => {

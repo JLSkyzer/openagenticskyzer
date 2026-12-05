@@ -1,8 +1,9 @@
-import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AgentTool } from './agent.mts';
 import { metadataDirectory } from './json-store.mts';
+import { renameWithRetry } from './rename-retry.mts';
 import { defineTool } from './tool-kit.mts';
 
 // Memory is a markdown file of timestamped entries separated by a blank line — the format
@@ -43,7 +44,8 @@ async function writeMemory(file: string, content: string) {
   try {
     const handle = await open(temp, 'wx', 0o600);
     try { await handle.writeFile(content + '\n', 'utf8'); await handle.sync(); } finally { await handle.close(); }
-    await rename(temp, file);
+    // Retried a moment: Windows refuses to rename over a file another handle holds (an antivirus, a read).
+    await renameWithRetry(temp, file);
   } finally { await rm(temp, { force: true }); }
 }
 
@@ -75,14 +77,18 @@ function appendEntry(file: string, facts: string): Promise<'written' | 'empty' |
  * same via append_to_project_memory right after a successful compaction. Unlike save_memory (an
  * explicit user/agent action, which should be told when it fails), this is called from the
  * background compaction flow AFTER the conversation was already replaced: it must never throw,
- * the same way project_memory.py's own save swallows OSError rather than propagate it.
+ * the same way project_memory.py's own save swallows OSError rather than propagate it. A summary not kept (a write
+ * that fails, a memory full) is logged, with the reason.
  */
 export async function appendCompactionSummary(folder: string, home: string, summary: string): Promise<void> {
   if (!isAbsolute(folder) || !isAbsolute(home)) return;
   try {
     const file = join(await metadataDirectory(folder), 'memory.md');
-    await appendEntry(file, summary);
-  } catch { /* a memory write failure must never surface as a compaction failure */ }
+    if (await appendEntry(file, summary) === 'full') console.error(`[mémoire] résumé de compaction non enregistré dans ${file} : mémoire pleine (1 Mio)`);
+  } catch (error) {
+    // A memory write failure must never surface as a compaction failure: logged only.
+    console.error(`[mémoire] résumé de compaction non enregistré pour ${folder} : ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Persistent notes for the agent. Only these tools write memory.md; the file tools cannot reach .openagent. */

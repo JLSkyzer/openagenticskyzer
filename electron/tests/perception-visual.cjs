@@ -821,4 +821,6 @@ function main() {
   });
 }
 
-if (require.main === module && process.versions.electron) main();
+// Electron loads its entry script through its default app, so `require.main === module` is false there: asking the
+// process type is what tells the window run from a plain-node require of the helpers above.
+if (process.type === 'browser') main();

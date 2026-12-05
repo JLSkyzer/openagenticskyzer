@@ -10,9 +10,11 @@ export interface FakeMcpHttpServer {
   url: string;
   sessionId: string;
   receivedRequests: FakeMcpHttpServerReceivedRequest[];
+  /** The path of every request received, redirected ones included (whose body is not recorded). */
+  receivedPaths: string[];
   close(): Promise<void>;
 }
 
 export function startFakeMcpHttpServer(
-  options?: { mode?: 'json' | 'sse' | 'hang'; sessionId?: string; lineEnding?: '\n' | '\r\n'; splitChunks?: boolean },
+  options?: { mode?: 'json' | 'sse' | 'hang'; sessionId?: string; lineEnding?: '\n' | '\r\n'; splitChunks?: boolean; redirectTo?: string },
 ): Promise<FakeMcpHttpServer>;

@@ -86,6 +86,16 @@ export class McpConfigStore {
     const raw = await this.store.read<unknown>(this.path(), []);
     return Array.isArray(raw) ? raw.filter(isValidEntry) : [];
   }
+  /** Changes the list on disk. A file that is not a list (hand-edited, or written by another tool) reads as no server,
+   * but is never replaced: the change is refused and the file left as it is. Entries this app cannot read are kept. */
+  private change(edit: (entries: unknown[]) => unknown[]): Promise<unknown> {
+    return this.store.update<unknown>(this.path(), [], current => {
+      if (!Array.isArray(current)) {
+        throw new Error('Le fichier mcp.json du dossier de données n’est pas une liste de serveurs MCP : corrige-le ou déplace-le. Il n’a pas été modifié.');
+      }
+      return edit(current);
+    });
+  }
   /** Saved servers, most recently added first, each tagged `scope: 'global'`. */
   async list(): Promise<McpServerConfig[]> {
     const entries = await this.validEntries();
@@ -104,7 +114,7 @@ export class McpConfigStore {
       ...(env && Object.keys(env).length ? { env } : {}),
       added_at: new Date().toISOString(),
     };
-    await this.store.update<unknown>(this.path(), [], current => [...(Array.isArray(current) ? current.filter(isValidEntry) : []), entry]);
+    await this.change(entries => [...entries, entry]);
     return this.list();
   }
   /** Adds a remote SSE/HTTP server definition — the other half of the global scope, alongside stdio. */
@@ -116,14 +126,12 @@ export class McpConfigStore {
       ...(headers && Object.keys(headers).length ? { headers } : {}),
       added_at: new Date().toISOString(),
     };
-    await this.store.update<unknown>(this.path(), [], current => [...(Array.isArray(current) ? current.filter(isValidEntry) : []), entry]);
+    await this.change(entries => [...entries, entry]);
     return this.list();
   }
   /** Forgets a server by id — an unknown id is a harmless no-op. */
   async remove(id: string): Promise<McpServerConfig[]> {
-    await this.store.update<unknown>(this.path(), [], current =>
-      (Array.isArray(current) ? current.filter(isValidEntry) : []).filter(e => e.id !== id),
-    );
+    await this.change(entries => entries.filter(e => !(isValidEntry(e) && e.id === id)));
     return this.list();
   }
 }

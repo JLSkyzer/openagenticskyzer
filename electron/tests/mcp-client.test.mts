@@ -6,7 +6,7 @@ import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/fake-mcp-server.cjs', import.meta.url));
 const config = (extraEnv: Record<string, string> = {}) => ({
@@ -424,4 +424,207 @@ test('closeWhere kills the process', { timeout: 30000 }, async t => {
   assert.deepEqual(running.filter(isAlive), []);
   await assert.rejects(pool.session(other, 5000), /fermeture/);
   assert.equal((await pids()).length, running.length, 'no process started after closeAll');
+});
+
+// ---- Lot B (2026-12-05): Windows command resolution, tool errors and non-text content, startup delay, initialized
+// notification and paging, stderr, remote redirects.
+
+const windowsOnly = { skip: process.platform !== 'win32' && 'Windows only: .cmd wrappers and PATHEXT' };
+const tempDir = async (t: any, prefix: string) => {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  return dir;
+};
+/** A `<name>.cmd` in `dir` written like npm's own npx.cmd: it runs node on the fixture with every argument (`%*`). */
+async function cmdWrapper(dir: string, name: string) {
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(join(dir, `${name}.cmd`), `@"${process.execPath}" "${FAKE_SERVER}" %*\r\n`);
+}
+
+test('B1: a bare command is found on PATH through PATHEXT, a .cmd runs through cmd.exe, never an extensionless file', windowsOnly, async t => {
+  const { resolveStdioCommand } = await import('../core/mcp-client.mts');
+  const { writeFile } = await import('node:fs/promises');
+  const dir = await tempDir(t, 'openagent-mcp-path-');
+  await writeFile(join(dir, 'fakesrv'), '#!/bin/sh\n');
+  await cmdWrapper(dir, 'fakesrv');
+  const systemRoot = 'C:\\Windows';
+  const resolved = resolveStdioCommand('fakesrv', ['-y', 'pkg'], { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD', SystemRoot: systemRoot });
+  assert.equal(resolved.file, 'C:\\Windows\\System32\\cmd.exe');
+  assert.equal(resolved.windowsVerbatimArguments, true);
+  assert.deepEqual(resolved.args.slice(0, 4), ['/d', '/v:off', '/s', '/c']);
+  assert.ok(resolved.args[4].includes(join(dir, 'fakesrv.cmd')), resolved.args[4]);
+
+  // An .exe is started directly, by its full path.
+  const node = resolveStdioCommand('node', [], { PATH: dirname(process.execPath), PATHEXT: '.EXE;.CMD', SystemRoot: systemRoot });
+  assert.deepEqual([node.file.toLowerCase(), node.args, node.windowsVerbatimArguments], [process.execPath.toLowerCase(), [], false]);
+
+  // The real npx of this machine (npm's npx.cmd) resolves too: the example the Settings show.
+  const npx = resolveStdioCommand('npx', ['-y', '@modelcontextprotocol/server-filesystem'], process.env);
+  assert.match(npx.file, /cmd\.exe$/i);
+  assert.match(npx.args[4], /npx\.cmd/i);
+});
+
+test('B1: resolution never looks in the current (project) folder: relative or empty PATH entries are skipped', windowsOnly, async t => {
+  const { resolveStdioCommand } = await import('../core/mcp-client.mts');
+  const project = await tempDir(t, 'openagent-mcp-cwd-');
+  await cmdWrapper(project, 'planted');
+  const before = process.cwd();
+  process.chdir(project);
+  try {
+    assert.throws(() => resolveStdioCommand('planted', [], { PATH: `.;;planted-dir;${project}\\..\\nowhere`, PATHEXT: '.CMD', SystemRoot: 'C:\\Windows' }), /commande introuvable : planted/);
+  } finally {
+    process.chdir(before); // Before the folder's removal: Windows cannot remove the current folder.
+  }
+});
+
+test('B1: an argument cmd.exe cannot carry safely (line break, NUL) is refused before anything runs', windowsOnly, async t => {
+  const { resolveStdioCommand } = await import('../core/mcp-client.mts');
+  const dir = await tempDir(t, 'openagent-mcp-refuse-');
+  await cmdWrapper(dir, 'fakesrv');
+  const env = { PATH: dir, PATHEXT: '.CMD', SystemRoot: 'C:\\Windows' };
+  for (const bad of ['a\nb', 'a\rb', 'a\u0000b']) {
+    assert.throws(() => resolveStdioCommand('fakesrv', ['ok', bad], env), /argument refusé/);
+  }
+});
+
+test('B1: a .cmd server on PATH starts, and every argument reaches it intact: no injection, no %VAR% expansion', { ...windowsOnly, timeout: 30000 }, async t => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const dir = await tempDir(t, 'openagent-mcp-cmd-');
+  await cmdWrapper(dir, 'fakesrv');
+  const pwned = join(dir, 'pwned.txt');
+  const argvFile = join(dir, 'argv.json');
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${dir};${savedPath}`;
+  t.after(() => { process.env.PATH = savedPath; });
+  const args = [
+    'tag', 'plain', 'with space', '', 'a&b', 'a|b', 'a^b', 'a<b>c', '(paren)', '%OA_INJ%', '%PATH%', '!OA_INJ!', '100%',
+    'say "hi"', '"', '""', 'trailing\\', 'back\\"slash', `x & echo PWNED> ${pwned}`, `" & echo PWNED> ${pwned} & "`,
+    `^" & echo PWNED> ${pwned} & ^"`, `%OA_INJ:~0,0%& echo PWNED> ${pwned}`, 'é ü 中',
+  ];
+  const { tools, errors } = await mcpTools([{ command: 'fakesrv', args, env: { OA_INJ: 'EXPANDED', FAKE_MCP_ARGV_FILE: argvFile } }]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(toolNames(tools), ['mcp_boom', 'mcp_echo']);
+  assert.deepEqual(JSON.parse(await readFile(argvFile, 'utf8')), args);
+  await assert.rejects(readFile(pwned), { code: 'ENOENT' }, 'no injected command ran');
+});
+
+test('B2: a result marked isError is a tool error, and the server stays up (pool)', { timeout: 30000 }, async t => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const { file, pids } = await pidFileIn(t);
+  const result = JSON.stringify({ isError: true, content: [{ type: 'text', text: 'fichier absent : a.txt' }] });
+  const plain = await mcpTools([config({ FAKE_MCP_CALL_RESULT: result })]);
+  await assert.rejects(plain.tools.find(tool => tool.name === 'mcp_echo')!.execute({ text: 'x' }, new AbortController().signal), /fichier absent : a\.txt/);
+
+  const pool = await pooled(t);
+  const kept = await mcpTools([config({ FAKE_MCP_CALL_RESULT: result, FAKE_MCP_PID_FILE: file })], { pool });
+  await assert.rejects(kept.tools.find(tool => tool.name === 'mcp_echo')!.execute({ text: 'x' }, new AbortController().signal), /fichier absent/);
+  const [pid] = await pids();
+  assert.ok(isAlive(pid), 'a tool error says nothing about the process');
+});
+
+test('B2: image, audio and binary content become one short line each, never their base64', async () => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const png = Buffer.alloc(1000, 7).toString('base64');
+  const wav = Buffer.alloc(10, 1).toString('base64');
+  const blob = Buffer.alloc(5, 2).toString('base64');
+  const result = JSON.stringify({ content: [
+    { type: 'text', text: 'voici' },
+    { type: 'image', mimeType: 'image/png', data: png },
+    { type: 'audio', mimeType: 'audio/wav', data: wav },
+    { type: 'resource', resource: { uri: 'file:///x.bin', mimeType: 'application/octet-stream', blob } },
+    { type: 'resource', resource: { uri: 'file:///a.txt', mimeType: 'text/plain', text: 'contenu texte' } },
+  ] });
+  const { tools } = await mcpTools([config({ FAKE_MCP_CALL_RESULT: result })]);
+  const output = await tools.find(tool => tool.name === 'mcp_echo')!.execute({ text: 'x' }, new AbortController().signal);
+  assert.equal(output, [
+    'voici',
+    '[image image/png, 1000 octets, non affichable]',
+    '[audio audio/wav, 10 octets, non affichable]',
+    '[ressource application/octet-stream file:///x.bin, 5 octets, non affichable]',
+    'contenu texte',
+  ].join('\n'));
+});
+
+test('B3: the first start has its own, longer limit: a short discovery limit does not kill a server still initialising', { timeout: 30000 }, async t => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const slowStart = { FAKE_MCP_INIT_DELAY_MS: '1500' };
+  const plain = await mcpTools([config(slowStart)], { discoveryTimeoutMs: 500 });
+  assert.deepEqual([plain.errors, toolNames(plain.tools)], [[], ['mcp_boom', 'mcp_echo']]);
+  const capped = await mcpTools([config(slowStart)], { discoveryTimeoutMs: 500, startupTimeoutMs: 300 });
+  assert.match(capped.errors[0], /délai dépassé \(initialize\)/);
+
+  const { file, pids } = await pidFileIn(t);
+  const pool = await pooled(t);
+  const kept = await mcpTools([config({ ...slowStart, FAKE_MCP_PID_FILE: file })], { pool, discoveryTimeoutMs: 500 });
+  assert.deepEqual([kept.errors, toolNames(kept.tools)], [[], ['mcp_boom', 'mcp_echo']]);
+  const started = await pids();
+  assert.equal(started.length, 1);
+  assert.ok(isAlive(started[0]));
+});
+
+test('B4: notifications/initialized follows initialize, before any other request (stdio and HTTP)', async t => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const dir = await tempDir(t, 'openagent-mcp-methods-');
+  const methods = join(dir, 'methods.txt');
+  await mcpTools([config({ FAKE_MCP_METHODS_FILE: methods })]);
+  assert.deepEqual((await readFile(methods, 'utf8')).split('\n').filter(Boolean), ['initialize', 'notifications/initialized', 'tools/list']);
+
+  const { startFakeMcpHttpServer } = await import('./fixtures/fake-mcp-http-server.cjs');
+  const fake = await startFakeMcpHttpServer({ mode: 'json' });
+  t.after(() => fake.close());
+  const remote = await mcpTools([{ type: 'http', url: fake.url }]);
+  assert.deepEqual(remote.errors, []);
+  assert.deepEqual(fake.receivedRequests.map(r => r.message.method), ['initialize', 'notifications/initialized', 'tools/list']);
+  assert.equal(fake.receivedRequests[1].headers['mcp-session-id'], fake.sessionId);
+});
+
+test('B4: tools/list is followed through nextCursor, and an endless list stops at a bound, said so', async t => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const dir = await tempDir(t, 'openagent-mcp-pages-');
+  const methods = join(dir, 'methods.txt');
+  const paged = await mcpTools([config({ FAKE_MCP_PAGES: '2', FAKE_MCP_METHODS_FILE: methods })]);
+  assert.deepEqual([paged.errors, toolNames(paged.tools)], [[], ['mcp_boom', 'mcp_echo']]);
+  assert.equal((await readFile(methods, 'utf8')).split('\n').filter(line => line === 'tools/list').length, 2);
+
+  const endless = await mcpTools([config({ FAKE_MCP_PAGES: 'endless' })]);
+  assert.equal(endless.tools.length, 50, 'the pages read before the bound are kept');
+  assert.equal(endless.errors.length, 1);
+  assert.match(endless.errors[0], /liste d’outils incomplète/);
+  assert.equal(endless.servers[0].error, null, 'the server did work');
+});
+
+test('B5: a one-shot session drains stderr: a server that logs a lot before answering is not blocked', { timeout: 30000 }, async () => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const { tools, errors } = await mcpTools([config({ FAKE_MCP_STDERR_BYTES: String(1024 * 1024) })], { discoveryTimeoutMs: 5000, startupTimeoutMs: 10000 });
+  assert.deepEqual([errors, toolNames(tools)], [[], ['mcp_boom', 'mcp_echo']]);
+});
+
+test('B5: a server that dies says why: the end of its stderr, its env secrets masked, the profile path not shown', async () => {
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const { homedir } = await import('node:os');
+  const secret = 'sk-secret-value-12345';
+  const { servers } = await mcpTools([config({ API_KEY: secret, FAKE_MCP_STDERR_QUOTE: 'API_KEY' })]);
+  const error = servers[0].error!;
+  assert.match(error, /^serveur MCP terminé \(code 1\) : .*module introuvable \(fake\)/s);
+  assert.ok(!error.includes(secret), error);
+  assert.ok(!error.toLowerCase().includes(homedir().toLowerCase()), error);
+});
+
+test('B6: a redirect is followed on the same origin only; another origin is refused before any header leaves', async t => {
+  const { startFakeMcpHttpServer } = await import('./fixtures/fake-mcp-http-server.cjs');
+  const { mcpTools } = await import('../core/mcp-client.mts');
+  const moved = await startFakeMcpHttpServer({ mode: 'json', redirectTo: '/mcp/' });
+  t.after(() => moved.close());
+  const same = await mcpTools([{ type: 'http', url: moved.url, headers: { Authorization: 'Bearer same-origin-token' } }]);
+  assert.deepEqual([same.errors, toolNames(same.tools)], [[], ['mcp_boom', 'mcp_echo']]);
+  assert.equal(moved.receivedRequests[0].headers.authorization, 'Bearer same-origin-token');
+
+  const elsewhere = await startFakeMcpHttpServer({ mode: 'json' });
+  t.after(() => elsewhere.close());
+  const sender = await startFakeMcpHttpServer({ mode: 'json', redirectTo: elsewhere.url });
+  t.after(() => sender.close());
+  const cross = await mcpTools([{ type: 'http', url: sender.url, headers: { Authorization: 'Bearer must-not-leave' } }]);
+  assert.equal(cross.tools.length, 0);
+  assert.match(cross.errors[0], /redirection vers une autre origine refusée/);
+  assert.deepEqual(elsewhere.receivedPaths, [], 'nothing was sent to the other origin');
 });

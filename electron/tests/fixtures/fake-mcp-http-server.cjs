@@ -16,17 +16,24 @@
 const { createServer } = require('node:http');
 const { randomUUID } = require('node:crypto');
 
-function startFakeMcpHttpServer({ mode = 'json', sessionId = randomUUID(), lineEnding = '\n', splitChunks = false } = {}) {
+// redirectTo: every request to the original /mcp path is answered 307 to this location (absolute or relative); any
+// other path is served normally — a server moved to /mcp/, or one that sends its clients to another origin.
+function startFakeMcpHttpServer({ mode = 'json', sessionId = randomUUID(), lineEnding = '\n', splitChunks = false, redirectTo } = {}) {
   const receivedRequests = [];
+  const receivedPaths = [];
   const sockets = new Set();
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => { raw += chunk; });
     req.on('end', () => {
+      receivedPaths.push(req.url);
+      if (redirectTo && req.url === '/mcp') { res.writeHead(307, { location: redirectTo }).end(); return; }
       let message;
       try { message = JSON.parse(raw); } catch { res.writeHead(400).end(); return; }
       receivedRequests.push({ headers: req.headers, message });
       const { id, method, params } = message;
+      // A notification (no id) is accepted with no body, as the Streamable HTTP transport says.
+      if (id === undefined) { res.writeHead(202).end(); return; }
 
       if (mode === 'hang') {
         // Headers arrive right away; the body never does — never call res.write()/res.end().
@@ -96,6 +103,7 @@ function startFakeMcpHttpServer({ mode = 'json', sessionId = randomUUID(), lineE
         url: `http://127.0.0.1:${address.port}/mcp`,
         sessionId,
         receivedRequests,
+        receivedPaths,
         close: () => new Promise(r => {
           server.close(() => r(undefined));
           for (const socket of sockets) socket.destroy();

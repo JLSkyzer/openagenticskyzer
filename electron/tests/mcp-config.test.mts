@@ -265,3 +265,31 @@ test('the global mcp.json store never expands placeholders (the user types real 
   const [server] = await store.list() as any[];
   assert.deepEqual(server.args, ['--token=${OA_TEST_TOKEN}']);
 });
+
+test('B7: an mcp.json that is valid JSON but not a list is never overwritten: add, addRemote and remove refuse, the file stays', async t => {
+  const home = await fixture(t);
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const file = join(home, 'mcp.json');
+  const original = JSON.stringify({ mcpServers: { fs: { command: 'npx', args: ['-y', 'server'] } } }, null, 2);
+  await writeFile(file, original);
+  const { McpConfigStore } = await import('../core/mcp-config.mts');
+  const store = new McpConfigStore(home);
+  await assert.rejects(store.add('npx -y autre'), /mcp\.json.*n’est pas une liste/);
+  await assert.rejects(store.addRemote('https://example.invalid/mcp', 'http'), /n’est pas une liste/);
+  await assert.rejects(store.remove('fs'), /n’est pas une liste/);
+  assert.equal(await readFile(file, 'utf8'), original, 'left exactly as it was');
+});
+
+test('B7: an entry the app cannot read is kept on disk when another is added or removed', async t => {
+  const home = await fixture(t);
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const file = join(home, 'mcp.json');
+  const good = { id: 'a1', command: 'ok', args: [], added_at: new Date().toISOString() };
+  const unknown = { id: 'x9', command: 'futur', args: [], added_at: new Date().toISOString(), env: { NUMBER: 3 } };
+  await writeFile(file, JSON.stringify([good, unknown]));
+  const { McpConfigStore } = await import('../core/mcp-config.mts');
+  const store = new McpConfigStore(home);
+  const [added] = await store.add('npx -y autre');
+  await store.remove(added.id);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), [good, unknown]);
+});

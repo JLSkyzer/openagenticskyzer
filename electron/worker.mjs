@@ -6,7 +6,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { getModuleVersion } from 'node-llama-cpp';
 import { SettingsService } from './core/settings.mts';
 import { Conversations } from './core/conversations.mts';
-import { FoldersService } from './core/folders.mts';
+import { FoldersService, folderKey } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
 import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
@@ -497,6 +497,27 @@ function logModelReady(model, contextTokens, loadMs, log, load = null) {
  * is capped at 30 s, a summary is not). Nothing is written unless the model answered AND the branch
  * is still exactly what it was when the summary was requested.
  */
+// The folders whose history could not be read the last time it was served to the page (activate_folder, messages):
+// the page holds no true view of it, so a send, an edit, a save of the messages or a fork — all counted on that view —
+// are refused until a read succeeds (C5).
+const unreadHistories = new Set();
+const historyKey = folder => folderKey(resolve(String(folder)));
+const HISTORY_UNREAD = 'L’historique de ce projet n’a pas pu être relu : rouvre le projet (ou recharge la conversation) avant d’envoyer ou de modifier un message. Rien n’a été modifié.';
+/** The branch's messages, read for the page; a failure is remembered for the folder (and rethrown, with its reason). */
+async function readHistory(folder, branchId) {
+  try {
+    const messages = await conversations.messages(folder, branchId);
+    unreadHistories.delete(historyKey(folder));
+    return messages;
+  } catch (error) {
+    unreadHistories.add(historyKey(folder));
+    throw new Error(`L’historique de ce projet est illisible : ${error instanceof Error ? error.message : String(error)} Rien n’a été modifié ; corrige ou libère le fichier, puis rouvre le projet.`);
+  }
+}
+function refuseUnreadHistory(folder) {
+  if (unreadHistories.has(historyKey(folder))) throw new Error(HISTORY_UNREAD);
+}
+
 /** Dates `folder` as used now in the folder history (a send, a compaction): the retention reads that date. In the
  * background, its failure logged. */
 function touchFolder(folder) {
@@ -1201,7 +1222,14 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // Windows, how run_command's shell behaves (core/system-prompt.mts).
     const offered = offeredTools(tools, agentSettings).map(tool => tool.name);
     controller.signal.throwIfAborted();
-    const { instructions } = await untilAborted(buildInstructions({ folder, home: dataHome, base: basePrompt({ tools: offered, mode: agentSettings.mode, platform: process.platform }) }), controller.signal);
+    const { instructions, warnings: contextWarnings } = await untilAborted(buildInstructions({ folder, home: dataHome, base: basePrompt({ tools: offered, mode: agentSettings.mode, platform: process.platform }) }), controller.signal);
+    // What the persistent context could not take (a file not loaded, an invalid learnings line, a truncation): said in
+    // the turn (C9), the reply would otherwise ignore it without a word.
+    for (const warning of contextWarnings) {
+      const notice = `Contexte persistant : ${warning}.`;
+      log({ event: 'notice', text: notice });
+      post({ kind: 'notice', text: notice });
+    }
     const emit = event => {
       const { type: kind, ...rest } = event;
       // A generation's figures feed the clock only, and never end anything: pieces may still follow (ruling T2-m4).
@@ -1357,7 +1385,18 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // `collected` is assembled (tools, instructions, the model) saves history + the user message, as the
     // screen shows them. Only a conversation file that could not be read leaves `collected` empty: saving []
     // would empty the branch, or overwrite a file deliberately kept because it could not be read.
-    if (collected.length) await conversations.save(folder, branchId, [...collected, ...produced]).catch(() => {});
+    // A save that fails is logged and said in the turn (C3): a notice before the end, and in an error's message — the
+    // screen shows these messages, the file does not hold them.
+    let saveFailure = null;
+    if (collected.length) {
+      try { await conversations.save(folder, branchId, [...collected, ...produced]); }
+      catch (error) {
+        saveFailure = `La conversation n’a pas pu être enregistrée : ${error instanceof Error ? error.message : String(error)}. Les derniers messages affichés ne sont pas dans l’historique du projet.`;
+        console.error(`[tour] ${folder} : ${saveFailure}`);
+        log({ event: 'notice', text: saveFailure });
+        post({ kind: 'notice', text: saveFailure });
+      }
+    }
     // A Stop during the perception ends with no perception process and no server record left, before it is said.
     await endPerception();
     // The stop latency: from the user's stop to here (a stop by the app closing has none). An error logs the turn's
@@ -1369,7 +1408,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // A Stop is the user's own action, taken while they're already looking at the app — never
     // worth an OS notification, unlike a completion or a failure reached while they stepped away.
     if (aborted) post({ kind: 'stopped', timing });
-    else finish('error', { message });
+    else finish('error', { message: saveFailure ? `${message}\n${saveFailure}` : message });
   } finally {
     // Whatever ended the turn (an exception in the closing steps included), before the run leaves `active`.
     await endPerception();
@@ -1867,7 +1906,9 @@ async function handle(message) {
       const { folder: canonical, folders: list } = dataHomeMoved
         ? { folder: await folders.checked(payload.folder), folders: foldersAtMove }
         : await folders.open(payload.folder);
-      const history = await conversations.messages(payload.folder, 'main').catch(() => []);
+      // An unreadable history fails the opening with its reason (C5): served as empty, an edit counted on that view would
+      // cut the real one.
+      const history = await readHistory(payload.folder, 'main');
       result = { history: servedMessages(history), folders: list, folder: canonical };
       track(triggerIndexing(canonical), 'indexation');
     }
@@ -1913,6 +1954,8 @@ async function handle(message) {
       return;
     }
     if (op === 'send') {
+      // The page holds no true view of a history that could not be read (C5): its indices mean nothing.
+      refuseUnreadHistory(payload.folder);
       // A run appends to the same transcript the summary is about to replace.
       if (compactingIn(payload.folder)) throw new Error('Une compaction est en cours dans ce dossier : attends la fin avant d’envoyer un message.');
       // `keep` (✏️ edit / 🔄 regenerate): cut the saved history to its first `keep` messages before the turn.
@@ -2004,9 +2047,13 @@ async function handle(message) {
     if (op === 'read-project-memory') result = await readProjectMemory(payload.folder);
     if (op === 'export-conversation') result = await exportConversation(payload.folder, payload.branchId || 'main', payload.format);
     if (op === 'list-branches') result = await conversations.list(payload.folder);
-    if (op === 'messages') result = servedMessages(await conversations.messages(payload.folder, payload.branchId || 'main'));
-    if (op === 'save-messages') result = await conversations.save(payload.folder, payload.branchId || 'main', payload.messages);
+    if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
+    if (op === 'save-messages') {
+      refuseUnreadHistory(payload.folder);
+      result = await conversations.save(payload.folder, payload.branchId || 'main', payload.messages);
+    }
     if (op === 'fork') {
+      refuseUnreadHistory(payload.folder);
       // The transcript on disk is only complete once the run ended: forking mid-run would cut
       // at an index the renderer computed from a longer, not yet saved, view.
       if (runningIn(payload.folder)) throw new Error('Un message est en cours dans ce dossier : attends la fin avant de créer une branche.');

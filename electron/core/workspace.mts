@@ -68,6 +68,55 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
     const end = rawAt[first + wanted.length];
     return { index: start, text: text.slice(start, end) };
   };
+  /** The 1-based line of each index of `text` (indexes in increasing order), in one pass. */
+  const linesOf = (text: string, indexes: readonly number[]) => {
+    const lines: number[] = [];
+    let line = 1;
+    let from = 0;
+    for (const index of indexes) {
+      for (let at = text.indexOf('\n', from); at >= 0 && at < index; at = text.indexOf('\n', at + 1)) { line++; from = at + 1; }
+      lines.push(line);
+    }
+    return lines;
+  };
+  /** Where `wanted` stands in `visible`, overlapping places included: the first `cap` + 1 at most. */
+  const occurrences = (visible: string, wanted: string, cap: number) => {
+    const found: number[] = [];
+    for (let at = visible.indexOf(wanted); at >= 0 && found.length <= cap; at = visible.indexOf(wanted, at + 1)) found.push(at);
+    return found;
+  };
+  /** Each line without its leading and trailing blanks: two texts that differ only by indentation become equal. */
+  const unindented = (text: string) => text.split('\n').map(line => line.trim()).join('\n');
+  /**
+   * Why `old` cannot be replaced in `text` (onlyOccurrence gave null), in words a model can act on (audit A5): found
+   * several times, with their lines; or not found, with the read_file line prefixes it carries, or the line where it
+   * stands with another indentation. Linear in the sizes, like onlyOccurrence.
+   */
+  const missReason = (text: string, old: string, shown: string) => {
+    const visible = text.replace(/\r\n/g, '\n');
+    const wanted = old.replace(/\r\n/g, '\n');
+    const found = wanted ? occurrences(visible, wanted, 20) : [];
+    if (found.length > 1) {
+      const lines = linesOf(visible, found.slice(0, 20));
+      const more = found.length > 20 ? '…' : '';
+      return `Texte présent ${found.length > 20 ? 'plus de 20' : found.length} fois dans « ${shown} » (lignes ${lines.join(', ')}${more}) : ajoute des lignes voisines pour n’en viser qu’une.`;
+    }
+    let reason = `Texte introuvable dans « ${shown} » : relis le fichier (read_file) et copie le texte exact, espaces compris.`;
+    const wantedLines = wanted.split('\n');
+    const numbered = /^\s*\d+\|/.test(wantedLines[0]) && wantedLines.every(line => !line.trim() || /^\s*\d+\|/.test(line));
+    if (numbered) {
+      const bare = wantedLines.map(line => line.replace(/^\s*\d+\|/, '')).join('\n');
+      const at = bare ? visible.indexOf(bare) : -1;
+      return `${reason} Les préfixes « N| » de read_file ne font pas partie du fichier : retire-les${at >= 0 ? ` (ce texte est à la ligne ${linesOf(visible, [at])[0]})` : ''}.`;
+    }
+    const flat = unindented(wanted).replace(/^\n+|\n+$/g, '');
+    if (flat) {
+      const flatText = unindented(visible);
+      const at = flatText.indexOf(flat);
+      if (at >= 0) reason += ` Ce texte existe avec une autre indentation à la ligne ${linesOf(flatText, [at])[0]} : copie les espaces et tabulations exacts.`;
+    }
+    return reason;
+  };
   /** CRLF when the text has more CRLF line breaks than LF ones, else LF. */
   const usualLineEnding = (text: string) => {
     const crlf = text.split('\r\n').length - 1;
@@ -140,8 +189,22 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
     signal.throwIfAborted(); await safePath(original); await rename(target, recovery);
     return JSON.stringify({ removed: relative(root, target), recovery_path: relative(root, recovery) });
   };
+  /** The tools whose `path` names a folder. */
+  const FOLDER_TOOLS = new Set(['list_dir', 'glob_files', 'grep_codebase', 'delete_dir', 'create_dir']);
+  /** A path that does not exist, said with its path in the project and what to try (audit A5): never Node's ENOENT,
+   * which carries the absolute path. Any other error is returned as it is. */
+  const missingPath = (error: unknown, tool: string, args: Record<string, unknown>) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return error;
+    const typed = typeof args.path === 'string' && args.path ? args.path : '.';
+    const rel = relative(root, typedPath(typed));
+    const shown = !rel ? '.' : rel.startsWith('..') || isAbsolute(rel) ? typed : rel.split(sep).join('/');
+    return new Error(`${FOLDER_TOOLS.has(tool) ? 'Dossier' : 'Fichier'} introuvable : « ${shown} ». Vérifie le chemin avec list_dir ou glob_files.`);
+  };
   const make = (name: string, description: string, category: AgentTool['category'], properties: Record<string, ParamRule>, required: string[], execute: AgentTool['execute']): AgentTool =>
-    defineTool({ name, description, category, properties, required, execute });
+    defineTool({ name, description, category, properties, required, execute: async (args, signal) => {
+      try { return await execute(args, signal); } catch (error) { throw missingPath(error, name, args); }
+    } });
   return [
     make('read_file', 'Lire un fichier texte avec numéros de lignes.', 'read', { path: pathField, offset: { type: 'integer' }, limit: { type: 'integer' } }, ['path'], async (args, signal) => {
       const { text } = await textFile(args.path as string, signal);
@@ -203,9 +266,10 @@ export async function workspaceTools(folder: string, ignoredPatterns: string): P
       return `Créé : ${relative(root, file)}`;
     }),
     make('edit_file', 'Remplacer une occurrence exacte et non ambiguë dans un fichier.', 'write', { path: pathField, old_string: { type: 'string' }, new_string: { type: 'string' } }, ['path', 'old_string', 'new_string'], async (args, signal) => {
+      if (args.old_string === args.new_string) throw new Error('old_string et new_string sont identiques : rien à modifier');
       const { file, text, raw, bom } = await textFile(args.path as string, signal);
       const found = onlyOccurrence(text, args.old_string as string);
-      if (!found) throw new Error('Le texte à remplacer doit avoir exactement une occurrence');
+      if (!found) throw new Error(missReason(text, args.old_string as string, relative(root, file).split(sep).join('/')));
       // The new lines take the ending of the text they replace, else the file's own: a CRLF file stays CRLF, an LF
       // file LF, and the endings outside the replaced region are never touched.
       const eol = /\r?\n/.exec(found.text)?.[0] ?? usualLineEnding(text);

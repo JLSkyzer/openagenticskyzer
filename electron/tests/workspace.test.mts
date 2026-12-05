@@ -62,7 +62,7 @@ test('edit_file on a CRLF file: a multi-line old_string matches, and the file st
   await invoke('edit_file', { path: 'crlf.txt', old_string: 'trois', new_string: 'trois\nquatre' });
   assert.equal(await readFile(file, 'utf8'), 'UN\r\nDEUX\r\nDEUX-BIS\r\ntrois\r\nquatre\r\n', 'a single-line match gets the file\'s CRLF too');
   await writeFile(file, 'x\r\ny\r\nx\r\ny\r\n');
-  await assert.rejects(invoke('edit_file', { path: 'crlf.txt', old_string: 'x\ny', new_string: 'z' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' });
+  await assert.rejects(invoke('edit_file', { path: 'crlf.txt', old_string: 'x\ny', new_string: 'z' }), { message: 'Texte présent 2 fois dans « crlf.txt » (lignes 1, 3) : ajoute des lignes voisines pour n’en viser qu’une.' });
   assert.equal(await readFile(file, 'utf8'), 'x\r\ny\r\nx\r\ny\r\n', 'two matches whatever the line endings: refused, nothing written');
 });
 
@@ -79,7 +79,7 @@ test('edit_file keeps an LF file LF, and touches a mixed file only inside the re
   assert.equal(await readFile(mixed, 'utf8'), 'a\r\nb\nC\r\nD\r\nD2\ne\n');
   // Two places the model sees as the same text (read_file shows 1|p 2|q 3|p 4|q) are ambiguous, whatever their endings.
   await writeFile(mixed, 'p\nq\r\np\r\nq\n');
-  await assert.rejects(invoke('edit_file', { path: 'mixed.txt', old_string: 'p\nq', new_string: 'P\nQ' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' });
+  await assert.rejects(invoke('edit_file', { path: 'mixed.txt', old_string: 'p\nq', new_string: 'P\nQ' }), { message: 'Texte présent 2 fois dans « mixed.txt » (lignes 1, 3) : ajoute des lignes voisines pour n’en viser qu’une.' });
   assert.equal(await readFile(mixed, 'utf8'), 'p\nq\r\np\r\nq\n');
 });
 
@@ -88,7 +88,7 @@ test('edit_file refuses overlapping occurrences: the model cannot tell them apar
   for (const content of ['  }\n}\n}\n', 'x\nx\nx\n', 'x\r\nx\r\nx\r\n']) {
     await writeFile(join(a, 'o.txt'), content);
     const old = content.includes('}') ? '}\n}' : 'x\nx';
-    await assert.rejects(invoke('edit_file', { path: 'o.txt', old_string: old, new_string: 'Z' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' }, JSON.stringify(content));
+    await assert.rejects(invoke('edit_file', { path: 'o.txt', old_string: old, new_string: 'Z' }), { message: 'Texte présent 2 fois dans « o.txt » (lignes 1, 2) : ajoute des lignes voisines pour n’en viser qu’une.' }, JSON.stringify(content));
     assert.equal(await readFile(join(a, 'o.txt'), 'utf8'), content);
   }
 });
@@ -114,7 +114,7 @@ test('edit_file: a long old_string on a large repetitive file is judged quickly,
   await writeFile(join(a, 'big.txt'), line.repeat(100000));
   const old = 'const x = value;  \n'.repeat(5000) + 'b';
   const started = Date.now();
-  await assert.rejects(invoke('edit_file', { path: 'big.txt', old_string: old, new_string: 'Z' }), { message: 'Le texte à remplacer doit avoir exactement une occurrence' });
+  await assert.rejects(invoke('edit_file', { path: 'big.txt', old_string: old, new_string: 'Z' }), { message: 'Texte introuvable dans « big.txt » : relis le fichier (read_file) et copie le texte exact, espaces compris.' });
   assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
 });
 
@@ -395,4 +395,48 @@ test('edit_file answers its success line then a unified diff of the change, boun
   assert.equal(lines.at(-1), '[diff tronqué]');
   assert.equal(lines.length - 1, 60, 'the diff part, marker included, is 60 lines');
   assert.equal(await readFile(join(a, 'big.txt'), 'utf8'), big + '\nFIN\n', 'the whole edit is written: only the shown diff is cut');
+});
+
+// A5 (audit 2026-12-05): the file tools' errors must tell a small model what to do next.
+test('edit_file: text not found says to read the file again, and spots read_file line prefixes and indentation', async t => {
+  const { a, invoke } = await fixture(t);
+  await writeFile(join(a, 'src.ts'), 'function f() {\n    return 1;\n}\n');
+  const plain = 'Texte introuvable dans « src.ts » : relis le fichier (read_file) et copie le texte exact, espaces compris.';
+  await assert.rejects(invoke('edit_file', { path: 'src.ts', old_string: 'absent', new_string: 'x' }), { message: plain });
+  await assert.rejects(invoke('edit_file', { path: 'src.ts', old_string: '2|    return 1;', new_string: 'x' }),
+    { message: `${plain} Les préfixes « N| » de read_file ne font pas partie du fichier : retire-les (ce texte est à la ligne 2).` });
+  await assert.rejects(invoke('edit_file', { path: 'src.ts', old_string: 'function f() {\n  return 1;\n}', new_string: 'x' }),
+    { message: `${plain} Ce texte existe avec une autre indentation à la ligne 1 : copie les espaces et tabulations exacts.` });
+  assert.equal(await readFile(join(a, 'src.ts'), 'utf8'), 'function f() {\n    return 1;\n}\n', 'nothing written');
+});
+
+test('edit_file: several occurrences are refused with their line numbers', async t => {
+  const { a, invoke } = await fixture(t);
+  await writeFile(join(a, 'r.txt'), 'x = 1\ny = 2\r\nx = 1\nz\nx = 1\n');
+  await assert.rejects(invoke('edit_file', { path: 'r.txt', old_string: 'x = 1', new_string: 'x = 2' }),
+    { message: 'Texte présent 3 fois dans « r.txt » (lignes 1, 3, 5) : ajoute des lignes voisines pour n’en viser qu’une.' });
+});
+
+test('edit_file refuses an old_string equal to new_string: nothing to change', async t => {
+  const { a, invoke } = await fixture(t);
+  await writeFile(join(a, 's.txt'), 'abc\n');
+  await assert.rejects(invoke('edit_file', { path: 's.txt', old_string: 'abc', new_string: 'abc' }), { message: 'old_string et new_string sont identiques : rien à modifier' });
+});
+
+test('a missing file or folder is named by its path in the project, never the absolute path nor ENOENT, with what to try', async t => {
+  const { a, invoke } = await fixture(t);
+  await mkdir(join(a, 'src'));
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    ['read_file', { path: 'src/absent.ts' }, 'Fichier introuvable : « src/absent.ts ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['read_file', { path: 'nowhere/absent.ts' }, 'Fichier introuvable : « nowhere/absent.ts ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['view_file', { path: 'src\\absent.ts' }, 'Fichier introuvable : « src/absent.ts ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['grep_file', { path: 'absent.ts', pattern: 'x' }, 'Fichier introuvable : « absent.ts ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['edit_file', { path: 'absent.ts', old_string: 'a', new_string: 'b' }, 'Fichier introuvable : « absent.ts ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['delete_file', { path: 'absent.ts' }, 'Fichier introuvable : « absent.ts ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['list_dir', { path: 'nowhere' }, 'Dossier introuvable : « nowhere ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['glob_files', { pattern: '*.ts', path: 'nowhere' }, 'Dossier introuvable : « nowhere ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['grep_codebase', { pattern: 'x', path: 'nowhere' }, 'Dossier introuvable : « nowhere ». Vérifie le chemin avec list_dir ou glob_files.'],
+    ['delete_dir', { path: 'nowhere' }, 'Dossier introuvable : « nowhere ». Vérifie le chemin avec list_dir ou glob_files.'],
+  ];
+  for (const [tool, args, message] of cases) await assert.rejects(invoke(tool, args), { message }, `${tool} ${JSON.stringify(args)}`);
 });

@@ -41,6 +41,33 @@ test('429 on the listing, the versions and the install: said as a request limit,
   assert.equal((await catalogue.list({})).error, null, 'a limited answer is not kept');
 });
 
+test('a revoked token: the listing and the versions are read without it and say the token is refused, never offline', async t => {
+  const hf = await server(t);
+  hf.setModels([{
+    id: 'owner/name', gated: false, lastModified: '', likes: 1, downloads: 1, tags: ['gguf'],
+    gguf: { architecture: 'llama', context_length: 4096, chat_template: null },
+  }]);
+  hf.setFile('owner/name/a.gguf', new Uint8Array(1000));
+  hf.refuseToken('hf_revoked');
+  const catalogue = service({ baseUrl: hf.baseUrl, token: async () => 'hf_revoked' });
+  const view = await catalogue.list({});
+  assert.equal(view.error, null);
+  assert.equal(view.tokenRefused, true);
+  assert.deepEqual(view.items.map(item => item.model.id), ['owner/name']);
+  const detail = await catalogue.variants('owner/name');
+  assert.equal(detail.tokenRefused, true);
+  assert.deepEqual(detail.variants.map(v => v.name), ['a']);
+  assert.equal((await catalogue.variant('owner/name', 'a')).name, 'a');
+  // Once refused in a listing, the token is not sent again for that listing's other requests.
+  const sentAfterRefusal = hf.hits.slice(2, 3).map(h => h.authorization);
+  assert.deepEqual(sentAfterRefusal, [undefined]);
+
+  hf.refuseToken(null);
+  const accepted = service({ baseUrl: hf.baseUrl, token: async () => 'hf_good' });
+  assert.equal('tokenRefused' in await accepted.list({}), false, 'an accepted token says nothing');
+  assert.equal('tokenRefused' in await accepted.variants('owner/name'), false);
+});
+
 test('the versions of a repository past 20 pages are said incomplete; a repository read whole says nothing', async t => {
   const hf = await server(t);
   hf.pageTrees(1);

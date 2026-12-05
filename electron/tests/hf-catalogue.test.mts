@@ -82,6 +82,43 @@ test('401 and 403 are `gated`, on the listing and on the tree', async t => {
   await assert.rejects(searchModels({ baseUrl: hf.baseUrl }), (e: any) => e instanceof HfError && e.kind === 'bad-answer');
 });
 
+test('a refused token (401): the public listing and tree are read again without it, and the refusal is said', async t => {
+  const hf = await server(t);
+  hf.setModels([listing()]);
+  hf.setFile('owner/name/a.gguf', new Uint8Array(3));
+  hf.refuseToken('hf_revoked');
+  let refusals = 0;
+  const onTokenRefused = () => { refusals++; };
+  const models = await searchModels({ baseUrl: hf.baseUrl, token: 'hf_revoked', onTokenRefused });
+  assert.deepEqual(models.map(m => m.id), ['owner/name']);
+  const variants = await modelVariants('owner/name', { baseUrl: hf.baseUrl, token: 'hf_revoked', onTokenRefused });
+  assert.deepEqual(variants.map(v => v.name), ['a']);
+  assert.equal(refusals, 2);
+  assert.deepEqual(hf.hits.map(h => h.authorization), ['Bearer hf_revoked', undefined, 'Bearer hf_revoked', undefined]);
+});
+
+test('a refused token on a restricted repository: still `gated`, and the token refusal is said', async t => {
+  const hf = await server(t);
+  hf.setFile('owner/name/a.gguf', new Uint8Array(3), { treeStatus: 401 });
+  hf.refuseToken('hf_revoked');
+  let refusals = 0;
+  await assert.rejects(modelVariants('owner/name', { baseUrl: hf.baseUrl, token: 'hf_revoked', onTokenRefused: () => { refusals++; } }),
+    (e: any) => e instanceof HfError && e.kind === 'gated');
+  assert.equal(refusals, 1);
+});
+
+test('a 401 without a token, or a 403 with one, is not a token refusal', async t => {
+  const hf = await server(t);
+  let refusals = 0;
+  const onTokenRefused = () => { refusals++; };
+  hf.failApi(401);
+  await assert.rejects(searchModels({ baseUrl: hf.baseUrl, onTokenRefused }), (e: any) => e instanceof HfError && e.kind === 'gated');
+  hf.failApi(403);
+  await assert.rejects(searchModels({ baseUrl: hf.baseUrl, token: 'hf_ok', onTokenRefused }), (e: any) => e instanceof HfError && e.kind === 'gated');
+  assert.equal(refusals, 0);
+  assert.equal(hf.hits.length, 2, 'no request made again');
+});
+
 // One .gguf per page of the tree: `files` pages in all.
 async function pagedRepo(t: { after(fn: () => unknown): void }, files: number) {
   const hf = await server(t);

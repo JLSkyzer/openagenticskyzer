@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   ModelDownloads, sha256File, HASH_MISMATCH, NOT_ENOUGH_DISK, MODEL_DISK_MARGIN_BYTES, DISK_FULL, MODELS_DIR_GONE,
-  NO_HASH, FILE_EXISTS, FILE_APPEARED, FILE_BUSY, NETWORK_FAILED, ACCESS_DENIED, URL_REFUSED,
+  NO_HASH, FILE_EXISTS, FILE_APPEARED, FILE_BUSY, NETWORK_FAILED, ACCESS_DENIED, ACCESS_DENIED_TOKEN_REFUSED, URL_REFUSED,
   type DownloadJob,
 } from '../core/model-download.mts';
 import { CatalogueInstalls } from '../core/catalogue-service.mts';
@@ -118,6 +118,30 @@ test('Review Focus 1: the token goes to huggingface, never across a redirect to 
   assert.equal(hits[1].authorization, undefined);
   assert.equal(hits[0].userAgent, 'openagent');
   assert.equal((await readFile(b.store, 'utf8')).includes('hf_secret_value'), false, 'the token is never persisted');
+});
+
+test('a revoked token (401) does not stop a public file: it is downloaded again without the token', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(10 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { redirect: 'none' });
+  b.hf.refuseToken('hf_revoked');
+  const { manager, settled } = b.open({ token: async () => 'hf_revoked' });
+  const job = await settled((await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir)).id);
+  assert.equal(job.state, 'done', job.error ?? '');
+  assert.deepEqual(await readFile(join(b.dir, 'a.gguf')), bytes);
+  assert.deepEqual(b.resolveHits().map(h => h.authorization), ['Bearer hf_revoked', undefined]);
+});
+
+test('a revoked token on a restricted file: the refusal says the token, not « restreint » alone', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(10 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { status: 401 });
+  b.hf.refuseToken('hf_revoked');
+  const { manager, settled } = b.open({ token: async () => 'hf_revoked' });
+  const job = await settled((await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir)).id);
+  assert.equal(job.state, 'error');
+  assert.equal(job.error, ACCESS_DENIED_TOKEN_REFUSED);
+  assert.match(ACCESS_DENIED_TOKEN_REFUSED, /^Hugging Face refuse ton jeton \(révoqué, expiré ou mal copié\) et ce modèle est restreint : corrige le jeton dans Réglages › Général › HuggingFace\.$/);
 });
 
 test('a relative redirect stays on the host, so it keeps the token', async t => {

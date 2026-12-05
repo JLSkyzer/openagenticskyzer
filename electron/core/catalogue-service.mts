@@ -194,7 +194,11 @@ export class ToolSupportChecker {
 
 /** `toolChecksCut`: some tool checks were still running at the listing's budget, so their « unknown » may only mean
  * « not checked yet ». They go on and are kept: the page looks again a few seconds later (final review I3). */
-export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | 'rate-limited' | null; toolChecksCut: boolean }
+/** `tokenRefused`: Hugging Face refused the token of the settings (revoked, expired, mistyped); what is public was read
+ * without it. Present only when true: the page says HF_TOKEN_REFUSED_NOTICE. */
+export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | 'rate-limited' | null; toolChecksCut: boolean; tokenRefused?: true }
+/** What the page says beside a listing or a detail read with a refused token. */
+export const HF_TOKEN_REFUSED_NOTICE = 'Hugging Face refuse ton jeton d’accès (révoqué, expiré ou mal copié) : le catalogue public est lu sans lui, les modèles restreints restent fermés. Corrige-le ou retire-le dans Réglages › Général › HuggingFace.';
 /** A variant as the model's detail shows it: its estimated fit, and whether it can be installed in one click. */
 export interface CatalogueVariant extends ModelVariant { fit: Fit; hashed: boolean }
 
@@ -279,12 +283,17 @@ export class CatalogueService {
     const machine = Promise.all([this.deps.hardware(), this.deps.contextSize()]);
     machine.catch(() => {});
     const { baseUrl } = this.deps;
-    const token = await this.deps.token().catch(() => undefined);
+    const configured = await this.deps.token().catch(() => undefined);
+    // Refused once in this listing: not sent again for its other requests, and said in the view.
+    let tokenRefused = false;
+    const onTokenRefused = () => { tokenRefused = true; };
+    const token = () => (tokenRefused ? undefined : configured);
+    const said = (view: CatalogueView): CatalogueView => (tokenRefused ? { ...view, tokenRefused: true } : view);
     let models: CatalogueModel[];
     try {
-      models = (await this.search({ query: query || undefined, sort, limit: VARIANT_MODELS, baseUrl, token, signal })).slice(0, VARIANT_MODELS);
+      models = (await this.search({ query: query || undefined, sort, limit: VARIANT_MODELS, baseUrl, token: token(), signal, onTokenRefused })).slice(0, VARIANT_MODELS);
     } catch (error) {
-      if (error instanceof HfError || signal.aborted) return unreachableView(rateLimited(error) ? 'rate-limited' : 'offline');
+      if (error instanceof HfError || signal.aborted) return said(unreachableView(rateLimited(error) ? 'rate-limited' : 'offline'));
       throw error;
     }
     // The tool checks start now, all queued (the checker runs them one at a time and keeps each answer), not after
@@ -300,7 +309,7 @@ export class CatalogueService {
       let variants: ModelVariant[] | null = null;
       let gated = false;
       try {
-        variants = await this.fetchVariants(model.id, { baseUrl, token, signal });
+        variants = await this.fetchVariants(model.id, { baseUrl, token: token(), signal, onTokenRefused });
       } catch (error) {
         // Restricted: listed, never in one click. Unreachable or cut by the budget: left out of this listing, which is
         // then not kept. A tree Hugging Face answers wrongly: left out.
@@ -320,28 +329,34 @@ export class CatalogueService {
       if (!chosen && score.fit !== 'none') score.sentence = `${score.sentence} ${NO_HASH_SENTENCE}`;
       return { model, variant: chosen, score };
     });
-    if (models.length > 0 && unreachable === models.length) return unreachableView(limited ? 'rate-limited' : 'offline');
+    if (models.length > 0 && unreachable === models.length) return said(unreachableView(limited ? 'rate-limited' : 'offline'));
     const items = scored.filter((item): item is RecommendationInput => item !== null);
-    const view: CatalogueView = { recommendation: recommend(items), items, error: null, toolChecksCut };
-    if (complete) this.keep(key, view);
+    const view: CatalogueView = said({ recommendation: recommend(items), items, error: null, toolChecksCut });
+    // A listing read with a refused token is not kept: once the token is corrected, the next opening uses it.
+    if (complete && !tokenRefused) this.keep(key, view);
     return view;
   }
 
   /** A repository's variants with their fit on this machine, and the one an install would take. `truncated`: only the
-   * first pages of the repository were read. */
-  async variants(repo: unknown): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true }> {
+   * first pages of the repository were read. `tokenRefused`: as in CatalogueView. */
+  async variants(repo: unknown): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true; tokenRefused?: true }> {
     const id = checkRepoId(repo);
     const { signal } = this.closing;
     signal.throwIfAborted();
     const machine = Promise.all([this.deps.hardware(), this.deps.contextSize()]);
     machine.catch(() => {});
     let truncated = false;
-    const variants = await this.fetchVariants(id, { baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined), signal, onTruncated: () => { truncated = true; } });
+    let tokenRefused = false;
+    const variants = await this.fetchVariants(id, {
+      baseUrl: this.deps.baseUrl, token: await this.deps.token().catch(() => undefined), signal,
+      onTruncated: () => { truncated = true; }, onTokenRefused: () => { tokenRefused = true; },
+    });
     const [hardware, contextSize] = await untilAborted(machine, signal);
     return {
       variants: variants.map(variant => ({ ...variant, fit: fitOf(variant, hardware, contextSize), hashed: hashed(variant) })),
       chosen: chooseVariant(variants, hardware, contextSize)?.name ?? null,
       ...(truncated ? { truncated: true as const } : {}),
+      ...(tokenRefused ? { tokenRefused: true as const } : {}),
     };
   }
 

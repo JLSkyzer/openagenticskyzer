@@ -43,7 +43,9 @@ export class HfError extends Error {
   }
 }
 
-interface CallOptions { baseUrl?: string; token?: string; signal?: AbortSignal }
+/** `onTokenRefused`: Hugging Face answered 401 to a request that carried the token — the token itself is refused
+ * (revoked, expired, mistyped). The request is then made once more without it, so that what is public stays readable. */
+interface CallOptions { baseUrl?: string; token?: string; signal?: AbortSignal; onTokenRefused?: () => void }
 
 /** The token goes only to huggingface.co (or, in tests, to the host of the injected base URL). */
 export function mayCarryToken(url: URL, baseUrl: string): boolean {
@@ -54,17 +56,27 @@ export function mayCarryToken(url: URL, baseUrl: string): boolean {
 
 async function getResponse(url: URL, options: CallOptions): Promise<Response> {
   const baseUrl = options.baseUrl ?? HF_BASE_URL;
-  const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: 'application/json' };
   const token = options.token?.trim();
-  if (token && mayCarryToken(url, baseUrl)) headers.Authorization = `Bearer ${token}`;
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  let response: Response;
-  try {
-    response = await fetch(url, { headers, signal });
-  } catch (error: any) {
-    if (options.signal?.aborted) throw error; // the caller cancelled: not a network problem
-    throw new HfError('offline', error?.name === 'TimeoutError' ? `Hugging Face ne répond pas (>${TIMEOUT_MS / 1000} s)` : 'Hugging Face est injoignable');
+  const send = async (withToken: boolean): Promise<Response> => {
+    const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: 'application/json' };
+    if (withToken) headers.Authorization = `Bearer ${token}`;
+    try {
+      return await fetch(url, { headers, signal });
+    } catch (error: any) {
+      if (options.signal?.aborted) throw error; // the caller cancelled: not a network problem
+      throw new HfError('offline', error?.name === 'TimeoutError' ? `Hugging Face ne répond pas (>${TIMEOUT_MS / 1000} s)` : 'Hugging Face est injoignable');
+    }
+  };
+  const withToken = !!token && mayCarryToken(url, baseUrl);
+  let response = await send(withToken);
+  if (withToken && response.status === 401) {
+    // A 401 to a request with the token: Hugging Face refuses the token (a restricted repository answers 403 to a valid
+    // one). Said to the caller, and asked again without it: a public listing or tree needs no token.
+    await response.body?.cancel().catch(() => {});
+    options.onTokenRefused?.();
+    response = await send(false);
   }
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel().catch(() => {});
@@ -119,7 +131,7 @@ function parseModel(entry: unknown): CatalogueModel | null {
   };
 }
 
-export async function searchModels(options: { query?: string; sort?: CatalogueSort; limit?: number; baseUrl?: string; token?: string; signal?: AbortSignal } = {}): Promise<CatalogueModel[]> {
+export async function searchModels(options: { query?: string; sort?: CatalogueSort; limit?: number } & CallOptions = {}): Promise<CatalogueModel[]> {
   const url = new URL('/api/models', options.baseUrl ?? HF_BASE_URL);
   url.searchParams.set('filter', 'gguf');
   const query = options.query?.trim();
@@ -182,14 +194,16 @@ function nextLink(response: Response, current: URL): URL | null {
 }
 
 /** `onTruncated`: the tree has more than MAX_TREE_PAGES pages, so the answer covers only the first ones. */
-export async function modelVariants(id: string, options: { baseUrl?: string; token?: string; signal?: AbortSignal; onTruncated?: () => void } = {}): Promise<ModelVariant[]> {
+export async function modelVariants(id: string, options: CallOptions & { onTruncated?: () => void } = {}): Promise<ModelVariant[]> {
   if (!isRepoId(id)) throw new HfError('bad-answer', 'Identifiant de dépôt invalide');
   let url: URL | null = new URL(`/api/models/${id}/tree/main`, options.baseUrl ?? HF_BASE_URL);
   url.searchParams.set('recursive', 'true');
   const entries: unknown[] = [];
+  // A token refused on one page is not sent again for the next ones.
+  const call: CallOptions = { ...options, onTokenRefused: () => { call.token = undefined; options.onTokenRefused?.(); } };
   for (let page = 0; url && page < MAX_TREE_PAGES; page++) {
-    const response = await getResponse(url, options);
-    const body = await readJson(response, options);
+    const response = await getResponse(url, call);
+    const body = await readJson(response, call);
     if (!Array.isArray(body)) throw new HfError('bad-answer', 'Arbre de fichiers inattendu');
     entries.push(...body);
     url = nextLink(response, url);

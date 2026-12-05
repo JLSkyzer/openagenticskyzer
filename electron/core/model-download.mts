@@ -58,6 +58,8 @@ export const FILE_BUSY = 'Un autre téléchargement en cours écrit déjà ce fi
 export const FILE_CHANGED = 'Ce fichier a changé sur Hugging Face depuis son affichage : relance le téléchargement depuis le catalogue.';
 export const NETWORK_FAILED = 'Hugging Face est injoignable : le téléchargement est arrêté, et il reprendra où il en était si tu le relances.';
 export const ACCESS_DENIED = "Accès refusé par Hugging Face : ce modèle est restreint.";
+/** A restricted file asked with a token Hugging Face refuses: the token is what to correct first. */
+export const ACCESS_DENIED_TOKEN_REFUSED = 'Hugging Face refuse ton jeton (révoqué, expiré ou mal copié) et ce modèle est restreint : corrige le jeton dans Réglages › Général › HuggingFace.';
 export const FILE_NOT_FOUND = 'Ce fichier est introuvable sur Hugging Face.';
 export const URL_REFUSED = 'Adresse de téléchargement refusée.';
 export const WRITE_REFUSED = "Écriture impossible dans le dossier des modèles : le fichier y est refusé ou tenu par un autre programme.";
@@ -591,8 +593,8 @@ export class ModelDownloads {
     try {
       arm();
       const requestedAt = performance.now();
-      const response = await this.follow(target.url, offset, signal);
-      let position = await this.positionOf(response, target, offset);
+      const { response, tokenRefused } = await this.follow(target.url, offset, signal);
+      let position = await this.positionOf(response, target, offset, tokenRefused);
       // 'a' never rewinds what is kept; 'w' empties the file when the server starts again from byte 0.
       const handle = await open(target.part, position > 0 ? 'a' : 'w');
       run.job.receivedBytes = before + position;
@@ -626,9 +628,12 @@ export class ModelDownloads {
     }
   }
 
-  /** GET with redirects followed by hand. The token, once dropped for a foreign host, never comes back. */
-  private async follow(start: URL, offset: number, signal: AbortSignal): Promise<Response> {
+  /** GET with redirects followed by hand. The token, once dropped for a foreign host, never comes back. A 401 to a
+   * request that carried the token (Hugging Face refuses the token: revoked, expired, mistyped) is asked once more
+   * without it, so that a public file still downloads; `tokenRefused` says it happened. */
+  private async follow(start: URL, offset: number, signal: AbortSignal): Promise<{ response: Response; tokenRefused: boolean }> {
     let token = (await this.token().catch(() => undefined))?.trim() || undefined;
+    let tokenRefused = false;
     let target = start;
     for (let redirects = 0; ; redirects++) {
       if (token && !mayCarryToken(target, this.baseUrl)) token = undefined;
@@ -637,7 +642,13 @@ export class ModelDownloads {
       if (offset > 0) headers.Range = `bytes=${offset}-`;
       let response: Response;
       try { response = await fetch(target, { headers, redirect: 'manual', signal }); } catch { throw new Retryable('injoignable'); }
-      if (!REDIRECT_STATUSES.has(response.status)) return response;
+      if (token && response.status === 401) {
+        await response.body?.cancel().catch(() => {});
+        token = undefined;
+        tokenRefused = true;
+        continue;                    // the same address again, without the token (counted with the redirects)
+      }
+      if (!REDIRECT_STATUSES.has(response.status)) return { response, tokenRefused };
       await response.body?.cancel().catch(() => {});
       const location = response.headers.get('location');
       if (!location || redirects >= MAX_REDIRECTS) throw new DownloadFailure(URL_REFUSED);
@@ -646,7 +657,7 @@ export class ModelDownloads {
   }
 
   /** Where this answer's body starts in the file, or why it cannot be used. Consumes the body when it is refused. */
-  private async positionOf(response: Response, target: Target, offset: number): Promise<number> {
+  private async positionOf(response: Response, target: Target, offset: number, tokenRefused = false): Promise<number> {
     const refuse = async (error: Error): Promise<never> => {
       await response.body?.cancel().catch(() => {});
       throw error;
@@ -663,7 +674,7 @@ export class ModelDownloads {
       if (range[2] !== '*' && Number(range[2]) !== target.size) return refuse(new DownloadFailure(FILE_CHANGED));
       return offset;
     }
-    if (status === 401 || status === 403) return refuse(new DownloadFailure(ACCESS_DENIED));
+    if (status === 401 || status === 403) return refuse(new DownloadFailure(tokenRefused ? ACCESS_DENIED_TOKEN_REFUSED : ACCESS_DENIED));
     if (status === 404) return refuse(new DownloadFailure(FILE_NOT_FOUND));
     if (status === 416) {            // nothing to read after `offset` on the server: what we hold is not its file
       await rm(target.part, { force: true, maxRetries: 3 });

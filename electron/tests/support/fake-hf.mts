@@ -16,7 +16,8 @@
 //   gate:     the bytes are sent only once this promise settles (a download held at a moment the test chooses).
 // pageTrees(n) serves each tree n entries at a time, with a `Link: <…?cursor=…>; rel="next"` header while more remain.
 // failApi(status) makes /api/* answer that status until failApi(null). redirectApi(true) answers the listing and the
-// trees with a 307 to the same path on the second server (another origin). `hits` records every request.
+// trees with a 307 to the same path on the second server (another origin). refuseToken(token) answers 401 to any request
+// carrying that token, as for a revoked one. `hits` records every request.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -51,6 +52,7 @@ export async function startFakeHf() {
   let apiElsewhere = false;
   let treePage = Infinity;
   let apiHeld = false;
+  let refused: string | null = null;
   const hits: FakeHit[] = [];
 
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -147,6 +149,8 @@ export async function startFakeHf() {
 
   const main: Server = createServer((req, res) => {
     record(req);
+    // A refused token: 401 on every path, as huggingface.co answers a revoked or invalid token, public files included.
+    if (refused !== null && req.headers.authorization === `Bearer ${refused}`) { json(res, 401, { error: 'Invalid credentials in Authorization header' }); return; }
     const url = new URL(req.url ?? '/', 'http://x');
     const path = url.pathname;
 
@@ -204,6 +208,8 @@ export async function startFakeHf() {
     setFile(path: string, bytes: Uint8Array, options: FakeFileOptions = {}) { files.set(path, { bytes, options, cuts: 0, holds: 0 }); },
     failApi(status: number | null) { apiStatus = status; },
     redirectApi(on: boolean) { apiElsewhere = on; },
+    /** Every request that carries `Bearer <token>` is answered 401 (a revoked token); null accepts every token again. */
+    refuseToken(token: string | null) { refused = token; },
     pageTrees(entries: number) { treePage = entries; },
     /** /api/* requests are received (see `hits`) and never answered. */
     holdApi() { apiHeld = true; },

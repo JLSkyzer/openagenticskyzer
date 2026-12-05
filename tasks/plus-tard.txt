@@ -16,18 +16,22 @@ openagent — à ne pas oublier (noté le 2026-12-04)
    « Réessayer » après redémarrage ; écritures après un déplacement des données ; demande de permission d'un autre
    dossier ; barre de défilement et libellé.
 
+   Corrigés le 2026-12-05 : requêtes du catalogue annulées à la fermeture ; fichier apparu sous le nom final non
+   remplacé ; liste de versions coupée à 20 pages annoncée ; HTTP 429 distingué de « hors ligne » ;
+   project-models.json illisible sans blocage des envois ; annuler puis relancer aussitôt un téléchargement.
+
    Restants :
    - Deux dépôts qui publient le même nom de fichier ne peuvent pas être installés ensemble (un seul dossier plat).
    - Déplacement des données : une estimation de modèle en cours n'est ni annulée ni attendue.
-   - Quitter pendant une recherche du catalogue attend les requêtes en vol (jusqu'à environ 25 s, fenêtre déjà cachée).
-   - Un fichier apparu sous le nom final pendant un téléchargement est écrasé.
-   - Liste des versions d'un dépôt coupée sans le dire au-delà de 20 pages ; pagination non testée.
-   - Réponse HTTP 429 de Hugging Face affichée comme « hors ligne ».
    - Un modèle réimporté change d'identifiant : les projets qui l'avaient choisi retombent sur le modèle par défaut.
-   - Un project-models.json illisible fait échouer tous les envois.
    - L'avis « modèle de repli » arrive seulement après le chargement, et dans le style d'un message de réussite.
-   - Annuler puis relancer aussitôt un téléchargement peut effacer le fichier partiel du nouveau.
    - Une vue de dossier peut rester périmée si un tour se termine pendant le retour sur ce dossier (affichage seul).
+   - Sur un volume sans liens physiques (exFAT, certains partages), un fichier apparu à la milliseconde du renommage
+     serait encore écrasé ; un retour arrière de modèle découpé qui échoue n'est que journalisé.
+   - project-models.json verrouillé un instant : l'envoi part avec le modèle par défaut et l'avis « illisible » ;
+     sans modèle par défaut, le refus ne dit pas que le fichier est illisible.
+   - Quitter pendant le tout premier démarrage du moteur (catalogue ouvert) attend encore la fin de sa création.
+   - Un lien « page suivante » vers une autre adresse arrête la liste des versions sans le dire.
    - Pendant l'installation, rien n'indique « en cours » tant que la liste des fichiers du dépôt se lit.
    - Le câblage React de ces écrans n'a pas de test automatique en dehors des tests de fenêtre.
 

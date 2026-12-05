@@ -3822,3 +3822,15 @@ Conception `docs/superpowers/specs/2026-12-04-perception-images-design.md`, plan
 ## Bilan — restes de compilation retirés de l'installeur (2026-12-05)
 
 Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localBuilds` (sortie CMake d'une compilation locale du 2026-10-27, dont un journal avec des chemins du profil). Les deux sont exclus dans `build.files`, et `test:package` vérifie leur absence. Installeur : 232 Mio → 204 Mio (`du`). `package:win` puis `test:package` réussis une fois sous le verrou (03:26 → 03:28) ; 51/51 sur les tests légers qui lisent la configuration ; aucun fichier livré ne contient le chemin du profil ni celui du dépôt (recherche dans `release/win-unpacked`). Rien publié.
+
+## Bilan — défauts du catalogue Hugging Face et enregistrement des réglages (2026-12-05)
+
+**Corrigés.** Annuler puis relancer aussitôt un téléchargement ; fichier apparu sous le nom final non remplacé (lien physique, partiel gardé) ; `project-models.json` illisible : les envois passent avec le modèle par défaut et un avis, le fichier reste intact ; HTTP 429 dit comme une limite de requêtes ; liste de versions coupée à 20 pages annoncée ; fermeture qui annule les requêtes du catalogue (19,99 s mesurées avant, dans le test). Relecture : rien de grave ; un mineur corrigé (un `.part` impossible à supprimer faisait échouer une installation déjà publiée).
+
+**Trouvé par la suite complète.** `EPERM` en remplaçant `config.json` pendant un tour qui le lit (1619/1620). Reproduit par un test (cible en lecture seule), corrigé : `JsonStore` réessaie le renommage (`core/rename-retry.mts`, partagé avec le pack CUDA).
+
+**Vérifications.** `renderer:build` puis suite complète 1621/1621 sous le verrou (04:28 → 04:44) ; `tsc` cœur à sa base (4 erreurs), renderer 0. Non vérifié : aucun test de fenêtre ni rendu regardé pour les écrans du catalogue et du modèle ; vrai réseau jamais essayé ; volume sans liens physiques simulé seulement.
+
+**Choix faits sans l'utilisateur** (et coût d'une erreur). Un `project-models.json` valide mais qui n'est pas un objet est désormais « illisible » au lieu d'être écrasé (quelques lignes). Dernier correctif (renommage réessayé) validé par son test et la suite, sans relecture séparée.
+
+**Limites.** Voir `tasks/plus-tard.txt`, point 4.

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -143,14 +143,42 @@ test('the key appears in no argument and no log line', async t => {
   assert.ok(!s.logs.some(line => /[0-9a-f]{64}/.test(line)), s.logs.join('\n'));
 });
 
-test('exit-at-start → SERVER_EXITED with the last lines', async t => {
+test('exit-at-start → SERVER_EXITED alone: the program’s lines (which may hold the user’s paths) go to the log only', async t => {
   const s = await setup(t, { FAKE_LLAMA_MODE: 'exit-at-start' });
   const error: Error = await PerceptionServer.start(s.options()).then(() => assert.fail('started'), e => e);
-  assert.ok(error.message.startsWith(SERVER_EXITED), error.message);
-  for (const line of ['line 3', 'line 4', 'line 5', 'line 6', 'line 7']) assert.ok(error.message.includes(line), error.message);
-  assert.ok(!error.message.includes('line 2'), 'only the last 5 lines');
-  assert.ok(!/[0-9a-f]{64}/.test(error.message));
+  // The message becomes a report's text, saved in the conversation and sent to the chat model.
+  assert.equal(error.message, SERVER_EXITED);
+  for (const line of ['line 2', 'line 3', 'line 7']) assert.ok(s.logs.includes(line), s.logs.join('\n'));
+  assert.ok(!s.logs.some(line => /[0-9a-f]{64}/.test(line)));
   assert.equal(existsSync(s.recordFile), false, 'no record left');
+});
+
+test('a spawn that fails says SERVER_EXITED alone, its error in the log', async t => {
+  const s = await setup(t);
+  const missing = join(s.dir, 'absent', 'llama-server.exe');
+  const error: Error = await PerceptionServer.start(s.options({ launch: { command: missing, args: [], cwd: s.dir } })).then(() => assert.fail('started'), e => e);
+  assert.equal(error.message, SERVER_EXITED);
+  assert.ok(s.logs.some(line => line.includes('ENOENT')), s.logs.join('\n'));
+});
+
+test('a stop that does not see the process exit keeps its record, for the next start to handle', { timeout: 60_000 }, async t => {
+  const s = await setup(t);
+  const server = await PerceptionServer.start(s.options());
+  const real = server.pid;
+  t.after(async () => {
+    // The real fake, left running by this test: killed here (it is ours: this test just started it), its record cleared.
+    try { process.kill(real); } catch { /* already gone */ }
+    await goneWithin(real);
+  });
+  // A process the kill cannot end, as seen by the server: an odd pid exists neither on Windows (multiples of 4) nor
+  // elsewhere (above pid_max), so taskkill/kill fail and it never exits.
+  const unkillable = 2_147_483_645;
+  const stand = { pid: unkillable, exitCode: null, signalCode: null, kill: () => true, once: () => stand, on: () => stand };
+  (server as any).child = stand;
+  await writeFile(s.recordFile, `${JSON.stringify({ pid: unkillable, exe: process.execPath, startedAt: Date.now() })}\n`);
+  await server.stop();
+  assert.equal(existsSync(s.recordFile), true, 'the record of a process still running stays');
+  assert.equal(server.running, false, 'a stopped server answers nothing more');
 });
 
 test('never-healthy → LOAD_TOO_LONG and the process is gone', async t => {

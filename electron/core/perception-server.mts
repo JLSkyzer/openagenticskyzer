@@ -3,8 +3,8 @@
 // Loopback only (`--host 127.0.0.1`), a free port read just before the launch, the web interface off, one slot, and a
 // key drawn for each launch (32 random bytes in hex) passed in the LLAMA_API_KEY variable — never in an argument and
 // never in a log line ([masqué]). Every wait is bounded: the load (LOAD_TOO_LONG), each answer (ANSWER_TOO_LONG).
-// Every way out — stop(), the caller's signal, a timeout, the program exiting — kills the process tree and clears the
-// record (core/perception-orphans.cjs) that lets the next start kill a server a crash left behind.
+// Every way out — stop(), the caller's signal, a timeout, the program exiting — kills the process tree and, once it is
+// seen gone, clears the record (core/perception-orphans.cjs) that lets the next start kill a server a crash left behind.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
@@ -26,7 +26,6 @@ const HEALTH_REQUEST_MS = 2_000;
 const PORT_ATTEMPTS = 3;
 const LOG_LINE_MAX = 500;
 const LOG_LINES_PER_LAUNCH = 200;
-const LAST_LINES = 5;
 const MASK = '[masqué]';
 /** After 'exit', how long to wait for the pipes to close (their last lines) before deciding. */
 const CLOSE_GRACE_MS = 1_000;
@@ -75,10 +74,18 @@ function freePort(): Promise<number> {
 
 const running = (child: ChildProcess) => child.exitCode === null && child.signalCode === null;
 const delay = (ms: number) => new Promise(done => setTimeout(done, ms));
+/** `promise`, waited for at most `ms` (its outcome then ignored); the timer never outlives the wait. */
+async function within(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([promise.catch(() => undefined), new Promise(done => { timer = setTimeout(done, ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** The output of one launch, line by line: masked, cut to 500 characters, at most 200 lines to onLog. */
 class LaunchLog {
-  readonly last: string[] = [];
   sawBind = false;
   private sent = 0;
   private partial = { stdout: '', stderr: '' };
@@ -97,6 +104,9 @@ class LaunchLog {
     for (const line of lines) this.line(line);
   }
 
+  /** A line of the wrapper's own about this launch (a failed spawn's error), masked and cut like the program's. */
+  note(text: string): void { for (const line of text.split(/\r?\n/)) this.line(line); }
+
   flush(): void {
     for (const stream of ['stdout', 'stderr'] as const) {
       if (this.partial[stream]) this.line(this.partial[stream]);
@@ -108,8 +118,6 @@ class LaunchLog {
     if (!raw.trim()) return;
     if (/bind/i.test(raw)) this.sawBind = true;
     const line = raw.split(this.key).join(MASK).slice(0, LOG_LINE_MAX);
-    this.last.push(line);
-    if (this.last.length > LAST_LINES) this.last.shift();
     if (this.sent >= LOG_LINES_PER_LAUNCH) return;
     this.sent += 1;
     try { this.onLog?.(line); } catch { /* a log sink never breaks the server */ }
@@ -204,10 +212,11 @@ export class PerceptionServer {
       }
       if (outcome === 'aborted') throw signal!.reason;
       if (outcome === 'timeout') throw new Error(LOAD_TOO_LONG);
-      const lines = log.last.length ? `\n${log.last.join('\n')}` : '';
-      const reason = failure.error ? `\n${failure.error.message.split(key).join(MASK)}` : '';
-      const message = `${SERVER_EXITED}${reason}${lines}`;
-      throw log.sawBind && !server.stopping ? new BindFailed(message) : new Error(message);
+      // The program's last lines and a failed spawn's error may hold the user's paths: they go to the turn log (onLog)
+      // only. The message becomes a report's text — saved in the conversation, exported, sent to the chat model — and
+      // keeps a plain reason.
+      if (failure.error) log.note(failure.error.message);
+      throw log.sawBind && !server.stopping ? new BindFailed(SERVER_EXITED) : new Error(SERVER_EXITED);
     } catch (error) {
       await server.stop();
       throw error;
@@ -269,15 +278,22 @@ export class PerceptionServer {
     return { content, finish: typeof choice.finish_reason === 'string' ? choice.finish_reason : null };
   }
 
-  /** Idempotent: the process tree killed (only while it still runs: a dead pid may be reused), the record cleared. */
+  /** Idempotent: the process tree killed (only while it still runs: a dead pid may be reused), the record cleared once
+   * the process is seen gone. One that outlives its kill keeps its record: the next start (or main, at the worker's
+   * end) kills it from there (core/perception-orphans.cjs). Every wait is bounded, taskkill's included. */
   stop(): Promise<void> {
     this.stopping ??= (async () => {
       try {
         if (running(this.child)) {
-          await killTree(this.child);
-          await Promise.race([this.exited, delay(EXIT_WAIT_MS)]);
+          await within(killTree(this.child), EXIT_WAIT_MS);
+          await within(this.exited, EXIT_WAIT_MS);
         }
-        if (this.child.pid) await clearServerRecord(this.recordFile, this.child.pid).catch(() => {});
+        if (!this.child.pid) return;
+        if (running(this.child)) {
+          console.warn(`[perception] le serveur de perception ${this.child.pid} ne s’est pas arrêté : son enregistrement est gardé pour le prochain démarrage`);
+          return;
+        }
+        await clearServerRecord(this.recordFile, this.child.pid).catch(() => {});
       } finally {
         live.delete(this);
       }

@@ -438,6 +438,8 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
     }
   }, [state.runId]);
 
+  // Rejects when the decision did not reach the worker: the request stays on screen, the banner says why and gives its
+  // buttons back (PermissionBanner.tsx).
   const decide = useCallback(
     async (allow: boolean, always: boolean) => {
       if (!state.runId || !state.pendingPermission) return;

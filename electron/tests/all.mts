@@ -168,3 +168,4 @@ import './bridge-errors.test.mts';
 import './markdown-links.test.mts';
 import './follow-bottom.test.mts';
 import './send-gate.test.mts';
+import './permission-view.test.mts';

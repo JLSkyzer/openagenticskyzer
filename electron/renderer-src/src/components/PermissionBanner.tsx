@@ -1,19 +1,41 @@
+import { useState } from 'react';
 import { useChat } from '../state/ChatProvider';
+import { cleanIpcError } from '../ipc/errors';
+import { permissionView } from '../state/permission-view';
+import type { PendingPermission } from '../state/reducer';
 
-// chat.py::permission_banner: orange/yellow banner, tool(args truncated to 60 chars), 3 buttons —
-// Toujours (blue, always=true: this tool, this project, until the app closes), Autoriser (green), Refuser (red).
+// chat.py::permission_banner: orange/yellow banner, the tool and its arguments, 3 buttons — Toujours (blue,
+// always=true: this tool, this project, until the app closes), Autoriser (green), Refuser (red). What the call touches is
+// readable in full before deciding (state/permission-view.ts).
 const MAX_SHOWN_COMMAND = 4000;
 
-function truncatedArgs(args: Record<string, unknown>, max = 60): string {
-  const text = JSON.stringify(args);
-  return text.length > max ? `${text.slice(0, max)}…` : text;
-}
-
 export function PermissionBanner() {
-  const { state, decide } = useChat();
+  const { state } = useChat();
   const pending = state.pendingPermission;
   if (!pending) return null;
-  const command = pending.category === 'shell' && typeof pending.arguments.command === 'string' ? pending.arguments.command : null;
+  // Keyed on the request: a new request starts with its buttons enabled and no error.
+  return <PermissionRequest key={pending.requestId} pending={pending} />;
+}
+
+function PermissionRequest({ pending }: { pending: PendingPermission }) {
+  const { decide } = useChat();
+  const [deciding, setDeciding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const view = permissionView(pending);
+  const command = view.command;
+
+  // One decision at a time: the buttons wait for it; a refusal gives them back with its reason.
+  const choose = async (allow: boolean, always: boolean) => {
+    if (deciding) return;
+    setDeciding(true);
+    setError(null);
+    try {
+      await decide(allow, always);
+    } catch (reason) {
+      setError(`La décision n’a pas pu être transmise : ${cleanIpcError(reason)}`);
+      setDeciding(false);
+    }
+  };
 
   return (
     <div
@@ -36,31 +58,56 @@ export function PermissionBanner() {
             {command.length > MAX_SHOWN_COMMAND && <span className="text-yellow-600">… commande tronquée à l’affichage ({command.length} caractères)</span>}
           </>
         ) : (
-          <span className="font-mono">
-            {pending.tool}({truncatedArgs(pending.arguments)})
-          </span>
+          <>
+            <span className="font-mono">
+              {pending.tool}({view.summary})
+            </span>
+            {/* The path or the address in full: its end is what says where the call writes or goes. */}
+            {view.targets.map(target => (
+              <div key={target.name} data-testid="oa-permission-target" data-name={target.name} className="mt-1 break-all font-mono text-[11px] text-gray-200">
+                <span className="text-gray-500">{target.name} : </span>
+                {target.value}
+              </div>
+            ))}
+            {view.truncated && (
+              <details data-testid="oa-permission-detail" className="mt-1">
+                <summary className="cursor-pointer text-gray-500 hover:text-gray-300">Voir tous les arguments</summary>
+                <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[11px] text-gray-200">
+                  {view.detail}
+                </pre>
+              </details>
+            )}
+          </>
         )}
       </div>
       <div className="flex gap-2">
         <button
-          onClick={() => decide(true, true)}
-          className="rounded bg-blue-700 px-3 py-1 font-bold text-white hover:bg-blue-800"
+          onClick={() => void choose(true, true)}
+          disabled={deciding}
+          className="rounded bg-blue-700 px-3 py-1 font-bold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60"
         >
           Toujours (cette session)
         </button>
         <button
-          onClick={() => decide(true, false)}
-          className="rounded bg-green-700 px-3 py-1 font-bold text-white hover:bg-green-800"
+          onClick={() => void choose(true, false)}
+          disabled={deciding}
+          className="rounded bg-green-700 px-3 py-1 font-bold text-white hover:bg-green-800 disabled:cursor-wait disabled:opacity-60"
         >
           Autoriser
         </button>
         <button
-          onClick={() => decide(false, false)}
-          className="rounded bg-red-700 px-3 py-1 font-bold text-white hover:bg-red-800"
+          onClick={() => void choose(false, false)}
+          disabled={deciding}
+          className="rounded bg-red-700 px-3 py-1 font-bold text-white hover:bg-red-800 disabled:cursor-wait disabled:opacity-60"
         >
           Refuser
         </button>
       </div>
+      {error && (
+        <div data-testid="oa-permission-error" role="alert" className="mt-2 text-red-400">
+          {error}
+        </div>
+      )}
     </div>
   );
 }

@@ -163,3 +163,4 @@ import './image-convert.test.mts';
 import './settings-save.test.mts';
 import './folder-activation.test.mts';
 import './edit-cancel.test.mts';
+import './bridge-errors.test.mts';

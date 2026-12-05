@@ -32,11 +32,16 @@ import type {
   PromptEntry,
   UpdateStatus,
 } from './types';
+// Explicit `.ts`: the unit tests load this file with Node itself (type stripping).
+import { cleanIpcError } from './errors.ts';
 
 // The only place in the renderer allowed to touch window.openagent directly — every
-// component goes through these typed functions instead.
+// component goes through these typed functions instead. A refusal is handed over in the worker's own words: Electron's
+// « Error invoking remote method 'backend-request': Error: » is removed here, once, for every caller.
 function request<T>(op: string, payload?: Record<string, unknown>): Promise<T> {
-  return window.openagent.request({ op, payload }) as Promise<T>;
+  return (window.openagent.request({ op, payload }) as Promise<T>).catch((error: unknown) => {
+    throw new Error(cleanIpcError(error));
+  });
 }
 
 export function sendMessage(

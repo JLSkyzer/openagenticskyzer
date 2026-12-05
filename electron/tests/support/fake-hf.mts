@@ -28,7 +28,7 @@ export interface FakeFileOptions {
   cutTimes?: number;
   holdAfter?: number;
   holdTimes?: number;
-  status?: 401 | 403;
+  status?: 401 | 403 | 429;
   treeStatus?: 401 | 403;
   redirect?: 'relative' | 'other-port' | 'none';
   location?: string;

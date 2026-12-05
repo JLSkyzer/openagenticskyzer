@@ -167,6 +167,10 @@ export function recommendationText(rec: Recommendation): { title: string; text: 
       text: 'Hugging Face est injoignable : vérifie ta connexion à internet, puis clique sur « Réessayer ». Les modèles déjà installés restent utilisables.',
     };
   }
+  if (rec.reason === 'rate-limited') {
+    // core/hf-catalogue.mts::HF_RATE_LIMITED, the same words.
+    return { title: 'Catalogue momentanément limité', text: 'Hugging Face limite les requêtes pour le moment. Réessaie dans un instant.' };
+  }
   if (rec.reason === 'gated-only') {
     return {
       title: 'Modèles à accès restreint',

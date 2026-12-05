@@ -193,7 +193,7 @@ export class ToolSupportChecker {
 
 /** `toolChecksCut`: some tool checks were still running at the listing's budget, so their « unknown » may only mean
  * « not checked yet ». They go on and are kept: the page looks again a few seconds later (final review I3). */
-export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | null; toolChecksCut: boolean }
+export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | 'rate-limited' | null; toolChecksCut: boolean }
 /** A variant as the model's detail shows it: its estimated fit, and whether it can be installed in one click. */
 export interface CatalogueVariant extends ModelVariant { fit: Fit; hashed: boolean }
 
@@ -210,7 +210,8 @@ export interface CatalogueDeps {
   variants?: typeof modelVariants;
 }
 
-const offlineView = (): CatalogueView => ({ recommendation: { kind: 'none', reason: 'offline' }, items: [], error: 'offline', toolChecksCut: false });
+const unreachableView = (reason: 'offline' | 'rate-limited'): CatalogueView => ({ recommendation: { kind: 'none', reason }, items: [], error: reason, toolChecksCut: false });
+const rateLimited = (error: unknown) => error instanceof HfError && error.kind === 'rate-limited';
 const hashed = (variant: ModelVariant) => variant.files.length > 0 && variant.files.every(file => !!file.sha256);
 const smallest = (variants: ModelVariant[]) => [...variants].sort((a, b) => a.totalBytes - b.totalBytes)[0];
 
@@ -255,7 +256,8 @@ export class CatalogueService {
   }
 
   /** The recommendation and the listing for this query and sort, in Hugging Face's order. Hugging Face unreachable is
-   * `error: 'offline'`, never a throw; the models installed stay usable (they are not read here). */
+   * `error: 'offline'`, and 'rate-limited' when it limits the requests (429), never a throw; the models installed stay
+   * usable (they are not read here). */
   async list(options: { query?: string; sort?: CatalogueSort } = {}): Promise<CatalogueView> {
     const query = checkQuery(options?.query);
     const sort = checkSort(options?.sort);
@@ -273,7 +275,7 @@ export class CatalogueService {
     try {
       models = (await this.search({ query: query || undefined, sort, limit: VARIANT_MODELS, baseUrl, token, signal })).slice(0, VARIANT_MODELS);
     } catch (error) {
-      if (error instanceof HfError || signal.aborted) return offlineView();
+      if (error instanceof HfError || signal.aborted) return unreachableView(rateLimited(error) ? 'rate-limited' : 'offline');
       throw error;
     }
     // The tool checks start now, all queued (the checker runs them one at a time and keeps each answer), not after
@@ -284,6 +286,7 @@ export class CatalogueService {
     let complete = true;
     let toolChecksCut = false;
     let unreachable = 0;
+    let limited = false;
     const scored = await mapLimit(models.map((model, index) => ({ model, tools: checks[index] })), VARIANT_CONCURRENCY, async ({ model, tools }): Promise<RecommendationInput | null> => {
       let variants: ModelVariant[] | null = null;
       let gated = false;
@@ -293,7 +296,7 @@ export class CatalogueService {
         // Restricted: listed, never in one click. Unreachable or cut by the budget: left out of this listing, which is
         // then not kept. A tree Hugging Face answers wrongly: left out.
         if (error instanceof HfError && error.kind === 'gated') gated = true;
-        else if (signal.aborted || (error instanceof HfError && error.kind === 'offline')) { complete = false; unreachable++; }
+        else if (signal.aborted || (error instanceof HfError && error.kind === 'offline') || rateLimited(error)) { complete = false; unreachable++; limited ||= rateLimited(error); }
         else if (!(error instanceof HfError)) throw error;
       }
       let support = await tools;
@@ -308,7 +311,7 @@ export class CatalogueService {
       if (!chosen && score.fit !== 'none') score.sentence = `${score.sentence} ${NO_HASH_SENTENCE}`;
       return { model, variant: chosen, score };
     });
-    if (models.length > 0 && unreachable === models.length) return offlineView();
+    if (models.length > 0 && unreachable === models.length) return unreachableView(limited ? 'rate-limited' : 'offline');
     const items = scored.filter((item): item is RecommendationInput => item !== null);
     const view: CatalogueView = { recommendation: recommend(items), items, error: null, toolChecksCut };
     if (complete) this.keep(key, view);

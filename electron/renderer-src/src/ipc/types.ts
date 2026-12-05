@@ -164,9 +164,9 @@ export interface RecommendationInput { model: CatalogueModel; variant: ModelVari
 export type Recommendation =
   | { kind: 'install'; item: RecommendationInput }
   | { kind: 'try'; item: RecommendationInput }
-  | { kind: 'none'; reason: 'no-fit' | 'offline' | 'gated-only' };
+  | { kind: 'none'; reason: 'no-fit' | 'offline' | 'rate-limited' | 'gated-only' };
 /** `toolChecksCut`: some tool checks were cut by the listing's time budget; looked at again (catalogue-view relookPlan). */
-export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | null; toolChecksCut: boolean }
+export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | 'rate-limited' | null; toolChecksCut: boolean }
 export interface CatalogueVariant extends ModelVariant { fit: ModelFit; hashed: boolean }
 export type DownloadState = 'queued' | 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
 export interface DownloadJob {

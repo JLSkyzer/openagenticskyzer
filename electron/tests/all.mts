@@ -135,6 +135,7 @@ import './model-capabilities.test.mts';
 import './hf-catalogue.test.mts';
 import './model-score.test.mts';
 import './model-download.test.mts';
+import './catalogue-service.test.mts';
 import './worker-catalogue.test.mts';
 import './project-models.test.mts';
 import './project-models-unreadable.test.mts';

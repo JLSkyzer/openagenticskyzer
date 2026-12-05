@@ -228,6 +228,15 @@ test('look: themed scrollbars, and the model button notes in one column beside i
   }
 });
 
+test('a request limit of Hugging Face has its own card, which never says offline, and offers « Réessayer »', async () => {
+  const card = recommendationText({ kind: 'none', reason: 'rate-limited' });
+  assert.equal(card.text, 'Hugging Face limite les requêtes pour le moment. Réessaie dans un instant.');
+  assert.doesNotMatch(`${card.title} ${card.text}`, /injoignable|connexion|ligne/);
+  const { readFile } = await import('node:fs/promises');
+  const section = await readFile(new URL('../renderer-src/src/components/model/CatalogueSection.tsx', import.meta.url), 'utf8');
+  assert.match(section, /rec\.reason === 'offline' \|\| rec\.reason === 'rate-limited'/);
+});
+
 test('final review N2-N3: a version\'s note is true before the install, with or without a current model', () => {
   assert.doesNotMatch(variantInstall('unknown').note!, /ton modèle actuel/);
   assert.match(variantInstall('no').note!, /Il sera installé sans être activé\./);

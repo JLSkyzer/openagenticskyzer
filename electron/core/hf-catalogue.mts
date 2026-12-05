@@ -29,9 +29,14 @@ export interface ModelVariant {
   totalBytes: number;
 }
 
+/** Said of a HTTP 429 wherever the catalogue would otherwise say offline. */
+export const HF_RATE_LIMITED = 'Hugging Face limite les requêtes pour le moment. Réessaie dans un instant.';
+
+export type HfErrorKind = 'offline' | 'rate-limited' | 'gated' | 'bad-answer';
+
 export class HfError extends Error {
-  kind: 'offline' | 'gated' | 'bad-answer';
-  constructor(kind: 'offline' | 'gated' | 'bad-answer', message: string) {
+  kind: HfErrorKind;
+  constructor(kind: HfErrorKind, message: string) {
     super(message);
     this.name = 'HfError';
     this.kind = kind;
@@ -64,6 +69,10 @@ async function getResponse(url: URL, options: CallOptions): Promise<Response> {
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel().catch(() => {});
     throw new HfError('gated', `Accès refusé par Hugging Face (HTTP ${response.status})`);
+  }
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => {});
+    throw new HfError('rate-limited', HF_RATE_LIMITED);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});

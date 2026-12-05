@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { freeBytes as diskFreeBytes, renameWithRetry } from './cuda-pack.mts';
-import { HF_BASE_URL, mayCarryToken, safeModelFileName, type ModelVariant } from './hf-catalogue.mts';
+import { HF_BASE_URL, HF_RATE_LIMITED, mayCarryToken, safeModelFileName, type ModelVariant } from './hf-catalogue.mts';
 import { JsonStore } from './json-store.mts';
 
 export type DownloadState = 'queued' | 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
@@ -80,6 +80,8 @@ const WORKER_PATH = fileURLToPath(new URL('./sha256-file-worker.mjs', import.met
 class DownloadFailure extends Error {}
 /** A failure of the network or the server: tried again from what is on disk. */
 class Retryable extends Error {}
+/** A HTTP 429: tried again too, and said as such if it lasts. */
+class RateLimited extends Retryable {}
 
 function abortError(): Error {
   return new DOMException('Calcul annulé.', 'AbortError');
@@ -563,15 +565,17 @@ export class ModelDownloads {
     for (let failures = 0; ;) {
       const start = await sizeOnDisk(target.part);
       if (start === target.size) return;
+      let limited = false;
       try {
         await this.transfer(run, target, before, start);
         return;
       } catch (error) {
         signal.throwIfAborted();
         if (!(error instanceof Retryable)) throw error;
+        limited = error instanceof RateLimited;
       }
       if (await sizeOnDisk(target.part) > start) failures = 0; // it moved: the next cut starts a new count
-      if (failures >= this.retryDelays.length) throw new DownloadFailure(NETWORK_FAILED);
+      if (failures >= this.retryDelays.length) throw new DownloadFailure(limited ? HF_RATE_LIMITED : NETWORK_FAILED);
       run.job.bytesPerSecond = null;
       this.emit(run.job);
       await delay(this.retryDelays[failures++], undefined, { signal });
@@ -665,7 +669,8 @@ export class ModelDownloads {
       await rm(target.part, { force: true, maxRetries: 3 });
       return refuse(new Retryable('plage refusée'));
     }
-    if (status === 200 || status === 206 || status === 408 || status === 429 || status >= 500) return refuse(new Retryable(`HTTP ${status}`));
+    if (status === 429) return refuse(new RateLimited(`HTTP ${status}`));
+    if (status === 200 || status === 206 || status === 408 || status >= 500) return refuse(new Retryable(`HTTP ${status}`));
     return refuse(new DownloadFailure(`Hugging Face a répondu HTTP ${status}.`));
   }
 

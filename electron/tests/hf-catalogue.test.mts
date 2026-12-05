@@ -82,6 +82,15 @@ test('401 and 403 are `gated`, on the listing and on the tree', async t => {
   await assert.rejects(searchModels({ baseUrl: hf.baseUrl }), (e: any) => e instanceof HfError && e.kind === 'bad-answer');
 });
 
+test('429 is a request limit, in words, not offline', async t => {
+  const hf = await server(t);
+  hf.failApi(429);
+  const limited = (e: any) => e instanceof HfError && e.kind === 'rate-limited'
+    && e.message === 'Hugging Face limite les requêtes pour le moment. Réessaie dans un instant.';
+  await assert.rejects(searchModels({ baseUrl: hf.baseUrl }), limited);
+  await assert.rejects(modelVariants('o/n', { baseUrl: hf.baseUrl }), limited);
+});
+
 test('a fetch failure is `offline`', async () => {
   await assert.rejects(searchModels({ baseUrl: 'http://127.0.0.1:1' }), (e: any) => e instanceof HfError && e.kind === 'offline');
   await assert.rejects(modelVariants('o/n', { baseUrl: 'http://127.0.0.1:1' }), (e: any) => e instanceof HfError && e.kind === 'offline');

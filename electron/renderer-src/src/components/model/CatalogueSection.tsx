@@ -436,7 +436,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
                   Voir ses versions
                 </button>
               )}
-              {rec.kind === 'none' && rec.reason === 'offline' && (
+              {rec.kind === 'none' && (rec.reason === 'offline' || rec.reason === 'rate-limited') && (
                 <button type="button" data-testid="oa-catalogue-retry-list-btn" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={'self-start ' + buttonClass}>
                   Réessayer
                 </button>

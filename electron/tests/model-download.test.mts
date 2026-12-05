@@ -538,6 +538,17 @@ test('a refused access is final at once, with no retry', async t => {
   assert.equal(b.resolveHits().length, 1);
 });
 
+test('a request limit (429) that lasts ends the download saying so, not « injoignable »', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(5 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { status: 429 });
+  const { manager, settled } = b.open();
+  const job = await settled((await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir)).id);
+  assert.equal(job.state, 'error');
+  assert.equal(job.error, 'Hugging Face limite les requêtes pour le moment. Réessaie dans un instant.');
+  assert.equal(b.resolveHits().length, 4, 'still tried again first');
+});
+
 test('at most five redirects are followed', async t => {
   const b = await bench(t);
   const bytes = randomBytes(5 * KB);

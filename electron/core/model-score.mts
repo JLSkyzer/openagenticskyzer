@@ -103,7 +103,7 @@ export interface RecommendationInput { model: CatalogueModel; variant: ModelVari
 export type Recommendation =
   | { kind: 'install'; item: RecommendationInput }
   | { kind: 'try'; item: RecommendationInput }
-  | { kind: 'none'; reason: 'no-fit' | 'offline' | 'gated-only' };
+  | { kind: 'none'; reason: 'no-fit' | 'offline' | 'rate-limited' | 'gated-only' };
 
 const best = (items: RecommendationInput[]) =>
   [...items].sort((a, b) => b.score.stars - a.score.stars || b.model.downloads - a.model.downloads)[0];

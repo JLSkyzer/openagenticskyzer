@@ -197,6 +197,15 @@ export function testHfToken(token: string): Promise<{ name: string }> {
   return request('test-hf-token', { token });
 }
 
+// The Claude API key is set, cleared and queried; the page never reads it back (main keeps it, core/anthropic-key.cjs).
+export function anthropicKey(action: 'status' | 'set' | 'clear', key?: string): Promise<{ configured: boolean }> {
+  return request(`anthropic-key-${action}`, key === undefined ? {} : { key });
+}
+
+export function listAnthropicModels(): Promise<{ id: string; name: string }[]> {
+  return request('anthropic-models');
+}
+
 export function pickDataDir(): Promise<string | null> {
   return request('pick-data-dir');
 }

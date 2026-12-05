@@ -10,6 +10,8 @@ const { createUpdater, createInstallNow, canInstallNow, NOT_READY } = require('.
 const { resolveHomes } = require('./core/data-home.cjs');
 const { realLogDir } = require('./core/log-dir.cjs');
 const { killRecordedServers } = require('./core/perception-orphans.cjs');
+const anthropicKey = require('./core/anthropic-key.cjs');
+const { safeStorage } = require('electron');
 const { handleImageConvert, convertWebpToPng, closeImageConversions, ConvertError } = require('./image-convert.cjs');
 
 // What "artifact-put" (below) fills and the oa-artifact: protocol serves — see artifact-protocol.cjs.
@@ -27,7 +29,7 @@ let startupDataHome;
 // really closes it.
 let appQuitting = false;
 const pending = new Map();
-const allowed = new Set(['global-settings','project-settings','save-global-settings','save-project-settings','list-branches','messages','save-messages','fork','list_folders','activate_folder','settings','save_settings','send','stop','permission-decision','clear-history','remove-folder','reset-global-settings','compact','list-prompts','read-project-memory','export-conversation','gguf-list','gguf-add','gguf-remove','model-status','hardware-info','estimate-model','estimate-cancel','cuda-pack-status','cuda-pack-install','cuda-pack-cancel','cuda-pack-uninstall','git-status','test-hf-token','migrate-data-dir','init-project','mcp-list','mcp-add','mcp-add-remote','mcp-remove','index-status','knowledge-list','knowledge-add','knowledge-remove','plugin-list','project-trust','trust-project','catalogue-list','catalogue-variants','catalogue-install','catalogue-cancel','catalogue-downloads','project-model-get','project-model-set','folder-runs','perception-status','perception-runtime-install','perception-runtime-cancel','perception-runtime-uninstall','perception-model-download','perception-model-cancel','perception-model-remove','perception-project-set']);
+const allowed = new Set(['global-settings','project-settings','save-global-settings','save-project-settings','list-branches','messages','save-messages','fork','list_folders','activate_folder','settings','save_settings','send','stop','permission-decision','clear-history','remove-folder','reset-global-settings','compact','list-prompts','read-project-memory','export-conversation','gguf-list','gguf-add','gguf-remove','model-status','hardware-info','estimate-model','estimate-cancel','cuda-pack-status','cuda-pack-install','cuda-pack-cancel','cuda-pack-uninstall','git-status','test-hf-token','migrate-data-dir','init-project','mcp-list','mcp-add','mcp-add-remote','mcp-remove','index-status','knowledge-list','knowledge-add','knowledge-remove','plugin-list','project-trust','trust-project','catalogue-list','catalogue-variants','catalogue-install','catalogue-cancel','catalogue-downloads','project-model-get','project-model-set','folder-runs','perception-status','perception-runtime-install','perception-runtime-cancel','perception-runtime-uninstall','perception-model-download','perception-model-cancel','perception-model-remove','perception-project-set','anthropic-models']);
 
 // Exactly the pattern core/export.mts::exportFilename generates — never a filename supplied as-is
 // by the renderer. Constrains what "open-export" (below) is allowed to open, whatever the folder.
@@ -573,8 +575,17 @@ async function handleBackendRequest(event, request) {
   }
   if (request.op === 'restart-app') return restartApp();
   if (request.op === 'open-turn-logs') return openTurnLogs(startupDataHome, target => shell.openPath(target), () => resolveMainDataHome());
+  // The Claude API key stays in this process: the page sets it, clears it or asks whether there is one.
+  if (request.op.startsWith('anthropic-key-')) {
+    if (!startupDataHome) throw new Error('Dossier de données indisponible');
+    if (request.op === 'anthropic-key-set') anthropicKey.saveKey(startupDataHome, request.payload?.key, safeStorage);
+    else if (request.op === 'anthropic-key-clear') anthropicKey.clearKey(startupDataHome);
+    else if (request.op !== 'anthropic-key-status') throw new Error('Opération IPC inconnue');
+    return { configured: anthropicKey.readKey(startupDataHome, safeStorage) !== null };
+  }
   if (!allowed.has(request.op)) throw new Error('Opération IPC inconnue');
   if (!backend) throw new Error(WORKER_GONE);
+  request = anthropicKey.withKey(request, startupDataHome, safeStorage);
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const cap = ipcCapFor(request.op);
   return new Promise((resolve, reject) => {

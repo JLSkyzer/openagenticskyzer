@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section, Toggle } from './parts';
+import { ClaudeSection } from './ClaudeSection';
 import { checkForUpdates, getUpdateStatus, migrateDataDir, onUpdateStatus, openTurnLogs, pickDataDir, restartApp, testHfToken, type UpdateStatus } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { TURN_LOG_OPTIONS } from './general-view';
@@ -267,6 +268,8 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
           </div>
         </Group>
       </div>
+
+      <ClaudeSection draft={draft} />
 
       <div>
         <Section title="HuggingFace" />

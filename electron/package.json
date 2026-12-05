@@ -182,6 +182,7 @@
     ]
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@huggingface/transformers": "^4.3.0",
     "electron-updater": "^6.8.9",
     "node-llama-cpp": "^3.21.1"

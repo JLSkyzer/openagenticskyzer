@@ -171,3 +171,4 @@ import './follow-bottom.test.mts';
 import './send-gate.test.mts';
 import './permission-view.test.mts';
 import './modal-stack.test.mts';
+import './anthropic-provider.test.mts';

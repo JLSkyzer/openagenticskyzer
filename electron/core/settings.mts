@@ -29,6 +29,10 @@ export const globalDefaults = {
   // « Perception » (images read by a second local model): off until the user turns it on. The model is an id of
   // core/perception-catalogue.mts, '' when none is chosen. A project's own choice is core/perception-store.mts.
   perception_enabled: false, perception_model: '',
+  // « Claude » : who answers. `local` is the active .gguf; `anthropic` is Claude through the user's own API key
+  // (core/anthropic-provider.mts; the key itself is never a setting, see core/anthropic-key.cjs). Global only.
+  chat_provider: 'local' as 'local' | 'anthropic',
+  anthropic_model: 'claude-opus-5-5', anthropic_effort: 'medium',
 };
 export const projectDefaults = {
   agent_mode: 'inherit', ignored_patterns: 'node_modules/, .env, dist/',
@@ -59,6 +63,9 @@ const globalRules: Record<string, Rule> = {
   theme: choice('dark', 'light'), accent_color: v => typeof v === 'string' && /^#[\da-f]{6}$/i.test(v),
   onboarding_done: bool,
   active_local_model: text(200),
+  chat_provider: choice('local', 'anthropic'),
+  anthropic_model: v => typeof v === 'string' && /^claude-[a-z0-9.-]{1,80}$/.test(v),
+  anthropic_effort: choice('low', 'medium', 'high', 'xhigh', 'max'),
   models_dir: v => v === '' || (text(1000)(v) && isAbsolute(v as string)),
 };
 const projectRules: Record<string, Rule> = {

@@ -33,6 +33,7 @@ import { turnWindow } from './core/turn-window.mts';
 import { TurnClock } from './core/turn-clock.mts';
 import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_MODEL, LOCAL_MODEL_MISSING, OTHER_PROJECT_MODEL_RUNNING } from './core/active-model.mts';
 import { closeDanglingCalls } from './core/request-context.mts';
+import { anthropicProvider, listAnthropicModels, NO_ANTHROPIC_KEY } from './core/anthropic-provider.mts';
 import { buildHtml, buildJson, buildMarkdown, exportFilename, renderEntries } from './core/export.mts';
 import { cleanupOldFolders } from './core/cleanup.mts';
 import { ensureDataFolders, writeReadme } from './core/data-folders.mts';
@@ -371,7 +372,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -447,9 +448,9 @@ function windowFor(provider, maxTokens, options = {}) {
  * loaded it. Built from the turn's own resolved model (never a fresh read of the setting), and best-effort: a status
  * that cannot be posted never fails the turn. `folder` and `runId` say whose it is: the page applies the window only to
  * the folder on screen, and says a fallback notice once per turn. */
-function postModelStatus(model, folder, runId) {
+function postModelStatus(model, folder, runId, cloud) {
   try {
-    parentPort.postMessage({ type: 'event', event: 'model', ...turnModelStatus(model), folder, runId });
+    parentPort.postMessage({ type: 'event', event: 'model', ...(cloud ?? turnModelStatus(model)), folder, runId });
   } catch { /* the page keeps its last status; the turn goes on */ }
 }
 
@@ -529,7 +530,7 @@ function touchFolder(folder) {
 // The folder-history writes of touchFolder still running: a move of the data home waits for them (folders.json moves).
 const folderTouches = new Set();
 
-async function runCompaction(compactionId, folder, branchId, before, { provider, model }) {
+async function runCompaction(compactionId, folder, branchId, before, { provider, model, cloud }) {
   const post = message => parentPort.postMessage({ type: 'event', event: 'agent', runId: compactionId, ...message });
   touchFolder(folder);
   let outcome;
@@ -537,7 +538,7 @@ async function runCompaction(compactionId, folder, branchId, before, { provider,
     // max_tokens is a global setting only (core/settings.mts), so the global config is the whole answer here.
     const { signal } = active.get(compactionId).controller;
     const window = await windowFor(provider, (await settings.global()).max_tokens, { signal });
-    postModelStatus(model, folder, compactionId);
+    postModelStatus(model, folder, compactionId, cloud);
     const after = await compactMessages({ provider, messages: before, contextWindow: window, signal });
     await conversations.replaceIfUnchanged(folder, branchId, before, after);
     // context_bar.py::trigger_compact parity: persist the summary itself into the project's
@@ -829,6 +830,12 @@ function lastAssistantSummary(messages) {
   return 'Tâche terminée';
 }
 
+/** What the model button shows while « Claude » answers: no file, no load, no placement. */
+const claudeStatus = model => ({ id: 'anthropic', name: `Claude ${model.replace(/^claude-/, '')}`, missing: false, contextWindow: 200_000, loaded: false });
+
+/** Only the test seam may point the Claude API elsewhere: the key goes nowhere else. */
+const anthropicEndpoint = () => (testSeam && process.env.OPENAGENT_ANTHROPIC_ENDPOINT ? { baseURL: process.env.OPENAGENT_ANTHROPIC_ENDPOINT, maxRetries: 0 } : {});
+
 /**
  * The model of a send or a compaction ("réveiller" the .gguf): the project's model, else the active_local_model, that
  * the worker reads itself (core/active-model.mts), never an id or a connection sent by the page. None active: NO_LOCAL_MODEL; one whose
@@ -836,6 +843,13 @@ function lastAssistantSummary(messages) {
  * active. The engine itself is loaded on the first request (windowFor), not here.
  */
 async function turnProvider(payload) {
+  // « Claude » chosen in the settings: no local model is read or loaded. The key came from main (anthropic-key.cjs).
+  const chosen = await settings.global();
+  if (chosen.chat_provider === 'anthropic') {
+    if (!payload.anthropicKey) throw new Error(NO_ANTHROPIC_KEY);
+    const provider = anthropicProvider({ apiKey: payload.anthropicKey, model: chosen.anthropic_model, effort: chosen.anthropic_effort, ...anthropicEndpoint() });
+    return { provider, model: null, engine: null, cloud: claudeStatus(chosen.anthropic_model) };
+  }
   // The project's model (else the global one) is read here, at the send: a turn keeps the model it started with.
   const model = await activeModel(settings, ggufLibrary, payload.folder);
   // The engine context comes from « Contexte des modèles locaux », read on every send: a changed setting reloads the
@@ -963,7 +977,7 @@ function conversationImages(messages) {
 }
 
 /** Runs one agent turn to completion, streaming events to the renderer via parentPort. */
-async function runSend(runId, folder, branchId, text, keep, attachments, { provider, model, engine }) {
+async function runSend(runId, folder, branchId, text, keep, attachments, { provider, model, engine, cloud }) {
   const controller = new AbortController();
   const accumulated = [];
   // `seq` numbers the run's events: a page that re-attaches (op folder-runs) skips those its snapshot already holds.
@@ -1315,7 +1329,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // The perception server stopped and the engine given back, when the chat model had to make room (Ruling R1).
     if (session) await session.beforeChatWrites();
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
-    postModelStatus(model, folder, runId);
+    postModelStatus(model, folder, runId, cloud);
     logModelReady(model, contextTokens, clock.timing().loadMs, log, loadFigures);
     // Before every answer of the chat model: the perception server a `voir` started gives the engine back first; a
     // reload of the chat model then shows as « chat-reloading » (the session swapped it out), counts in the turn's
@@ -1706,7 +1720,11 @@ async function handle(message) {
       result = await projectModels.get(payload.folder);
     }
     // With a folder, the model a send there would run on (its project's model, else the default one).
-    if (op === 'model-status') result = { ...await modelStatus(settings, ggufLibrary, estimateCache, payload?.folder ?? null), ...(replacement ? { replacing: true } : {}) };
+    if (op === 'model-status') {
+      const chosen = await settings.global();
+      result = chosen.chat_provider === 'anthropic' ? claudeStatus(chosen.anthropic_model)
+        : { ...await modelStatus(settings, ggufLibrary, estimateCache, payload?.folder ?? null), ...(replacement ? { replacing: true } : {}) };
+    }
     // payload.refresh is accepted and ignored for now: every call re-reads free memory. While the engine is still
     // starting, what needs no Llama answers at once, flagged `initializing`, and an 'engine' event follows (item 3).
     if (op === 'hardware-info') {
@@ -1784,6 +1802,10 @@ async function handle(message) {
     if (op === 'git-status') result = await gitStatus(payload.folder);
     // OPENAGENT_HF_ENDPOINT lets tests point this at a local fake server instead of the real
     // HuggingFace API — never set outside tests.
+    if (op === 'anthropic-models') {
+      if (!payload.anthropicKey) throw new Error(NO_ANTHROPIC_KEY);
+      result = await listAnthropicModels({ apiKey: payload.anthropicKey, ...anthropicEndpoint() });
+    }
     if (op === 'test-hf-token') result = await testHfToken(payload.token, process.env.OPENAGENT_HF_ENDPOINT ? { baseUrl: process.env.OPENAGENT_HF_ENDPOINT } : undefined);
     if (op === 'migrate-data-dir') {
       // One migration at a time, and none once the data home has moved: `dataHome` stays the old folder until the

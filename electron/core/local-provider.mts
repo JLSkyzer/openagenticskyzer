@@ -135,7 +135,7 @@ const isAssistant = (role: string) => role === 'assistant' || role === 'ai';
  */
 export function historyFromMessages(messages: readonly ChatMessage[]): GgufHistoryItem[] {
   const resultsByCallId = new Map<string, string>();
-  for (const message of messages) if (message.role === 'tool' && message.tool_call_id) resultsByCallId.set(message.tool_call_id, message.content);
+  for (const message of messages) if (message.role === 'tool' && message.tool_call_id) resultsByCallId.set(message.tool_call_id, textOf(message.content));
   const history: GgufHistoryItem[] = [];
   for (const message of messages) {
     if (message.role === 'system') history.push({ type: 'system', text: textOf(message.content) });

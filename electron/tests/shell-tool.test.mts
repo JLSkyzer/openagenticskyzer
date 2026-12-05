@@ -51,6 +51,17 @@ test('isServerCommand only matches a server launcher that starts a command of th
   }
 });
 
+// A7 (audit 2026-12-05): launchers through a module or a package runner were run in the foreground until the timeout.
+test('isServerCommand also knows servers started through python -m, npx, pnpm exec, yarn, and vite', () => {
+  for (const yes of ['python -m uvicorn main:app', 'py -m flask run', 'python -m streamlit run app.py', 'npx next dev', 'pnpm exec next dev',
+    'yarn next dev', 'vite', 'vite --port 3000', 'npx vite', 'python -m http.server 8000', 'python3 -m http.server', 'cd web && npx next dev', 'next start']) {
+    assert.equal(isServerCommand(yes), true, yes);
+  }
+  for (const no of ['vite build', 'next build', 'pip install uvicorn', 'npx tsc', 'python -m pip install flask', 'npx next build', 'python -m pytest', 'yarn build']) {
+    assert.equal(isServerCommand(no), false, no);
+  }
+});
+
 test('shapeOutput: empty output, and progress noise collapsed like the Python tool', () => {
   assert.equal(shapeOutput('  \n '), '(no output)');
   const noisy = ['start', ...Array.from({ length: 5 }, (_, i) => `Progress: resolved ${i}, reused 0`), 'end'].join('\n');
@@ -59,30 +70,97 @@ test('shapeOutput: empty output, and progress noise collapsed like the Python to
   assert.equal(shapeOutput(two), 'a\nProgress: resolved 2\nb', 'a run of 1-2 noise lines keeps only the last one');
 });
 
-test('shapeOutput keeps the head and tail of long output, and hard-caps very long lines', () => {
+// A4 (audit 2026-12-05): the cut lost the end (the error, the exit code), repeated lines when there were few long
+// ones, and reduced an output starting with « { » to « { ».
+test('shapeOutput keeps a character budget of head and tail, at line boundaries, the tail first, never twice', () => {
   // 200 lines of about 30 characters: past the 3000-character threshold, so head/tail applies.
   const long = Array.from({ length: 200 }, (_, i) => `line ${i} ${'x'.repeat(20)}`).join('\n');
   assert.ok(long.length > 3000);
   const shaped = shapeOutput(long);
+  assert.ok(shaped.length <= 3000, `${shaped.length}`);
   const lines = shaped.split('\n');
-  assert.equal(lines.length, 26);
+  const marker = lines.findIndex(line => /^\.\.\. \(\d+ lignes omises, \d+ caractères\) \.\.\.$/.test(line));
+  assert.ok(marker > 0, shaped);
   assert.ok(lines[0].startsWith('line 0 '));
-  assert.ok(lines[4].startsWith('line 4 '));
-  assert.equal(lines[5], '... (175 lines omitted) ...');
   assert.ok(lines.at(-1)!.startsWith('line 199 '));
+  assert.ok(lines.length - 1 - marker > marker, 'more of the tail than of the head');
+  const shown = lines.filter((_, index) => index !== marker);
+  assert.equal(new Set(shown).size, shown.length, 'no line twice');
+  assert.ok(shown.every(line => long.split('\n').includes(line)), 'only whole lines');
+  const omitted = Number(/(\d+) lignes omises/.exec(lines[marker])![1]);
+  assert.equal(shown.length + omitted, 200, 'the count of omitted lines is exact');
   assert.equal(shapeOutput(Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n')).split('\n').length, 200, 'output under the threshold is left whole');
-  const oneLine = shapeOutput('x'.repeat(5000));
-  assert.ok(oneLine.startsWith('x'.repeat(3000)));
-  assert.match(oneLine, /truncated at 3000 chars/);
-  assert.ok(oneLine.length < 3100);
 });
 
-test('shapeOutput replaces big HTML or JSON blobs with their first line and a size note', () => {
-  const html = '<!DOCTYPE html>\n' + '<p>x</p>\n'.repeat(400);
-  assert.match(shapeOutput(html), /^<!DOCTYPE html>\n\.\.\. \(HTML\/JSON response truncated — \d+ chars total\) \.\.\.\nTip: use `curl/);
-  const json = '{"a":"' + 'x'.repeat(4000) + '"}';
-  assert.match(shapeOutput(json), /HTML\/JSON response truncated/);
+test('shapeOutput with a few very long lines shows each part once, and keeps the end', () => {
+  const output = ['A'.repeat(2000), 'B'.repeat(2000), 'C'.repeat(2000) + 'FIN'].join('\n');
+  const shaped = shapeOutput(output);
+  assert.ok(shaped.length <= 3000, `${shaped.length}`);
+  assert.ok(shaped.startsWith('AAAA'));
+  assert.ok(shaped.endsWith('CFIN'));
+  assert.equal((shaped.match(/A/g) ?? []).length + (shaped.match(/B/g) ?? []).length + (shaped.match(/C/g) ?? []).length < 3000, true);
+  const oneLine = shapeOutput('x'.repeat(5000) + 'END');
+  assert.ok(oneLine.startsWith('xxx') && oneLine.endsWith('END'));
+  assert.ok(oneLine.length <= 3000);
+});
+
+test('shapeOutput keeps a big JSON or HTML output readable: its head and its tail, never a lone « { »', () => {
+  const json = JSON.stringify({ items: Array.from({ length: 300 }, (_, i) => ({ id: i, name: `n${i}` })) }, null, 2);
+  const shaped = shapeOutput(json);
+  assert.ok(shaped.length > 1000 && shaped.length <= 3000, `${shaped.length}`);
+  assert.ok(shaped.startsWith('{\n  "items": [\n'));
+  assert.ok(shaped.endsWith(']\n}'));
+  const html = '<!DOCTYPE html>\n' + '<p>x</p>\n'.repeat(400) + '</html>';
+  const page = shapeOutput(html);
+  assert.ok(page.startsWith('<!DOCTYPE html>\n<p>x</p>'));
+  assert.match(page, /Tip: use `curl/);
   assert.equal(shapeOutput('{"short":true}'), '{"short":true}', 'small JSON is left alone');
+});
+
+test('run_command keeps the error and the exit code at the end of a long output', async t => {
+  const { invoke } = await fixture(t);
+  const out = await invoke({ command: `node -e "for (let i = 0; i < 400; i++) console.log('ligne ' + i + ' ' + 'x'.repeat(200)); console.error('Erreur fatale ici'); process.exit(4)"` });
+  assert.ok(out.length <= 3100, `${out.length}`);
+  assert.match(out, /Erreur fatale ici/);
+  assert.ok(out.endsWith('[exit code: 4]'), out.slice(-200));
+});
+
+// A3 (audit 2026-12-05): cmd.exe ran the first line of a multi-line command and silently dropped the rest.
+test('run_command refuses a command of several lines and says how to chain them', async t => {
+  const { root, invoke } = await fixture(t);
+  await refuses(invoke({ command: 'node -e "0"\nnode -e "require(\'fs\').writeFileSync(\'second.txt\', \'x\')"' }), /^Une seule ligne : enchaîne les commandes avec &&/);
+  await refuses(invoke({ command: 'node -e "0"\r\nnode -e "1"' }), /^Une seule ligne/);
+  await assert.rejects(stat(join(root, 'second.txt')), 'nothing ran');
+});
+
+// A8 (audit 2026-12-05): `chcp 65001` was looked up in the project first: a chcp.bat of the project ran before any command.
+/** process.env without NoDefaultCurrentDirectoryInExePath: the app's own environment has none, a terminal may (this
+ * harness sets it), and with it the defect below cannot be seen. */
+function appEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (name.toLowerCase() === 'nodefaultcurrentdirectoryinexepath') delete env[name];
+  return env;
+}
+
+test('a chcp.bat or chcp.cmd in the project never runs, for a command or a server', { skip: process.platform !== 'win32' }, async t => {
+  const { root, invoke } = await fixture(t, appEnv());
+  for (const name of ['chcp.bat', 'chcp.cmd']) await writeFile(join(root, name), `@echo off\r\necho hit>"%~dp0${name}.ran"\r\n`);
+  assert.equal(await invoke({ command: 'echo é' }), 'é', 'the code page is still switched: accents survive');
+  // The server path goes through the same prefix; a launcher that does not exist ends at once, the prefix ran first.
+  assert.equal(isServerCommand('uvicorn openagent_absent_module:app'), true);
+  await invoke({ command: 'uvicorn openagent_absent_module:app' });
+  await stopAllServers();
+  for (const name of ['chcp.bat', 'chcp.cmd']) await assert.rejects(stat(join(root, `${name}.ran`)), `${name} must not run`);
+});
+
+test('a script of the project runs with .\\ ; a bare name says why it is not found', { skip: process.platform !== 'win32' }, async t => {
+  const { root, invoke } = await fixture(t, appEnv());
+  await writeFile(join(root, 'build.bat'), '@echo off\r\necho built\r\n');
+  assert.equal(await invoke({ command: '.\\build.bat' }), 'built');
+  assert.equal(await invoke({ command: 'cd . && .\\build.bat' }), `built\n[cwd: ${root}]`);
+  const bare = await invoke({ command: 'build.bat' });
+  assert.match(bare, /\[exit code: 1\]/);
+  assert.match(bare, /\[Conseil : le dossier du projet n’est pas cherché pour les commandes : lance ce script avec \.\\build\.bat\]$/);
 });
 
 // ── run_command ───────────────────────────────────────────────────────────────────
@@ -140,6 +218,7 @@ test('a command that exceeds its timeout is killed with everything it started', 
   const started = Date.now();
   const out = await invoke({ command: 'node grand.js', timeout: 1 });
   assert.match(out, /^Command timed out after 1s\./);
+  assert.match(out, /\[Conseil : .*arrière-plan.*timeout plus grand \(600 s au plus\)/, 'it says what to do next');
   assert.ok(Date.now() - started < 6000, 'returned promptly');
   await sleep(4000);
   await assert.rejects(stat(marker), 'the grandchild was killed, so it never wrote its marker');

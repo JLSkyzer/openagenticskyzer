@@ -167,3 +167,4 @@ import './edit-cancel.test.mts';
 import './bridge-errors.test.mts';
 import './markdown-links.test.mts';
 import './follow-bottom.test.mts';
+import './send-gate.test.mts';

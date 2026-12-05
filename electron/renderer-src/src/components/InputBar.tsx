@@ -8,6 +8,7 @@ import { useToast } from '../state/ToastProvider';
 import { ACCEPT_ATTRIBUTE, processUpload } from '../state/upload';
 import { withUnsent } from '../state/unsent';
 import { editCancelledBy } from '../state/editing';
+import { sendBlock } from '../state/send-gate';
 import type { Attachment } from '../ipc/bridge';
 
 // Uncontrolled textarea (ref, not useState) — matches input_bar.py's intent (plain text
@@ -71,7 +72,13 @@ export function InputBar() {
 
   // input_bar.py::_handle_upload, for a chosen, pasted or dropped file: processed here, added to what will be
   // sent, and reported the same three ways (added / unsupported / error).
+  // Files still being read are counted: the send waits for them (state/send-gate.ts), and the bar says so.
+  const readingRef = useRef(0);
+  const [readingFiles, setReadingFiles] = useState(0);
   const addFiles = useCallback(async (files: File[]) => {
+    if (files.length === 0) return;
+    readingRef.current += files.length;
+    setReadingFiles(readingRef.current);
     for (const file of files) {
       try {
         const attachment = await processUpload(file.name, new Uint8Array(await file.arrayBuffer()));
@@ -83,6 +90,9 @@ export function InputBar() {
         }
       } catch (error) {
         notify(`Erreur upload : ${error instanceof Error ? error.message : String(error)}`, 'negative');
+      } finally {
+        readingRef.current -= 1;
+        setReadingFiles(readingRef.current);
       }
     }
   }, [notify]);
@@ -118,9 +128,12 @@ export function InputBar() {
 
   const handleSend = useCallback(async () => {
     const el = textRef.current;
-    // While a summary is being made the transcript is rewritten: a message sent now would be lost in it.
-    // Checked BEFORE the box is emptied, so the typed text stays for when the compaction — or the send — is over.
-    if (!el || !el.value.trim() || sendingRef.current || state.agentRunning || state.compacting) return;
+    // While a summary is being made the transcript is rewritten: a message sent now would be lost in it. While a file is
+    // still being read, the message would leave without it. Checked BEFORE the box is emptied, so the typed text stays
+    // for when the hold is over. `readingFiles` is the rendered count, updated in the same render as `attachments`.
+    if (!el) return;
+    const block = sendBlock({ text: el.value, sending: sendingRef.current, running: state.agentRunning, compacting: state.compacting, readingFiles });
+    if (block !== null) return;
     const text = el.value;
     const files = attachments;
     sendingRef.current = true;
@@ -131,7 +144,7 @@ export function InputBar() {
     } finally {
       sendingRef.current = false;
     }
-  }, [send, state.agentRunning, state.compacting, attachments]);
+  }, [send, state.agentRunning, state.compacting, attachments, readingFiles]);
 
   // The picker hands the filled-in template over. As in prompt_library.py it REPLACES what was typed (the
   // user chose it on purpose), gives the box the focus back and, here, puts the caret at the end so a
@@ -236,8 +249,9 @@ export function InputBar() {
         <button
           id="oa-send-btn"
           onClick={() => (state.agentRunning ? stopRun() : handleSend())}
-          disabled={state.stopping}
+          disabled={state.stopping || (!state.agentRunning && readingFiles > 0)}
           {...(state.stopping ? { title: 'Arrêt en cours…', 'aria-label': 'Arrêt en cours…' } : {})}
+          {...(!state.agentRunning && readingFiles > 0 ? { title: 'Lecture des fichiers joints en cours…', 'aria-label': 'Lecture des fichiers joints en cours…' } : {})}
           className="oa-send-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white"
           style={{ background: state.agentRunning ? '#b91c1c' : '#9333ea', border: 'none', cursor: state.stopping ? 'wait' : 'pointer', opacity: state.stopping ? 0.6 : 1 }}
         >
@@ -245,6 +259,11 @@ export function InputBar() {
         </button>
       </div>
       <AttachmentChips attachments={attachments} onRemove={index => setAttachments(current => current.filter((_, i) => i !== index))} />
+      {readingFiles > 0 && (
+        <span data-testid="oa-attach-reading" role="status" className="text-[11px] text-yellow-500">
+          ⏳ Lecture {readingFiles > 1 ? `de ${readingFiles} fichiers joints` : 'du fichier joint'} en cours… L’envoi attend qu’elle soit finie.
+        </span>
+      )}
       <span className="text-[11px]" style={{ color: 'var(--text-muted, #6b7280)' }}>
         Entrée → envoyer · Shift+Entrée → nouvelle ligne · Ctrl+K → commandes
       </span>

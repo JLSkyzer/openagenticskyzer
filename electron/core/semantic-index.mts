@@ -1,4 +1,4 @@
-import { mkdir, open as openFs, readdir, readFile as readFileFs, rm, stat as statFs, writeFile as writeFileFs } from 'node:fs/promises';
+import { lstat, mkdir, open as openFs, readdir, readFile as readFileFs, realpath, rm, stat as statFs, writeFile as writeFileFs } from 'node:fs/promises';
 import { join, relative, sep, extname, isAbsolute, dirname } from 'node:path';
 import { metadataDirectory, JsonStore } from './json-store.mts';
 import { chunkText, cosineSimilarity } from './semantic-chunk.mts';
@@ -46,13 +46,32 @@ export interface SearchResult {
   score: number;
 }
 
+export const INDEX_REDIRECTED = 'Dossier de l’index redirigé hors du projet : indexation refusée.';
+
+const pathKey = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
+
+/** `<project>/.openagent/index`, refused (INDEX_REDIRECTED) when it exists and is a link or a junction, or is not a
+ * directory, or when its real path is not `<real project>/.openagent/index`: metadataDirectory only checks
+ * `.openagent` itself, and a junction placed one level below it would send every read and write of the index
+ * elsewhere on the disk. An index directory that does not exist yet is accepted (it is created inside .openagent). */
+async function indexDirectory(folder: string): Promise<string> {
+  const dir = join(await metadataDirectory(folder), 'index');
+  let info: import('node:fs').Stats;
+  try { info = await lstat(dir); }
+  catch (e: any) { if (e.code === 'ENOENT') return dir; throw e; }
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(INDEX_REDIRECTED);
+  // metadataDirectory joined the project's real path: the real path of a plain directory below it is the same path.
+  if (pathKey(await realpath(dir)) !== pathKey(dir)) throw new Error(INDEX_REDIRECTED);
+  return dir;
+}
+
 /** `<project>/.openagent/index/codebase.json` — one JSON store per project, not a ChromaDB
  * collection: brute-force cosine search over a project's chunks is well within budget for
  * realistic codebase sizes, with none of ChromaDB's native/server packaging burden. Routed
- * through metadataDirectory, like every other file under .openagent/, so a project folder can
- * never redirect this write outside itself via a junction. */
+ * through metadataDirectory, like every other file under .openagent/, and the index directory itself is checked
+ * (indexDirectory), so a project folder can never redirect this store outside itself via a junction. */
 export async function storePath(folder: string): Promise<string> {
-  return join(await metadataDirectory(folder), 'index', 'codebase.json');
+  return join(await indexDirectory(folder), 'codebase.json');
 }
 
 /** Every indexable file under `root`, in name order. A path `excluded` refuses (core/file-filter.mts: protected,
@@ -162,8 +181,16 @@ export async function indexFolder(
   // write (the git widget's, at folder activation) saw the temp file or codebase.json and showed the repo dirty.
   // Written once ('wx'): an existing .gitignore, the user's or ours, is left as it is. Like an unreadable file above,
   // a failure is skipped: it never fails the indexing — the index is still written, git just sees it.
+  // The index directory is checked again here: a junction put in its place while the files were embedded (which can
+  // take minutes) is refused before anything is written through it.
+  // Checked before the directories are created (nothing is created through a link), and after (a link created
+  // between the two).
+  const checked = async () => { if (await storePath(folder) !== file) throw new Error(INDEX_REDIRECTED); };
+  await checked();
+  await mkdir(dirname(dirname(file)), { recursive: true });
+  try { await mkdir(dirname(file)); } catch (e: any) { if (e.code !== 'EEXIST') throw e; }
+  await checked();
   try {
-    await mkdir(dirname(file), { recursive: true });
     await writeFileFs(join(dirname(file), '.gitignore'), '*\n', { flag: 'wx' });
   } catch {
     // EEXIST (already there) or any write error.

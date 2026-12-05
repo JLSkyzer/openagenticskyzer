@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, readFile, readdir, rename } from 'node:fs/promises';
+import { mkdirSync, symlinkSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, rm, readFile, readdir, rename, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -299,4 +300,39 @@ test('a stamped file that becomes ignored or secret leaves nothing behind in the
   const raw = await readFile(await storePath(project), 'utf8');
   assert.equal(raw.includes('STAMPED-TEXT'), false, 'neither text survives in the store');
   assert.deepEqual(Object.keys(JSON.parse(raw).files), ['keep.py']);
+});
+
+test('a junction placed at <project>/.openagent/index never lets the index write outside the project', { timeout: 60000 }, async t => {
+  const { root, home, project } = await fixture(t);
+  const outside = join(root, 'outside');
+  await mkdir(outside);
+  await writeFile(join(outside, 'codebase.json'), 'NOT-OURS');
+  await mkdir(join(project, '.openagent'));
+  await symlink(outside, join(project, '.openagent', 'index'), 'junction');
+  await writeFile(join(project, 'keep.py'), 'def sort_list(items):\n    return sorted(items)\n');
+  const { indexFolder, storePath } = await import('../core/semantic-index.mts');
+
+  await assert.rejects(indexFolder(project, home), /^Error: Dossier de l’index redirigé hors du projet : indexation refusée\.$/);
+  await assert.rejects(storePath(project), /^Error: Dossier de l’index redirigé hors du projet : indexation refusée\.$/);
+  assert.deepEqual((await readdir(outside)).sort(), ['codebase.json'], 'nothing written in the junction’s target');
+  assert.equal(await readFile(join(outside, 'codebase.json'), 'utf8'), 'NOT-OURS');
+});
+
+test('a junction placed at <project>/.openagent/index WHILE the files are embedded is refused before the write', { timeout: 60000 }, async t => {
+  const { root, home, project } = await fixture(t);
+  const outside = join(root, 'outside');
+  await mkdir(outside);
+  await writeFile(join(project, 'keep.py'), 'def sort_list(items):\n    return sorted(items)\n');
+  const { indexFolder } = await import('../core/semantic-index.mts');
+  let swapped = false;
+  const run = indexFolder(project, home, () => {
+    if (swapped) return;
+    swapped = true;
+    // The scan is under way: the index directory is replaced by a junction before the store is written.
+    mkdirSync(join(project, '.openagent'), { recursive: true });
+    symlinkSync(outside, join(project, '.openagent', 'index'), 'junction');
+  });
+  await assert.rejects(run, /^Error: Dossier de l’index redirigé hors du projet : indexation refusée\.$/);
+  assert.ok(swapped);
+  assert.deepEqual(await readdir(outside), [], 'nothing written in the junction’s target');
 });

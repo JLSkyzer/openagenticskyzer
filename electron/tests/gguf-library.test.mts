@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GgufLibrary } from '../core/gguf-library.mts';
@@ -61,14 +61,33 @@ test('add refuses a relative path (only an absolute, already-chosen path is trus
   await assert.rejects(library.add('model.gguf'), /absolu/i);
 });
 
-test('adding the exact same path twice keeps only one entry (re-adding refreshes it, does not duplicate)', async t => {
+// C7 (audit 2026-12-05): re-adding gave a fresh id, which broke the active model and each project's choice (both name
+// a library id). The entry is refreshed (size, date) under the SAME id.
+test('C7: adding the same file again keeps one entry and its id, refreshed — whatever the spelling of its path under Windows', async t => {
   const { library, model } = await project(t);
   const first = await library.add(model);
-  const second = await library.add(model);
+  await writeFile(model, Buffer.alloc(4096));
+  const second = await library.add(process.platform === 'win32' ? model.toUpperCase() : model);
   const listed = await library.list();
   assert.equal(listed.length, 1);
-  assert.equal(listed[0].id, second.id);
-  assert.notEqual(first.id, second.id, 'a fresh id on re-add, not a silent no-op');
+  assert.equal(second.id, first.id, 'the same id: the active model and the projects\' choices still point at it');
+  assert.equal(listed[0].id, first.id);
+  assert.equal(listed[0].size_bytes, 4096, 'refreshed');
+});
+
+// C7: a library file of the wrong shape (valid JSON, not a list) was replaced by a one-entry list on the next add.
+test('C7: a library file of the wrong shape is never overwritten; an entry the app does not know is kept', async t => {
+  const { home, library, model } = await project(t);
+  const file = join(home, 'gguf-library.json');
+  await writeFile(file, '{"models":[{"id":"x"}]}');
+  await assert.rejects(library.add(model), /gguf-library\.json/);
+  await assert.rejects(library.remove('x'), /gguf-library\.json/);
+  assert.equal(await readFile(file, 'utf8'), '{"models":[{"id":"x"}]}', 'byte for byte');
+  await writeFile(file, JSON.stringify([{ id: 'futur', path: 'ailleurs', note: 'forme d’une autre version' }]));
+  const entry = await library.add(model);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved[0], { id: 'futur', path: 'ailleurs', note: 'forme d’une autre version' }, 'kept as it was');
+  assert.equal(saved[1].id, entry.id);
 });
 
 test('remove forgets an entry by id; the file on disk is never touched', async t => {

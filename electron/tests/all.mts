@@ -160,3 +160,4 @@ import './perception.test.mts';
 import './worker-perception-ops.test.mts';
 import './worker-perception-turn.test.mts';
 import './image-convert.test.mts';
+import './settings-save.test.mts';

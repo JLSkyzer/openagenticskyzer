@@ -9,6 +9,8 @@ export interface SettingsDraft {
   saving: boolean;
   status: string | null;
   error: string | null;
+  // True while edits are waiting for a save (the dialog asks before closing over them).
+  dirty: boolean;
   // The edited value if the user changed it, else the saved one, else the fallback.
   get<T>(key: string, fallback: T): T;
   // True when the backend already stores a value for a write-only key (e.g. hf_token).
@@ -16,6 +18,8 @@ export interface SettingsDraft {
   set(key: string, value: unknown): void;
   // Saves the pending edits.
   save(): Promise<void>;
+  // Saves the pending edits; resolves to the error shown, or null when the backend accepted them.
+  trySave(): Promise<string | null>;
   // Saves the pending edits together with `patch` right away (e.g. the prompt editor).
   // Resolves true when the backend accepted the save.
   commit(patch: Values): Promise<boolean>;
@@ -41,6 +45,8 @@ function useDraft(source: DraftSource, savedMessage: string): SettingsDraft {
 
   useEffect(() => {
     let cancelled = false;
+    // Edits made for another source (another folder) must never be saved into this one.
+    setEdits({});
     source
       .load()
       .then(values => {
@@ -85,8 +91,9 @@ function useDraft(source: DraftSource, savedMessage: string): SettingsDraft {
     [saved],
   );
 
-  const commit = useCallback(
-    async (patch: Values): Promise<boolean> => {
+  // Resolves to the error shown, or null once saved.
+  const persist = useCallback(
+    async (patch: Values): Promise<string | null> => {
       setSaving(true);
       setStatus(null);
       setError(null);
@@ -96,10 +103,11 @@ function useDraft(source: DraftSource, savedMessage: string): SettingsDraft {
         setSaved(result);
         setEdits({});
         setStatus(savedMessage);
-        return true;
+        return null;
       } catch (reason) {
-        setError(cleanMessage(reason));
-        return false;
+        const message = cleanMessage(reason);
+        setError(message);
+        return message;
       } finally {
         setSaving(false);
       }
@@ -107,16 +115,19 @@ function useDraft(source: DraftSource, savedMessage: string): SettingsDraft {
     [edits, saved, source, savedMessage],
   );
 
+  const commit = useCallback(async (patch: Values) => (await persist(patch)) === null, [persist]);
+  const trySave = useCallback(() => persist({}), [persist]);
   const save = useCallback(async () => {
-    await commit({});
-  }, [commit]);
+    await persist({});
+  }, [persist]);
+  const dirty = Object.keys(edits).length > 0;
   const reload = useCallback(() => {
     setStatus(null);
     setError(null);
     setReloadToken(token => token + 1);
   }, []);
 
-  return { loaded, saving, status, error, get, configured, set, save, commit, reload };
+  return { loaded, saving, status, error, dirty, get, configured, set, save, trySave, commit, reload };
 }
 
 const GLOBAL_SOURCE: DraftSource = { load: () => getGlobalSettings(), save: patch => saveGlobalSettings(patch) };
@@ -126,13 +137,18 @@ export function useSettingsDraft(): SettingsDraft {
 }
 
 // Per-project settings (agent mode, ignored patterns, custom prompt) live in the
-// project's own .openagent/config.json, not in the global config.
-export function useProjectDraft(folder: string): SettingsDraft {
+// project's own .openagent/config.json, not in the global config. Held by the settings dialog (not by the
+// « Dossier » tab) so its edits survive a change of tab and the footer can save them. No folder: an empty,
+// never-dirty draft.
+export function useProjectDraft(folder: string | null): SettingsDraft {
   const source = useMemo<DraftSource>(
-    () => ({
-      load: () => getProjectSettings(folder) as unknown as Promise<Values>,
-      save: patch => saveProjectSettings(folder, patch) as unknown as Promise<Values>,
-    }),
+    () =>
+      folder === null
+        ? { load: async () => ({}), save: async () => { throw new Error('Aucun dossier actif.'); } }
+        : {
+            load: () => getProjectSettings(folder) as unknown as Promise<Values>,
+            save: patch => saveProjectSettings(folder, patch) as unknown as Promise<Values>,
+          },
     [folder],
   );
   return useDraft(source, 'Paramètres dossier sauvegardés.');

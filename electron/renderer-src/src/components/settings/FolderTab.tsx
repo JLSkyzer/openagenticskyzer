@@ -3,20 +3,20 @@ import { getModelStatus, listGguf, projectModelGet, projectModelSet, type GgufEn
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
-import { useProjectDraft, type SettingsDraft } from './useSettingsDraft';
+import type { SettingsDraft } from './useSettingsDraft';
 
 function basename(path: string): string {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 }
 
-// Mirrors settings.py::_tab_folder: the settings that belong to the active project only.
-export function FolderTab({ activeFolder }: { activeFolder: string | null }) {
+// Mirrors settings.py::_tab_folder: the settings that belong to the active project only. The draft belongs to the
+// settings dialog, so a change of tab keeps the edits and the dialog's own « Enregistrer » saves them too.
+export function FolderTab({ activeFolder, draft }: { activeFolder: string | null; draft: SettingsDraft }) {
   if (!activeFolder) return <div className="text-xs text-gray-600">Aucun dossier actif.</div>;
-  return <FolderSettings key={activeFolder} folder={activeFolder} />;
+  return <FolderSettings key={activeFolder} folder={activeFolder} draft={draft} />;
 }
 
-function FolderSettings({ folder }: { folder: string }) {
-  const draft = useProjectDraft(folder);
+function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraft }) {
   const [editing, setEditing] = useState(false);
 
   if (!draft.loaded) return null;

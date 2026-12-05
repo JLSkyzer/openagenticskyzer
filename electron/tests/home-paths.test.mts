@@ -7,8 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { migrateDataDir, resolveDataHome } from '../core/data-dir.mts';
-import { copyThenRemove, moveEntry } from '../core/safe-move.mts';
+import { finishInterruptedMove, migrateDataDir, placeEntry, resolveDataHome } from '../core/data-dir.mts';
 import { removeAtEnd } from './teardown.mts';
 
 const SHA = 'a'.repeat(64);
@@ -127,42 +126,40 @@ test('R5: a new home nested in the old one (not inside a moving entry): the path
   assert.equal(library[0].path, join(newDir, 'models', 'b-Q4.gguf'));
 });
 
-// R5 fix round 1 (review Important 1): across drives, models/ is copied, checked, then removed; a removal that stops
-// partway (a loaded model held open) leaves the complete copy in the new home: the paths follow the copy. Only a
-// source that was not removed at all keeps its paths.
+// R5 fix round 1 (review Important 1), two-phase move (C1, 2026-12-05): across drives, models/ is copied and checked,
+// the redirect written, and only then is the source removed. A removal that stops partway or does not start (a loaded
+// model held open) leaves the complete copy live in the new home: the paths follow the copy in both cases, and the
+// source left behind is removed at the next start (finishInterruptedMove), never the copy.
 async function moveWithStubbedRemoval(root: string, home: string, removal: 'partway' | 'none') {
   await savedPaths(root, home);
   await writeFile(join(home, 'models', 'b-Q4.gguf'), 'b');
   await writeFile(join(home, 'models', 'held.gguf'), 'h');
   const remove = async (path: string) => {
+    if (basename(path) !== 'models') return rm(path, { recursive: true });
     if (removal === 'partway') await rm(join(path, 'b-Q4.gguf'));
     throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
   };
-  const move = (src: string, dst: string) => (basename(src) === 'models' ? copyThenRemove(src, dst, { remove }) : moveEntry(src, dst));
+  const place = (src: string, dst: string) => placeEntry(src, dst, { crossDrive: basename(src) === 'models' });
   const newDir = join(root, 'nouveau');
-  return { newDir, result: await migrateDataDir(home, home, newDir, { move }) };
+  return { newDir, result: await migrateDataDir(home, home, newDir, { place, remove }) };
 }
 
-test('R5: models/ copied whole but its source only partly removed: the saved paths follow the copy, and the entry is reported', async t => {
-  const { root, home } = await fixture(t);
-  const { newDir, result } = await moveWithStubbedRemoval(root, home, 'partway');
-  assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0], /^models : copie complète dans .*source partiellement supprimée/);
-  const library = await readJson(join(newDir, 'gguf-library.json'));
-  assert.equal(library[0].path, join(newDir, 'models', 'b-Q4.gguf'));
-  const queue = await readJson(join(newDir, 'model-downloads.json'));
-  assert.equal(queue.jobs[0].dir, join(newDir, 'models'));
-  assert.equal((await readJson(join(newDir, 'config.json'))).models_dir, join(newDir, 'models', 'perso'));
-});
-
-test('R5: models/ copied whole but its source not removed at all: the saved paths keep the old home', async t => {
-  const { root, home } = await fixture(t);
-  const { newDir, result } = await moveWithStubbedRemoval(root, home, 'none');
-  assert.match(result.errors[0], /^models : copie complète dans .*source non supprimée/);
-  const library = await readJson(join(newDir, 'gguf-library.json'));
-  assert.equal(library[0].path, join(home, 'models', 'b-Q4.gguf'));
-  assert.equal((await readJson(join(newDir, 'model-downloads.json'))).jobs[0].dir, join(home, 'models'));
-});
+for (const removal of ['partway', 'none'] as const) {
+  test(`R5/C1: models/ copied whole but its source ${removal === 'partway' ? 'only partly removed' : 'not removed at all'}: the saved paths follow the copy, the entry is reported, and the next start removes the source`, async t => {
+    const { root, home } = await fixture(t);
+    const { newDir, result } = await moveWithStubbedRemoval(root, home, removal);
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0], /^models : copie complète dans .*source non supprimée \(nouvel essai au prochain démarrage\)/);
+    const library = await readJson(join(newDir, 'gguf-library.json'));
+    assert.equal(library[0].path, join(newDir, 'models', 'b-Q4.gguf'));
+    const queue = await readJson(join(newDir, 'model-downloads.json'));
+    assert.equal(queue.jobs[0].dir, join(newDir, 'models'));
+    assert.equal((await readJson(join(newDir, 'config.json'))).models_dir, join(newDir, 'models', 'perso'));
+    assert.deepEqual(await finishInterruptedMove(home), { action: 'finished', errors: [] });
+    await assert.rejects(readFile(join(home, 'models', 'held.gguf')), /ENOENT/, 'the source is removed at the next start');
+    assert.equal(await readFile(join(newDir, 'models', 'held.gguf'), 'utf8'), 'h', 'the copy is kept');
+  });
+}
 
 // R5 fix round 1 (review minor 1): once data has moved, the redirect is written whatever the rewrite throws.
 test('R5: a rewrite that throws is listed in errors, and the redirect still points at the new home', async t => {

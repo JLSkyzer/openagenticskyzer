@@ -10,7 +10,6 @@ import { FoldersService } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
 import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
-import { copyThenRemove } from './core/safe-move.mts';
 import { TurnLog, pruneTurnLogs, mcpSecretValues } from './core/turn-log.mts';
 import { perfLevers, SHIPPED_LEVERS } from './core/perf-levers.mts';
 import { isSensitiveFile, protectedPathMatcher } from './core/file-filter.mts';
@@ -41,7 +40,7 @@ import { gitStatus } from './core/git-status.mts';
 import { testHfToken } from './core/hf-token.mts';
 import { HF_BASE_URL } from './core/hf-catalogue.mts';
 import { CatalogueService, CatalogueInstalls, ToolSupportChecker, checkHfTestBaseUrl, modelsDirOf, contextTargetOf, DOWNLOAD_SUSPENDED } from './core/catalogue-service.mts';
-import { migrateDataDir } from './core/data-dir.mts';
+import { migrateDataDir, finishInterruptedMove, placeEntry } from './core/data-dir.mts';
 import { resolveHomes } from './core/data-home.cjs';
 import { initializeProject } from './core/project-analyzer.mts';
 import { McpConfigStore, readProjectMcpConfig, mergeServerConfigs, redactSecrets, expandServerPlaceholders, serverIdentity } from './core/mcp-config.mts';
@@ -61,6 +60,12 @@ import { killRecordedServer, killRecordedServers, serverRecordFile } from './cor
 // The data home, resolved by core/data-home.cjs exactly as main.cjs resolves it at startup: ~/.openagent followed
 // through its redirect.json. OPENAGENT_HOME lets integration tests replace ~/.openagent with a temp directory — its
 // own redirect.json is followed, the real one is never read.
+// A data-home move cut short (core/data-dir.mts) is finished first, before anything reads the home: main.cjs does it at
+// startup, this covers a worker started again after its thread died. Only an undo that could not complete throws.
+{
+  const recovery = await finishInterruptedMove((await resolveHomes()).defaultHome);
+  if (recovery.action !== 'none') console.warn(`[données] déplacement interrompu ${recovery.action === 'finished' ? 'terminé' : 'annulé'}${recovery.errors.length ? ` : ${recovery.errors.join(' ; ')}` : ''}`);
+}
 const { defaultHome, dataHome } = await resolveHomes();
 // The bundled embedding model: main.cjs passes where it lives (packaged: <resources>/models); a worker started
 // without it (tests) uses the repository copy. Semantic search never downloads anything (core/embeddings.mts).
@@ -1762,7 +1767,7 @@ async function handle(message) {
         // The folder history the page keeps showing after the move (activate_folder, list_folders): its file moves.
         const historyBefore = moving ? await folders.list().catch(() => []) : null;
         try {
-          result = await migrateDataDir(dataHome, defaultHome, payload.newDir, testCrossDriveMove ? { move: copyThenRemove } : {});
+          result = await migrateDataDir(dataHome, defaultHome, payload.newDir, testCrossDriveMove ? { place: (src, dst) => placeEntry(src, dst, { crossDrive: true }) } : {});
         } catch (error) {
           // Refused before anything moved (a relative path, a target that holds data…) in the usual case: this
           // request closed the catalogue, so it alone reopens it on the same home — never while the app closes.

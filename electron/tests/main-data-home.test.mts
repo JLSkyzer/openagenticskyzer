@@ -147,3 +147,26 @@ Corrige ou supprime ${file}, puis relance openagent.`,
   });
   assert.deepEqual(startupFailure(new Error('boom')), { title: 'openagent — démarrage impossible', message: 'boom' });
 });
+
+// C1: a move killed after its redirect was written (every copy checked) leaves sources in the old home; one killed
+// before leaves renamed entries in the new folder. The startup finishes either before it resolves the home.
+test('C1: the startup finishes a data-home move cut short before it resolves the home — undone without a redirect, its sources removed with one', async t => {
+  const userHome = await mkdtemp(join(tmpdir(), 'openagent-main-home-killed-move-'));
+  removeAtEnd(t, userHome);
+  const home = join(userHome, 'home');
+  const newDir = join(userHome, 'nouveau');
+  await Promise.all([mkdir(home), mkdir(newDir)]);
+  await writeFile(join(newDir, 'config.json'), '{"theme":"light"}');
+  await writeFile(join(home, 'data-move.json'), JSON.stringify({ from: home, to: newDir, entries: ['config.json'] }));
+  assert.equal((await prepareDataHome({ env: { OPENAGENT_HOME: home }, userHome })).dataHome, home);
+  assert.equal(await readFile(join(home, 'config.json'), 'utf8'), '{"theme":"light"}', 'the renamed entry is back before anything reads it');
+  assert.deepEqual(await readdir(newDir), []);
+
+  await writeFile(join(newDir, 'folders.json'), '[]');
+  await writeFile(join(home, 'folders.json'), '[]');
+  await writeFile(join(home, 'redirect.json'), JSON.stringify({ data_dir: newDir }));
+  await writeFile(join(home, 'data-move.json'), JSON.stringify({ from: home, to: newDir, entries: ['folders.json'], verified: ['folders.json'] }));
+  assert.equal((await prepareDataHome({ env: { OPENAGENT_HOME: home }, userHome })).dataHome, newDir);
+  assert.deepEqual((await readdir(home)).sort(), ['config.json', 'redirect.json'], 'the checked source is removed, the journal too');
+  assert.deepEqual(await readdir(newDir), ['folders.json']);
+});

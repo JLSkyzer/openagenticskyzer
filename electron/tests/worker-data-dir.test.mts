@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
@@ -51,6 +51,25 @@ test('worker::migrate-data-dir moves the real settings/folders files to the new 
   // running worker's services — it only writes the redirect a FUTURE start will pick up.
   const { resolveDataHome } = await import('../core/data-dir.mts');
   assert.equal(await resolveDataHome(home), newDir);
+});
+
+// C1: a move killed after renaming config.json (its journal in the default home, no redirect yet). A worker started
+// again (its thread had died) puts config.json back BEFORE it reads the settings: the saved theme is served.
+test('C1: a worker that starts after a move cut short undoes it before reading the home', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-worker-datadir-killed-'));
+  removeAtEnd(t, root);
+  const home = join(root, 'home');
+  const newDir = join(root, 'new-data-home');
+  await Promise.all([mkdir(home), mkdir(newDir)]);
+  await writeFile(join(newDir, 'config.json'), JSON.stringify({ theme: 'light' }));
+  await writeFile(join(home, 'data-move.json'), JSON.stringify({ from: home, to: newDir, entries: ['config.json', 'folders.json'] }));
+  const worker = new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), {
+    env: { ...process.env, OPENAGENT_HOME: home },
+  });
+  terminateAtEnd(t, worker);
+  assert.equal((await callWorker(worker, 'global-settings', {})).theme, 'light');
+  assert.deepEqual(await readdir(newDir), []);
+  assert.ok(!(await readdir(home)).includes('data-move.json'), 'the journal is gone');
 });
 
 test('worker::migrate-data-dir rejects a relative path with the real, precise error', async t => {

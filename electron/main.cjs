@@ -400,6 +400,11 @@ async function resolveMainDataHome(env = process.env, userHome = homedir()) {
  * files are still there, so the next launch retries. `env` and `userHome` are parameters for tests only.
  */
 async function prepareDataHome({ env = process.env, userHome = homedir() } = {}) {
+  // A data-home move cut short (the app killed mid-copy) is finished first, before anything reads the home: undone
+  // while its redirect was not written (the old home is whole again), its sources removed once it was
+  // (core/data-dir.mts::finishInterruptedMove). An undo that cannot complete throws, into the startup-failure path.
+  const recovery = await (await import('./core/data-dir.mts')).finishInterruptedMove((await resolveHomes(env, userHome)).defaultHome);
+  if (recovery.action !== 'none') console.warn(`[données] déplacement interrompu ${recovery.action === 'finished' ? 'terminé' : 'annulé'}${recovery.errors.length ? ` : ${recovery.errors.join(' ; ')}` : ''}`);
   const { defaultHome, dataHome } = await resolveHomes(env, userHome);
   const failed = error => ({ removed: [], cleaned: [], errors: [`core/online-secrets.mts : ${error instanceof Error ? error.message : String(error)}`] });
   // An ES module (like everything under core/ but data-home.cjs): imported, as worker.mjs imports core/. Its functions

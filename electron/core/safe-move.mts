@@ -52,17 +52,7 @@ export class CompleteCopyError extends Error {
  * `remove` is a seam for the tests (a removal that stops partway). */
 export async function copyThenRemove(src: string, dst: string, options: { remove?: (path: string) => Promise<void> } = {}): Promise<void> {
   const remove = options.remove ?? ((path: string) => rm(path, { recursive: true }));
-  if (await exists(dst)) throw new Error('la destination existe déjà');
-  const info = await lstat(src);
-  try {
-    if (info.isDirectory()) await cp(src, dst, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
-    else await copyFile(src, dst, constants.COPYFILE_EXCL);
-    if (!(await sameContent(src, dst))) throw new Error('copie différente de l’original');
-  } catch (error: any) {
-    // Something that appeared at `dst` after the check above is not ours to remove.
-    if (error?.code !== 'EEXIST' && error?.code !== 'ERR_FS_CP_EEXIST') await rm(dst, { recursive: true, force: true });
-    throw error;
-  }
+  await copyChecked(src, dst);
   // Only now, the whole copy checked, is anything removed. A removal can still stop partway (a file or folder held
   // by another program): the error then says exactly what is where — never that the source is intact when it is not.
   try {
@@ -75,6 +65,22 @@ export async function copyThenRemove(src: string, dst: string, options: { remove
     let untouched: boolean;
     try { untouched = await sameContent(src, dst); } catch { untouched = false; }
     throw new CompleteCopyError(`copie complète dans ${dst}, ${untouched ? 'source non supprimée (les deux sont conservés)' : 'source partiellement supprimée'} : ${reason}`, untouched);
+  }
+}
+
+/** The copy half alone: `src` copied to `dst` (never over an existing entry), then every byte checked. A copy that fails
+ * or differs is removed and the error thrown; the source is never touched. */
+export async function copyChecked(src: string, dst: string): Promise<void> {
+  if (await exists(dst)) throw new Error('la destination existe déjà');
+  const info = await lstat(src);
+  try {
+    if (info.isDirectory()) await cp(src, dst, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+    else await copyFile(src, dst, constants.COPYFILE_EXCL);
+    if (!(await sameContent(src, dst))) throw new Error('copie différente de l’original');
+  } catch (error: any) {
+    // Something that appeared at `dst` after the check above is not ours to remove.
+    if (error?.code !== 'EEXIST' && error?.code !== 'ERR_FS_CP_EEXIST') await rm(dst, { recursive: true, force: true });
+    throw error;
   }
 }
 

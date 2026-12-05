@@ -145,30 +145,47 @@ test('I2: moving back to the default home, which holds only redirect.json, is ac
   assert.equal(await resolveDataHome(home), home);
 });
 
-test('I2: an entry that fails mid-migration (a folder held by a running process) is NAMED in the result and in the message shown to the user; the rest moves', { skip: process.platform !== 'win32' && 'the lock used here, a process current directory, is a Windows one' }, async t => {
+/** A home whose `held` folder is the current directory of a running process: Windows refuses to rename that folder. */
+async function homeWithHeldFolder(t: any, held: string) {
   const root = await mkdtemp(join(tmpdir(), 'openagent-datadir-lock-'));
   removeAtEnd(t, root);
   const home = join(root, 'home');
-  await mkdir(join(home, 'knowledge'), { recursive: true });
+  await mkdir(join(home, held), { recursive: true });
   await writeFile(join(home, 'config.json'), '{}');
-  await writeFile(join(home, 'knowledge', 'store.json'), '{"chunks":[]}');
-  // A real lock: a running process whose current directory is home/knowledge — Windows refuses to rename that folder.
+  await writeFile(join(home, held, 'store.json'), '{"chunks":[]}');
   // The child opens its current-directory handle while it initialises, AFTER 'spawn' fires (seen: 1 run in ~20 moved
   // the folder anyway), so the lock only holds once the child's own code runs and says so.
-  const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000);'], { cwd: join(home, 'knowledge'), stdio: ['ignore', 'pipe', 'ignore'] });
+  const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000);'], { cwd: join(home, held), stdio: ['ignore', 'pipe', 'ignore'] });
   terminateAtEnd(t, { terminate: async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; } } });
   await once(child.stdout!, 'data');
+  return { root, home };
+}
+
+test('C1: an essential folder held by a running process stops the move: refused, named, config.json back in place, no redirect', { skip: process.platform !== 'win32' && 'the lock used here, a process current directory, is a Windows one' }, async t => {
+  const { root, home } = await homeWithHeldFolder(t, 'knowledge');
+  const before = await snapshot(home);
+  const newDir = join(root, 'new-home');
+  const { migrateDataDir, resolveDataHome } = await import('../core/data-dir.mts');
+  await assert.rejects(migrateDataDir(home, home, newDir), /n’a pas été déplacé : knowledge : .*Rien n’a changé/);
+  assert.deepEqual(await snapshot(home), before);
+  assert.equal(await resolveDataHome(home), home);
+  assert.deepEqual(await readdir(newDir), []);
+});
+
+test('I2: an entry that fails mid-migration (a folder held by a running process) is NAMED in the result and in the message shown to the user; the rest moves', { skip: process.platform !== 'win32' && 'the lock used here, a process current directory, is a Windows one' }, async t => {
+  // tools/ is not essential (C1): the move goes on without it.
+  const { root, home } = await homeWithHeldFolder(t, 'tools');
   const newDir = join(root, 'new-home');
   const { migrateDataDir } = await import('../core/data-dir.mts');
   const result = await migrateDataDir(home, home, newDir);
   assert.equal(result.moved, 1, 'config.json moved');
   assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0], /^knowledge : /, 'the failed entry is named');
-  assert.equal(await readFile(join(home, 'knowledge', 'store.json'), 'utf8'), '{"chunks":[]}', 'what could not move is intact');
+  assert.match(result.errors[0], /^tools : /, 'the failed entry is named');
+  assert.equal(await readFile(join(home, 'tools', 'store.json'), 'utf8'), '{"chunks":[]}', 'what could not move is intact');
   const { migrationSummary } = await import('../renderer-src/src/state/data-dir.ts');
   const summary = migrationSummary(result);
   assert.equal(summary.kind, 'warning');
-  assert.match(summary.text, /knowledge/, 'the toast names the entry that stayed behind, not only a count');
+  assert.match(summary.text, /tools/, 'the toast names the entry that stayed behind, not only a count');
   assert.match(summary.text, /Redémarrer maintenant/);
 });
 
@@ -228,6 +245,139 @@ test('R4: a current home that cannot be listed (here a FILE, readdir fails with 
   await assert.rejects(readFile(join(home, 'redirect.json')), /ENOENT/, 'no redirect written');
   assert.equal(await resolveDataHome(home), home);
   assert.equal(await readFile(notAFolder, 'utf8'), 'contenu');
+});
+
+// C1 (audit 2026-12-05): a move killed halfway must never leave the app starting « as new », nor refuse a new try to
+// the same folder. A real child process runs the move and is killed (TerminateProcess under Windows) while it is held
+// inside an entry, after `config.json` and `folders.json` went through.
+const DATA_DIR_MODULE = new URL('../core/data-dir.mts', import.meta.url).href;
+const KILLED_MOVE = `
+const { migrateDataDir, placeEntry } = await import(process.env.DD_MODULE);
+const { mkdir, writeFile } = await import('node:fs/promises');
+const { basename, join } = await import('node:path');
+const [home, newDir, mode] = [process.env.DD_HOME, process.env.DD_NEW, process.env.DD_MODE];
+const hang = () => { process.stdout.write('ready'); return new Promise(() => {}); };
+const place = async (src, dst) => {
+  if (mode !== 'remove' && basename(src) === 'knowledge') {
+    if (mode === 'copy') { await mkdir(dst); await writeFile(join(dst, 'store.json'), '{"chu'); }
+    return hang();
+  }
+  return placeEntry(src, dst, { crossDrive: mode !== 'rename' });
+};
+const remove = path => (basename(path) === 'knowledge' ? hang() : import('node:fs/promises').then(fs => fs.rm(path, { recursive: true })));
+await migrateDataDir(home, home, newDir, { place, remove });
+process.stdout.write('ended');
+`;
+
+async function killedMove(t: any, mode: 'copy' | 'rename' | 'remove') {
+  const { root, home } = await fixture(t);
+  await writeFile(join(home, 'config.json'), '{"theme":"dark"}');
+  await writeFile(join(home, 'folders.json'), '[{"path":"C:\\\\p"}]');
+  await mkdir(join(home, 'knowledge'));
+  await writeFile(join(home, 'knowledge', 'store.json'), '{"chunks":[1,2,3]}');
+  const before = await snapshot(home);
+  const newDir = join(root, 'new-home');
+  const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', KILLED_MOVE], {
+    env: { ...process.env, DD_MODULE: DATA_DIR_MODULE, DD_HOME: home, DD_NEW: newDir, DD_MODE: mode },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  terminateAtEnd(t, { terminate: async () => { if (child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; } } });
+  let out = '';
+  let err = '';
+  child.stderr!.on('data', chunk => { err += chunk; });
+  await new Promise<void>((resolve, reject) => {
+    child.stdout!.on('data', chunk => { out += chunk; if (out.includes('ready')) resolve(); });
+    child.on('exit', code => reject(new Error(`the move ended before it was killed (${code}): ${out} ${err}`)));
+  });
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+  return { root, home, newDir, before };
+}
+
+/** A snapshot without the move's own journal (it sits beside redirect.json in the default home). */
+const withoutJournal = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([name]) => !name.includes('data-move.json')));
+
+test('C1: killed during a copy across drives, the old home is whole and live, and a new try to the same folder moves everything', { timeout: 60_000 }, async t => {
+  const { home, newDir, before } = await killedMove(t, 'copy');
+  const { migrateDataDir, resolveDataHome, finishInterruptedMove } = await import('../core/data-dir.mts');
+  assert.equal(await resolveDataHome(home), home, 'the next start reads the old home');
+  assert.deepEqual(withoutJournal(await snapshot(home)), before, 'nothing was removed from the old home');
+  assert.deepEqual(await finishInterruptedMove(home), { action: 'rolled-back', errors: [] });
+  assert.deepEqual(await readdir(newDir), [], 'the partial copies are gone');
+  assert.deepEqual(await snapshot(home), before, 'the journal is gone too');
+  assert.deepEqual(await migrateDataDir(home, home, newDir), { moved: 3, errors: [] }, 'a new try to the same folder is accepted');
+  assert.deepEqual(await snapshot(newDir), before);
+  assert.equal(await resolveDataHome(home), newDir);
+});
+
+test('C1: killed after a rename on the same drive, the start puts the renamed entries back before anything reads the old home', { timeout: 60_000 }, async t => {
+  const { home, newDir, before } = await killedMove(t, 'rename');
+  const { migrateDataDir, resolveDataHome, finishInterruptedMove } = await import('../core/data-dir.mts');
+  assert.equal(await resolveDataHome(home), home);
+  assert.deepEqual(await finishInterruptedMove(home), { action: 'rolled-back', errors: [] });
+  assert.deepEqual(await snapshot(home), before, 'config.json and folders.json are back, byte for byte');
+  assert.deepEqual(await readdir(newDir), []);
+  assert.deepEqual(await finishInterruptedMove(home), { action: 'none', errors: [] }, 'nothing left to finish');
+  assert.deepEqual((await migrateDataDir(home, home, newDir)).errors, []);
+  assert.deepEqual(await snapshot(newDir), before);
+});
+
+test('C1: a new try to the same folder, with no restart in between, finishes the killed move first instead of refusing', { timeout: 60_000 }, async t => {
+  const { home, newDir, before } = await killedMove(t, 'copy');
+  const { migrateDataDir, resolveDataHome } = await import('../core/data-dir.mts');
+  assert.deepEqual(await migrateDataDir(home, home, newDir), { moved: 3, errors: [] });
+  assert.deepEqual(await snapshot(newDir), before);
+  assert.deepEqual(await readdir(home), ['redirect.json']);
+  assert.equal(await resolveDataHome(home), newDir);
+});
+
+test('C1: killed while the sources are removed (the redirect written), the start removes what is left of them, never the copies', { timeout: 60_000 }, async t => {
+  const { home, newDir, before } = await killedMove(t, 'remove');
+  const { resolveDataHome, finishInterruptedMove } = await import('../core/data-dir.mts');
+  assert.equal(await resolveDataHome(home), newDir, 'every copy was checked before the redirect');
+  assert.deepEqual(await snapshot(newDir), before);
+  assert.deepEqual(await finishInterruptedMove(home), { action: 'finished', errors: [] });
+  assert.deepEqual(await readdir(home), ['redirect.json'], 'the sources and the journal are gone');
+  assert.deepEqual(await snapshot(newDir), before, 'the new home is untouched');
+});
+
+test('C1: an essential entry that cannot be copied stops the move: no redirect, the old home whole, the new folder empty', async t => {
+  const { root, home } = await fixture(t);
+  await writeFile(join(home, 'config.json'), '{"n":1}');
+  await mkdir(join(home, 'knowledge'));
+  await writeFile(join(home, 'knowledge', 'store.json'), '{}');
+  await writeFile(join(home, 'zz-cache.bin'), 'x');
+  const before = await snapshot(home);
+  const newDir = join(root, 'new-home');
+  const { migrateDataDir, resolveDataHome, placeEntry } = await import('../core/data-dir.mts');
+  const place = async (src: string, dst: string) => {
+    if (src.endsWith('knowledge')) throw new Error('EBUSY: resource busy or locked');
+    return placeEntry(src, dst);
+  };
+  const error = await migrateDataDir(home, home, newDir, { place }).then(() => null, (e: Error) => e);
+  assert.ok(error, 'the move is refused');
+  assert.match(error.message, /knowledge/);
+  assert.match(error.message, /EBUSY/);
+  assert.match(error.message, /n’a pas été déplacé/);
+  assert.equal(await resolveDataHome(home), home);
+  assert.deepEqual(await snapshot(home), before, 'config.json renamed back, the journal removed');
+  assert.deepEqual(await readdir(newDir), []);
+});
+
+test('C1: a non-essential entry that cannot move is named, the rest moves, and the redirect is written', async t => {
+  const { root, home } = await fixture(t);
+  await writeFile(join(home, 'config.json'), '{"n":1}');
+  await writeFile(join(home, 'zz-cache.bin'), 'x');
+  const newDir = join(root, 'new-home');
+  const { migrateDataDir, resolveDataHome, placeEntry } = await import('../core/data-dir.mts');
+  const place = async (src: string, dst: string) => {
+    if (src.endsWith('zz-cache.bin')) throw new Error('EBUSY: resource busy or locked');
+    return placeEntry(src, dst);
+  };
+  assert.deepEqual(await migrateDataDir(home, home, newDir, { place }), { moved: 1, errors: ['zz-cache.bin : EBUSY: resource busy or locked'] });
+  assert.equal(await resolveDataHome(home), newDir);
+  assert.deepEqual((await readdir(home)).sort(), ['redirect.json', 'zz-cache.bin']);
 });
 
 test('R4: a current home that does not exist (nothing to move) still writes the redirect, as before', async t => {

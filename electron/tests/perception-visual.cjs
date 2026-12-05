@@ -615,7 +615,12 @@ function main() {
       await waitFor(async () => (await countOf('input[data-setting="agent_mode"]')) === 3, { what: 'Général again' });
       assert.equal(await js(`document.querySelector('input[data-setting="agent_mode"]:checked')?.value`), draftMode, 'the Général draft survived the toggle');
       assert.notEqual((await diskConfig()).agent_mode, draftMode, 'and was not saved by it');
-      await closeSettings();
+      // Closing over that unsaved draft asks first (lot D, D1): here it is thrown away on purpose.
+      await click('#oa-settings-close-btn');
+      await waitFor(() => exists('[data-testid="oa-settings-unsaved"]'), { what: 'the unsaved-changes question' });
+      await click('#oa-settings-unsaved-discard-btn');
+      await waitFor(async () => !(await exists('[data-testid="oa-settings-dialog"]')), { what: 'settings closed' });
+      assert.notEqual((await diskConfig()).agent_mode, draftMode, 'the discarded draft was not saved');
       // Closed and reopened: still off. Then on again.
       await openSettingsTab('perception');
       await waitFor(async () => await readiness() === OFF, { timeout: 45000, what: 'the status read again, off' });

@@ -133,6 +133,43 @@ test('the repeat guard counts consecutive identical calls, so checking state bet
   assert.deepEqual(ran, script.filter(Boolean), 'the same check before and after each edit is legitimate, not a loop');
 });
 
+/** Runs one scripted turn of tool calls, `[name, arguments]` each, and returns every tool result's text. */
+async function resultsOf(t: { after(fn: () => unknown): void }, script: [string, string][], names: string[]) {
+  const { runAgent } = await import('../core/agent.mts');
+  const { provider } = await scriptedModel(t, index => {
+    const step = script[index];
+    return { choices: [{ message: step ? { content: '', tool_calls: [{ id: `call-${index + 1}`, type: 'function', function: { name: step[0], arguments: step[1] } }] } : { content: 'fin' }, finish_reason: step ? 'tool_calls' : 'stop' }] };
+  });
+  const tools = names.map(name => ({ name, category: 'read' as const, description: '', parameters: {}, validate: () => {}, execute: async () => 'ok' }));
+  const messages = await runAgent({ provider, instructions: '', messages: [], maxSteps: 20, settings: { mode: 'auto', permission_mode: 'auto' }, confirm: async () => true, tools });
+  return messages.filter(m => m.role === 'tool').map(m => m.content as string);
+}
+
+test('the third identical call in a row is run and warned about, the fourth is refused', async t => {
+  const same: [string, string] = ['read', '{"path":"a"}'];
+  const results = await resultsOf(t, [same, same, same, same], ['read']);
+  assert.deepEqual(results.slice(0, 2), ['ok', 'ok']);
+  assert.equal(results[2], 'ok\n\n[Attention : même appel 3 fois de suite avec les mêmes arguments. Un 4e sera refusé : change d’approche.]');
+  assert.equal(results[3], 'Erreur : Boucle d’outils détectée : exécution refusée');
+});
+
+test('two identical calls repeating in alternation are run and warned about from the fourth', async t => {
+  const a: [string, string] = ['read', '{"path":"a"}'];
+  const b: [string, string] = ['check', '{}'];
+  const results = await resultsOf(t, [a, b, a, b, a], ['read', 'check']);
+  assert.deepEqual(results.slice(0, 3), ['ok', 'ok', 'ok']);
+  const warning = 'ok\n\n[Attention : les appels « check » et « read » se répètent à l’identique en alternance. Change d’approche.]';
+  assert.equal(results[3], warning);
+  assert.equal(results[4], 'ok\n\n[Attention : les appels « read » et « check » se répètent à l’identique en alternance. Change d’approche.]');
+});
+
+test('a fourth edit of the same file with nothing in between is run and warned about; another call starts the count again', async t => {
+  const edit = (n: number, path = 'src/a.ts'): [string, string] => ['edit_file', JSON.stringify({ path, old_string: `x${n}`, new_string: 'y' })];
+  const results = await resultsOf(t, [edit(1), edit(2), edit(3), edit(4), edit(5), ['read', '{}'], edit(6), edit(7), edit(8), edit(9, 'b.ts')], ['edit_file', 'read']);
+  assert.equal(results[3], 'ok\n\n[Attention : « src/a.ts » modifié 4 fois de suite. Relis le fichier entier et corrige tout en une fois.]');
+  assert.deepEqual(results.filter((_, index) => index !== 3), Array(9).fill('ok'));
+});
+
 // Seam evidence (ruling F11): the test client cannot be redirected off the loopback server it was given.
 test('real HTTP transport refuses redirects and cancellation closes a streaming request', async t => {
   let redirectReached = false;

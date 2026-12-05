@@ -2,6 +2,7 @@ import type { ChatMessage, ModelProvider, ToolSchema } from './model-types.mts';
 import { object } from './json-store.mts';
 import { estimateRequestTokens, fitToBudget, requestPlan } from './request-context.mts';
 import { contextBudget } from './context-budget.mts';
+import { createLoopWatch, LOOP_REFUSED } from './loop-watch.mts';
 
 /** A tool result with details kept beside its text: `content` is what the model reads, `saved.perception` goes on
  * the saved `tool` message (core/perception-report.mts) and is never sent. */
@@ -87,11 +88,9 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
   }
   const schemas = toolSchemas(tools, settings);
   const executed = new Set<string>();
-  // A loop is the SAME call repeated back to back. Counting identical calls over the whole run
-  // (as before) refused a legitimate git_status before and after every edit; alternating
-  // between calls is bounded by maxSteps instead.
-  let lastSignature = '';
-  let streak = 0;
+  // Refuses only the SAME call repeated back to back: counting identical calls over the whole run refused a
+  // legitimate git_status before and after every edit. Other circles are warned about (loop-watch.mts).
+  const loops = createLoopWatch();
   for (let step = 0; step < maxSteps; step++) {
     signal.throwIfAborted();
     emit?.({ type: 'turn', step });
@@ -126,15 +125,16 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
       const tool = registry.get(call.function.name);
       let output: string;
       let perception: unknown;
+      let warning: string | undefined;
       try {
         // A call cut by the output limit has incomplete arguments: never executed, whatever the permissions.
         if (truncated) throw new Error(TRUNCATED_ARGUMENTS);
         if (!tool) throw new Error('Outil inconnu : exécution refusée');
         if (executed.has(call.id)) throw new Error('Appel outil dupliqué : exécution refusée');
         executed.add(call.id);
-        const signature = call.function.name + ':' + call.function.arguments;
-        streak = signature === lastSignature ? streak + 1 : 1; lastSignature = signature;
-        if (streak > 3) throw new Error('Boucle d’outils détectée : exécution refusée');
+        const verdict = loops.record(call.function.name, call.function.arguments);
+        if (verdict.refused) throw new Error(LOOP_REFUSED);
+        warning = verdict.warning;
         // The refusal names the field and the rule (tool-kit.mts), so the model can fix its call.
         let args: Record<string, unknown>;
         try { args = JSON.parse(call.function.arguments); }
@@ -158,6 +158,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         output = `Erreur : ${e instanceof Error ? e.message : 'échec de l’outil'}`;
       }
       if (output.length > 50000) output = output.slice(0, 50000) + '\n[Sortie tronquée]';
+      if (warning) output = `${output}\n\n${warning}`;
       // The tool's name and category ride with its result (parity row 6): a reopened conversation shows the same card.
       // An unknown tool gets no category, never a guessed one. Of what a tool saves beside its text, only `perception`
       // is kept. requestPlan never sends any of these fields.

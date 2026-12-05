@@ -7,6 +7,7 @@
 // it rebuilds `messages` fresh every iteration, so there is no session to keep in sync.
 import type { ChatMessage, ToolCall, ToolSchema } from './model-types.mts';
 import { perfLevers } from './perf-levers.mts';
+import { grammarShape } from './grammar-shape.mts';
 
 // ── node-llama-cpp's own shapes, declared locally (structural — no runtime import) ──────────────────────
 export interface GgufFunctionSpec { description?: string; params?: unknown }
@@ -99,13 +100,14 @@ export function grammarSafeSchema(schema: unknown): unknown {
 /** OpenAI tool schemas → node-llama-cpp's `functions` option. `undefined` (not `{}`) when there are none:
  * an empty object still turns function-calling grammar ON with nothing to call. `compact` (the slimToolDefinitions
  * lever by default, shipped on) passes every tool's parameters through compactSchema, MCP tools included. Every
- * schema, built-in, MCP or plugin, goes through grammarSafeSchema: one oversized bound must not fail a turn. */
+ * schema, built-in, MCP or plugin, goes through grammarShape (shapes the grammar would force to null or {}) and
+ * grammarSafeSchema (one oversized bound must not fail a turn). */
 export function toGgufFunctions(tools: readonly ToolSchema[], compact: boolean = perfLevers().slimToolDefinitions): GgufFunctions | undefined {
   if (tools.length === 0) return undefined;
   const functions: GgufFunctions = {};
   for (const tool of tools) {
     const params = compact ? compactSchema(tool.function.parameters) : tool.function.parameters;
-    functions[tool.function.name] = { description: tool.function.description, params: grammarSafeSchema(params) };
+    functions[tool.function.name] = { description: tool.function.description, params: grammarSafeSchema(grammarShape(params)) };
   }
   return functions;
 }

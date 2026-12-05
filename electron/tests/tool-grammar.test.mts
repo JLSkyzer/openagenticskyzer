@@ -49,6 +49,19 @@ test('the params grammar of every built-in tool is accepted by llama.cpp: full a
   }
 });
 
+test('the params grammar of MCP-like schemas the app rewrites is accepted by llama.cpp', { timeout: 60000 }, async () => {
+  const parameters = {
+    type: 'object',
+    properties: {
+      free: {}, bag: { type: 'object' }, either: { anyOf: [{ type: 'string' }, { type: 'array', items: {} }] },
+      mixed: { type: ['object', 'array', 'null'] }, all: { allOf: [{ type: 'string', maxLength: 5000 }] },
+    },
+    anyOf: [{ required: ['free'] }],
+  };
+  const functions = toGgufFunctions([{ type: 'function', function: { name: 'mcp_x', description: 'x', parameters } }]);
+  assert.deepEqual(await refusedGrammars(functions), []);
+});
+
 test('the bounds kept out of the grammar are still enforced by validate() and still in the tools\' own schemas', async t => {
   const root = await mkdtemp(join(tmpdir(), 'openagent-tool-grammar-'));
   removeAtEnd(t, root);

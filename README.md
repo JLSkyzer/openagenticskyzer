@@ -14,6 +14,7 @@ Les mises à jour se téléchargent en arrière-plan ; un bandeau « Version X p
 
 - **Modèles** : uniquement des fichiers `.gguf` de votre disque, exécutés dans l'application, sans serveur ni connexion.
 - **Catalogue Hugging Face** : à votre demande, un modèle recommandé pour votre machine (note estimée, capacité à utiliser les outils), une liste avec recherche, un téléchargement vérifié et reprenable, et un modèle par projet. Hugging Face ne sert qu'à trouver et télécharger les fichiers.
+- **Perception (images)** : un petit modèle de vision local, exécuté par `llama-server` (llama.cpp), regarde les images pour le modèle de discussion, par envoi d'image ou par l'outil `voir` ; programme et modèles installés à votre demande (Réglages › Perception), réglage global et par projet. Son rapport est indicatif : il peut se tromper.
 - **Modes** : `ask` (questions, lecture seule), `plan` (plan détaillé, lecture seule), `auto` (agent).
 - **Permissions** : `demander` (les écritures, les commandes shell et les outils d'extension — MCP, plugins — sont confirmés ; la confirmation de chaque catégorie se règle dans les paramètres), `auto`, `strict` ; « Toujours » vaut pour la session.
 - **Outils** : fichiers, recherche dans le code, git, commandes shell, web, mémoire de projet, initialisation de projet (`OPENAGENT.md`), serveurs MCP (stdio et distants), plugins Node.

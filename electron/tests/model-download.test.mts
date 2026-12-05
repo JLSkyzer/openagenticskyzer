@@ -12,6 +12,7 @@ import {
   NO_HASH, FILE_EXISTS, FILE_BUSY, NETWORK_FAILED, ACCESS_DENIED, URL_REFUSED,
   type DownloadJob,
 } from '../core/model-download.mts';
+import { CatalogueInstalls } from '../core/catalogue-service.mts';
 import type { ModelVariant } from '../core/hf-catalogue.mts';
 import { startFakeHf } from './support/fake-hf.mts';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
@@ -840,4 +841,74 @@ test('sha256File hashes in a worker, says so for a missing file, and stops on ab
   const running = sha256File(path, late.signal);
   late.abort();
   await assert.rejects(running, { name: 'AbortError' });
+});
+
+// Cancel then ask again at once: the cleanup of the cancelled job (it removes its .part files, one by one, and forgets
+// the « use it » wish) must be over before the new job of the same files starts, or it would hit the new one's.
+test('asking again right after cancelling a running download gives a new job, started after the cleanup', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(60 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { holdAfter: 20 * KB, redirect: 'none' });
+  const { manager, job, settled } = b.open();
+  const variant = variantOf('a', ['a.gguf', bytes]);
+  const first = await manager.add(REPO, variant, b.dir);
+  await until('the first bytes on disk', () => sizeOf(join(b.dir, 'a.gguf.part')) === 20 * KB);
+
+  const cancelled = manager.cancel(first.id);
+  const again = await manager.add(REPO, variant, b.dir);
+  await cancelled;
+  assert.notEqual(again.id, first.id, 'the dying job is not handed back');
+  assert.equal(job(first.id), undefined);
+  const done = await settled(again.id);
+  assert.equal(done.state, 'done', done.error ?? '');
+  assert.deepEqual(await readFile(join(b.dir, 'a.gguf')), bytes);
+});
+
+test('asking again right after cancelling a failed download: the old cleanup is over before the new job exists', async t => {
+  const b = await bench(t);
+  const files: [string, Uint8Array][] = Array.from({ length: 40 }, (_, i) =>
+    [`m-${String(i + 1).padStart(5, '0')}-of-00040.gguf`, randomBytes(KB)]);
+  for (const [name, bytes] of files) b.hf.setFile(`${REPO}/${name}`, bytes, { redirect: 'none' });
+  b.hf.setFile(`${REPO}/${files[0][0]}`, files[0][1], { status: 403 });
+  const { manager, changes, settled } = b.open();
+  const variant = variantOf('m', ...files);
+  const first = await manager.add(REPO, variant, b.dir);
+  assert.equal((await settled(first.id)).state, 'error');
+  for (const [name] of files) await writeFile(join(b.dir, `${name}.part`), 'old');
+  b.hf.setFile(`${REPO}/${files[0][0]}`, files[0][1], { redirect: 'none' });
+
+  const cancelled = manager.cancel(first.id);
+  const again = await manager.add(REPO, variant, b.dir);
+  await cancelled;
+  const order = changes.filter(c => (c.id === first.id && c.state === 'cancelled') || (c.id === again.id && c.state === 'queued'));
+  assert.deepEqual(order.map(c => c.state), ['cancelled', 'queued']);
+  const done = await settled(again.id);
+  assert.equal(done.state, 'done', done.error ?? '');
+});
+
+test('« Installer et utiliser » asked right after a cancel keeps its wish: the new model becomes active', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(60 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes, { holdAfter: 20 * KB, redirect: 'none' });
+  const saved: Record<string, unknown>[] = [];
+  const jobs: DownloadJob[] = [];
+  const installs = new CatalogueInstalls({
+    home: b.home,
+    baseUrl: b.hf.baseUrl,
+    freeBytes: async () => 1e15,
+    library: { list: async () => [], add: async () => ({ id: 'added' }) } as any,
+    settings: { saveGlobal: async (patch: Record<string, unknown>) => { saved.push(patch); } } as any,
+    onChange: job => { jobs.push(job); },
+  });
+  terminateAtEnd(t, { terminate: () => installs.close() });
+  const variant = variantOf('a', ['a.gguf', bytes]);
+  const first = await installs.install(REPO, variant, b.dir, true);
+  await until('the first bytes on disk', () => sizeOf(join(b.dir, 'a.gguf.part')) === 20 * KB);
+
+  const cancelled = installs.cancel(first.id);
+  const again = await installs.install(REPO, variant, b.dir, true);
+  await cancelled;
+  await until('the new job to end', () => jobs.some(job => job.id === again.id && TERMINAL.includes(job.state)));
+  assert.equal(jobs.findLast(job => job.id === again.id)!.state, 'done');
+  assert.deepEqual(saved, [{ active_local_model: 'added' }]);
 });

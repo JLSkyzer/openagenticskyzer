@@ -110,6 +110,18 @@ const clone = (job: DownloadJob): DownloadJob => structuredClone(job);
 const samePath = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
 const totalOf = (files: DownloadJob['files']) => files.reduce((sum, file) => sum + file.size, 0);
 
+/** The names `files` take in a models folder; one that cannot be created takes none. */
+function fileNames(files: DownloadJob['files']): string[] {
+  return files.flatMap(file => { try { return [samePath(safeModelFileName(file.path))]; } catch { return []; } });
+}
+
+/** Whether `job` writes at least one of `files` in `folder` (resolved). */
+function sharesFiles(job: DownloadJob, files: DownloadJob['files'], folder: string): boolean {
+  if (samePath(job.dir) !== samePath(folder)) return false;
+  const names = new Set(fileNames(files));
+  return fileNames(job.files).some(name => names.has(name));
+}
+
 function checkRepo(repo: unknown): void {
   if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some(s => s === '.' || s === '..')) {
     throw new DownloadFailure(REPO_REFUSED);
@@ -217,6 +229,7 @@ export class ModelDownloads {
   private closed = false;
   private saving: Promise<unknown> = Promise.resolve();
   private readonly calls = new Set<Promise<unknown>>();   // the adds and cancels running now: close() waits for them
+  private readonly cancelling = new Set<{ id: string; done: Promise<void> }>();   // see cancellations()
 
   constructor(options: ModelDownloadsOptions) {
     this.file = join(options.home, STORE_FILE);
@@ -288,6 +301,8 @@ export class ModelDownloads {
     await this.resume();
     if (this.closed) throw new Error(DOWNLOADS_CLOSED);
     try { await mkdir(folder, { recursive: true }); } catch { throw new DownloadFailure(MODELS_DIR_GONE); }
+    // Nothing of this job starts while a cancelled one still cleans up the same files; no await from here to the push.
+    await this.cancellations(files, folder);
 
     const same = this.jobs.find(job => isActive(job) && job.kind === kind && job.repo === repo && job.revision === revision
       && job.variantName === variant.name && samePath(job.dir) === samePath(folder));
@@ -300,10 +315,7 @@ export class ModelDownloads {
       }
       return clone(same);
     }
-    const names = new Set(files.map(file => samePath(safeModelFileName(file.path))));
-    const overlaps = (job: DownloadJob) => samePath(job.dir) === samePath(folder) && job.files.some(file => {
-      try { return names.has(samePath(safeModelFileName(file.path))); } catch { return false; }
-    });
+    const overlaps = (job: DownloadJob) => sharesFiles(job, files, folder);
     if (this.jobs.some(job => isActive(job) && overlaps(job))) throw new Error(FILE_BUSY);
 
     // A finished or failed line for the same file is replaced: its .part now belongs to this job.
@@ -322,7 +334,32 @@ export class ModelDownloads {
 
   /** Ends a queued, running or failed job and removes its .part. Too late once its files are being put in place. */
   cancel(id: string): Promise<void> {
-    return this.call(() => this.cancelNow(id));
+    return this.call(() => {
+      // Kept from this very call on, so that an add made right after it already sees it.
+      const entry = { id, done: this.cancelNow(id) };
+      this.cancelling.add(entry);
+      const forget = () => { this.cancelling.delete(entry); };
+      entry.done.then(forget, forget);
+      return entry.done;
+    });
+  }
+
+  /**
+   * Resolves once no cancel under way concerns any of these files in `dir`: the cleanup of a cancelled job (its .part
+   * files, its line, the events that follow) is then over, and can no longer reach what a new job of those files makes.
+   */
+  async cancellations(files: ModelVariant['files'], dir: string): Promise<void> {
+    if (this.cancelling.size === 0) return;
+    await this.resume();
+    const folder = resolvePath(dir);
+    for (;;) {
+      const pending = [...this.cancelling].filter(entry => {
+        const job = this.jobs.find(j => j.id === entry.id);
+        return !!job && sharesFiles(job, files, folder);
+      });
+      if (pending.length === 0) return;
+      await Promise.allSettled(pending.map(entry => entry.done));
+    }
   }
 
   private async cancelNow(id: string): Promise<void> {

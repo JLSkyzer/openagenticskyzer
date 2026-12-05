@@ -415,6 +415,8 @@ export class CatalogueInstalls {
 
   private async installNow(repo: string, variant: ModelVariant, dir: string, activate: boolean): Promise<DownloadJob> {
     const key = intentKey(repo, variant.name, dir);
+    // A cancel of these files still under way forgets the wish of its job as it ends: the new one is written after.
+    await this.downloads.cancellations(variant.files, dir);
     if (activate) await this.mark(key, true);
     try {
       return await this.downloads.add(repo, variant, dir, activate);

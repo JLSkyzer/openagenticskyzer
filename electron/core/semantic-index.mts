@@ -47,19 +47,22 @@ export interface SearchResult {
 }
 
 export const INDEX_REDIRECTED = 'Dossier de l’index redirigé hors du projet : indexation refusée.';
+export const INDEX_NOT_A_DIRECTORY = '.openagent/index est un fichier, pas un dossier : indexation refusée.';
 
 const pathKey = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
 
-/** `<project>/.openagent/index`, refused (INDEX_REDIRECTED) when it exists and is a link or a junction, or is not a
- * directory, or when its real path is not `<real project>/.openagent/index`: metadataDirectory only checks
+/** `<project>/.openagent/index`, refused when it exists and is a link or a junction, or when its real
+ * path is not `<real project>/.openagent/index`: metadataDirectory only checks
  * `.openagent` itself, and a junction placed one level below it would send every read and write of the index
- * elsewhere on the disk. An index directory that does not exist yet is accepted (it is created inside .openagent). */
+ * elsewhere on the disk (INDEX_REDIRECTED); or when it is not a directory (INDEX_NOT_A_DIRECTORY, left as it is).
+ * An index directory that does not exist yet is accepted (it is created inside .openagent). */
 async function indexDirectory(folder: string): Promise<string> {
   const dir = join(await metadataDirectory(folder), 'index');
   let info: import('node:fs').Stats;
   try { info = await lstat(dir); }
   catch (e: any) { if (e.code === 'ENOENT') return dir; throw e; }
-  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(INDEX_REDIRECTED);
+  if (info.isSymbolicLink()) throw new Error(INDEX_REDIRECTED);
+  if (!info.isDirectory()) throw new Error(INDEX_NOT_A_DIRECTORY);
   // metadataDirectory joined the project's real path: the real path of a plain directory below it is the same path.
   if (pathKey(await realpath(dir)) !== pathKey(dir)) throw new Error(INDEX_REDIRECTED);
   return dir;

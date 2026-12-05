@@ -318,6 +318,16 @@ test('a junction placed at <project>/.openagent/index never lets the index write
   assert.equal(await readFile(join(outside, 'codebase.json'), 'utf8'), 'NOT-OURS');
 });
 
+test('a plain file at <project>/.openagent/index is refused with its own message, and left as it is', async t => {
+  const { home, project } = await fixture(t);
+  await mkdir(join(project, '.openagent'));
+  await writeFile(join(project, '.openagent', 'index'), 'A FILE');
+  await writeFile(join(project, 'keep.py'), 'def sort_list(items):\n    return sorted(items)\n');
+  const { indexFolder } = await import('../core/semantic-index.mts');
+  await assert.rejects(indexFolder(project, home), /^Error: \.openagent\/index est un fichier, pas un dossier : indexation refusée\.$/);
+  assert.equal(await readFile(join(project, '.openagent', 'index'), 'utf8'), 'A FILE');
+});
+
 test('a junction placed at <project>/.openagent/index WHILE the files are embedded is refused before the write', { timeout: 60000 }, async t => {
   const { root, home, project } = await fixture(t);
   const outside = join(root, 'outside');

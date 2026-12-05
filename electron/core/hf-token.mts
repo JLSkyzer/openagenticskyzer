@@ -18,29 +18,30 @@ export const hfTokenRefused = (status: number) =>
  */
 export async function testHfToken(token: string, options: { baseUrl?: string; timeoutMs?: number } = {}): Promise<HfTokenResult> {
   const trimmed = (token ?? '').trim();
-  if (!trimmed) throw new Error('Token vide.');
+  if (!trimmed) throw new Error('Jeton vide.');
   const { baseUrl = REAL_ENDPOINT, timeoutMs = 8000 } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let response: Response;
     try {
-      // `redirect: 'error'`: the token is never carried to another address than the one asked.
-      response = await fetch(baseUrl, { headers: { Authorization: `Bearer ${trimmed}` }, signal: controller.signal, redirect: 'error' });
+      // `redirect: 'manual'`: the token is never carried to another address than the one asked; a redirect is said below.
+      response = await fetch(baseUrl, { headers: { Authorization: `Bearer ${trimmed}` }, signal: controller.signal, redirect: 'manual' });
     } catch (error: any) {
       if (error?.name === 'AbortError') throw new Error(`Délai dépassé (>${timeoutMs / 1000}s) : Hugging Face ne répond pas. Ton jeton n’a pas pu être testé.`);
       throw new Error('Hugging Face est injoignable : vérifie ta connexion à internet. Ton jeton n’a pas pu être testé.');
     }
     const { status } = response;
     if (!response.ok) await response.body?.cancel().catch(() => {});
+    if (status >= 300 && status < 400) throw new Error(`Hugging Face a répondu par une redirection (HTTP ${status}) : ton jeton n’y est pas envoyé, il n’a pas pu être testé.`);
     if (status === 401 || status === 403) throw new Error(hfTokenRefused(status));
     if (status === 429) throw new Error(`Hugging Face limite les requêtes pour le moment (HTTP 429). Réessaie dans un instant : ton jeton n’est pas en cause.`);
     if (status >= 500) throw new Error(`Hugging Face a une erreur de son côté (HTTP ${status}). Réessaie plus tard : ton jeton n’est pas en cause.`);
     if (!response.ok) throw new Error(`Réponse inattendue de Hugging Face (HTTP ${status}).`);
     let info: unknown;
     try { info = await response.json(); }
-    catch { throw new Error('Réponse inattendue du serveur HuggingFace'); }
-    if (!info || typeof (info as any).name !== 'string') throw new Error('Réponse inattendue du serveur HuggingFace');
+    catch { throw new Error('Réponse inattendue de Hugging Face.'); }
+    if (!info || typeof (info as any).name !== 'string') throw new Error('Réponse inattendue de Hugging Face.');
     return { name: (info as any).name };
   } finally {
     clearTimeout(timer);

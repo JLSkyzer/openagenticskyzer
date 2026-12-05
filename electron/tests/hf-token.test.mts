@@ -54,6 +54,23 @@ test('testHfToken says what went wrong: token refused, rate limit, server error,
     /^Error: Hugging Face est injoignable : vérifie ta connexion à internet\. Ton jeton n’a pas pu être testé\.$/);
 });
 
+test('a redirect is not followed with the token and is said as a redirect, not as a connection problem', async t => {
+  let followed = 0;
+  const elsewhere = await fakeHf(t, (_request, response) => { followed++; response.end('{"name":"x"}'); });
+  const baseUrl = await fakeHf(t, (_request, response) => { response.writeHead(302, { location: elsewhere }); response.end(); });
+  const { testHfToken } = await import('../core/hf-token.mts');
+  await assert.rejects(testHfToken('hf_ok', { baseUrl }),
+    /^Error: Hugging Face a répondu par une redirection \(HTTP 302\) : ton jeton n’y est pas envoyé, il n’a pas pu être testé\.$/);
+  assert.equal(followed, 0);
+});
+
+test('the module’s sentences say « jeton » and « Hugging Face »', async t => {
+  const { testHfToken } = await import('../core/hf-token.mts');
+  await assert.rejects(testHfToken('  '), /^Error: Jeton vide\.$/);
+  const baseUrl = await fakeHf(t, (_request, response) => { response.writeHead(200, { 'content-type': 'application/json' }); response.end('{}'); });
+  await assert.rejects(testHfToken('hf_ok', { baseUrl }), /^Error: Réponse inattendue de Hugging Face\.$/);
+});
+
 test('testHfToken rejects immediately on an empty/blank token, no request sent', async t => {
   let called = false;
   const baseUrl = await fakeHf(t, (_request, response) => { called = true; response.end('{}'); });

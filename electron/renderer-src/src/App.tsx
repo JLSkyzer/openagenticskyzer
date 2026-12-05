@@ -64,8 +64,8 @@ export default function App() {
           onFolderRemoved={folderRemoved}
         />
       )}
-      {/* Before the sidebar and the chat in the tree: the model selector it opens (in the input bar) then sits
-          above it, both being equal-z-index fixed dialogs stacked in document order. */}
+      {/* The model selector it opens (in the input bar) sits above it: every modal opened later is drawn higher
+          (settings/modal-stack.ts). Kept before the sidebar and the chat in the tree all the same. */}
       <Onboarding activeFolder={activeFolder} />
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
         <Sidebar

@@ -1,8 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createModalStack, MODAL_BASE_Z } from './modal-stack';
 
-// Open modals, oldest first: with a confirmation stacked on top of another modal, Escape
-// must close the one on top only.
-const openModals: object[] = [];
+// Open modals, in opening order: the last one opened is drawn on top and is the one Escape closes (modal-stack.ts).
+const openModals = createModalStack();
 
 // Card dialog stacked above the maximized settings dialog (settings.py's nested ui.dialog).
 // Escape closes ONLY the topmost modal: the listener runs in the capture phase and stops
@@ -23,27 +23,33 @@ export function Modal({
   dismissOnBackdrop?: boolean;
 }) {
   const identity = useRef({});
+  const [zIndex, setZIndex] = useState(MODAL_BASE_Z);
+  // Read through a ref: a new onClose identity (an inline arrow, on every render of the owner) must not register the
+  // modal again, which would move it to the top of the Escape order without raising it.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
-  useEffect(() => {
+  // Registered once, when it opens, before the first paint: its level and its place in the Escape order.
+  useLayoutEffect(() => {
     const me = identity.current;
-    openModals.push(me);
+    setZIndex(openModals.push(me));
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || openModals[openModals.length - 1] !== me) return;
+      if (event.key !== 'Escape' || !openModals.isTop(me)) return;
       event.stopImmediatePropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      openModals.splice(openModals.indexOf(me), 1);
+      openModals.remove(me);
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div
       data-testid="oa-modal-backdrop"
-      className="fixed inset-0 z-[60] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.6)' }}
+      className="fixed inset-0 flex items-center justify-center"
+      style={{ background: 'rgba(0,0,0,0.6)', zIndex }}
       // Only a press on the backdrop itself: one that starts inside the card and ends outside (a text
       // selection) must not close it.
       onMouseDown={dismissOnBackdrop ? event => { if (event.target === event.currentTarget) onClose(); } : undefined}

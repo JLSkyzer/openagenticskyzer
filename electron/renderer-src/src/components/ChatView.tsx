@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useChat } from '../state/ChatProvider';
 import { lastAssistantIndex } from '../state/editing';
 import { assistantDisplay } from '../state/turn-status';
+import { isAtBottom, shouldFollow, type FollowTrigger } from '../state/follow-bottom';
 import { reportsOf, toolCardParts } from '../state/perception-reports';
 import { openSettings } from '../ipc/bridge';
 import { AssistantBubble, ReplyTiming, UserBubble } from './MessageBubble';
@@ -18,14 +19,28 @@ const NOTICE_MS = 3500;
 export function ChatView() {
   const { state, activeFolder, forkFrom, editMessage, regenerate, dismissNotice, chooseReasoning } = useChat();
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
+  // Whether the view sits at the bottom, as the user left it (state/follow-bottom.ts): a growing reply follows only then.
+  const atBottom = useRef(true);
+  const follow = (trigger: FollowTrigger) => {
+    if (!shouldFollow(trigger, atBottom.current)) return;
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-    // The error banner is the last thing in the list: without it here, an error raised while the view
-    // is already full (a failed compaction, a refused send) appeared below the fold, out of sight. The status line
-    // too: a phase that shows it again (Stop during a permission prompt) must not land below the fold.
-  }, [state.messages, state.streamingText, state.streamingReasoning, state.liveToolStarts, state.pendingPermission, state.error, state.phase, state.perceptionNotice]);
+    atBottom.current = true;
+  };
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el) atBottom.current = isAtBottom(el);
+  };
+
+  // The reply growing, and the status line (a phase that shows it again, Stop during a permission prompt): followed
+  // only from the bottom, so the user can scroll up to read during a reply.
+  useEffect(() => follow('content'), [state.messages, state.streamingText, state.streamingReasoning, state.liveToolStarts, state.phase, state.perceptionNotice]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Always brought back into view: the message just sent, a permission request, an error (the banner is the last
+  // thing in the list: a failed compaction or a refused send must not land below the fold), another conversation.
+  useEffect(() => { if (state.runId) follow('send'); }, [state.runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (state.pendingPermission) follow('permission'); }, [state.pendingPermission?.requestId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (state.error) follow('error'); }, [state.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => follow('conversation'), [activeFolder, state.currentBranchId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Like ui.notify(): shown briefly, then gone on its own.
   useEffect(() => {
@@ -61,7 +76,7 @@ export function ChatView() {
           <EmptyState activeFolder={activeFolder} />
         </div>
       ) : (
-        <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden py-3" data-testid="oa-chat-scroll">
+        <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overflow-x-hidden py-3" data-testid="oa-chat-scroll">
           {state.messages.map((message, index) => {
             // The action row is absent (not greyed) while a run is in flight: forking then would cut
             // a transcript that is not saved yet.

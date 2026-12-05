@@ -313,3 +313,24 @@ test('a string result is unchanged', async () => {
   assert.deepEqual(turn.saved, { role: 'tool', tool_call_id: 'k', name: 'look', category: 'read', content: 'vu' });
   assert.deepEqual(turn.sent, { role: 'tool', tool_call_id: 'k', content: 'vu' });
 });
+
+// A6 (audit 2026-12-05): a plugin tool returning nothing failed the whole turn (« reading 'length' »).
+test('whatever a tool returns becomes text or a tool error: the turn goes on', async t => {
+  const { runAgent } = await import('../core/agent.mts');
+  const values: unknown[] = [undefined, null, 42, true, { a: 1 }, ['x'], { content: 7 }];
+  const circular: any = {}; circular.self = circular;
+  values.push(circular);
+  const { bodies, provider } = await scriptedModel(t, index => ({ choices: [{ message: index === 0 ? {
+    content: '', tool_calls: values.map((_, i) => ({ id: `p${i}`, type: 'function', function: { name: 'plug', arguments: JSON.stringify({ i }) } })),
+  } : { content: 'Fini' }, finish_reason: index === 0 ? 'tool_calls' : 'stop' }] }));
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'go' }], instructions: '',
+    tools: [{ name: 'plug', description: 'p', category: 'read', parameters: { type: 'object', properties: { i: { type: 'integer' } } }, validate: () => {}, execute: async args => values[args.i as number] as any }],
+    settings: { mode: 'auto', permission_mode: 'auto' }, confirm: async () => true,
+  });
+  assert.equal(result.at(-1)?.content, 'Fini');
+  assert.deepEqual(result.filter(m => m.role === 'tool').map(m => m.content), [
+    'Erreur : l’outil n’a rien renvoyé', 'Erreur : l’outil n’a rien renvoyé', '42', 'true', '{"a":1}', '["x"]', '{"content":7}',
+    'Erreur : l’outil a renvoyé une valeur illisible',
+  ]);
+  assert.equal(bodies.length, 2);
+});

@@ -38,6 +38,18 @@ export const TRUNCATED_ARGUMENTS = 'arguments tronqués par la limite de sortie 
 /** Cut calls in a row after which the turn ends (audit A2): a model that keeps writing too long a call cannot loop. */
 export const MAX_CUTS_IN_A_ROW = 3;
 
+/** What a tool returned that is not a ToolOutput, as the text the model reads; throws (a tool error) when it is nothing
+ * or cannot be written as JSON. */
+function resultText(returned: unknown): string {
+  if (typeof returned === 'string') return returned;
+  if (returned === undefined || returned === null) throw new Error('l’outil n’a rien renvoyé');
+  if (typeof returned === 'number' || typeof returned === 'boolean' || typeof returned === 'bigint') return String(returned);
+  let text: string | undefined;
+  try { text = JSON.stringify(returned); } catch { /* a cycle */ }
+  if (typeof text !== 'string') throw new Error('l’outil a renvoyé une valeur illisible');
+  return text;
+}
+
 function isJsonObject(text: string): boolean {
   try { const value: unknown = JSON.parse(text); return typeof value === 'object' && value !== null && !Array.isArray(value); }
   catch { return false; }
@@ -172,10 +184,11 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         emit?.({ type: 'tool-start', id: call.id, tool: tool.name });
         const returned = await tool.execute(args, signal);
         signal.throwIfAborted();
-        // A ToolOutput; anything else is the result text itself.
-        if (typeof returned === 'object' && typeof returned?.content === 'string') {
-          output = returned.content; perception = returned.saved?.perception;
-        } else output = returned as string;
+        // A ToolOutput, or the result text itself; anything else a plugin or MCP tool returns becomes text or a tool
+        // error (audit A6: an undefined failed the whole turn).
+        if (typeof returned === 'object' && returned !== null && typeof (returned as ToolOutput).content === 'string') {
+          output = (returned as ToolOutput).content; perception = (returned as ToolOutput).saved?.perception;
+        } else output = resultText(returned);
       } catch (e: any) {
         signal.throwIfAborted();
         output = `Erreur : ${e instanceof Error ? e.message : 'échec de l’outil'}`;

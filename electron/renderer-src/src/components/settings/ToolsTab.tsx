@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { addMcpRemoteServer, addMcpServer, decideProjectTrust, getProjectTrust, listMcpServers, listPlugins, removeMcpServer, TRUST_CHANGED_EVENT, type McpServerConfig, type PluginListResult, type ProjectTrustView } from '../../ipc/bridge';
+import { cleanIpcError } from '../../ipc/errors';
 import { Group, Section } from './parts';
 import { useToast } from '../../state/ToastProvider';
 import { describeValue, FIELD_LABELS, secretNames, serverLabel } from '../trust-labels';
@@ -122,8 +123,9 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
     }
   };
   const handleRemove = async (id: string) => {
+    // The list keeps showing the last known-good state; the refusal says why instead of doing nothing.
     try { await removeMcpServer(id); await refresh(); }
-    catch { /* the list already reflects the last known-good state */ }
+    catch (error) { notify(`Impossible de retirer ce serveur : ${cleanIpcError(error)}`, 'negative'); }
   };
 
   // Per part, never from the aggregate state: trusted plugins can sit beside a pending relaxation.

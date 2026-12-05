@@ -7,6 +7,7 @@ import { Modal } from './settings/Modal';
 import { useToast } from '../state/ToastProvider';
 import { cleanIpcError } from '../ipc/errors';
 import { createLatestWins, shouldRefreshGitOn } from '../state/git-refresh';
+import { createFolderActivation, type FolderActivation } from '../state/folder-activation';
 
 interface SidebarProps {
   activeFolder: string | null;
@@ -76,16 +77,27 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
   useEffect(() => onAgentEvent(event => setWaiting(previous => noteAgentEvent(previous, event))), []);
   const waitingElsewhere = new Set(waitingFolders(waiting, activeFolder));
 
-  const activate = useCallback(
-    async (folder: string) => {
-      const result = await activateFolder(folder);
+  // Every opening goes through one latest-wins activation (state/folder-activation.ts): two clicks close together
+  // apply the folder asked last, and the start-up restore never overrides a folder the user asked for.
+  const onActivatedRef = useRef(onActivated);
+  onActivatedRef.current = onActivated;
+  const activation = useRef<FolderActivation | null>(null);
+  activation.current ??= createFolderActivation({
+    activate: activateFolder,
+    apply: result => {
       setFolders(result.folders);
       // Every opened folder (dialog, history, typed path) is activated under the spelling the history stores (the
       // worker's canonical path): its entry shows as active, and the index events keyed on it reach the indicator,
       // whatever separators were typed or junction was picked.
-      onActivated(result.folder, result.history);
+      onActivatedRef.current(result.folder, result.history);
     },
-    [onActivated],
+  });
+  /** Resolves true once applied, false when a later opening superseded it; rejects with the worker's error. */
+  const activate = useCallback((folder: string) => activation.current!.open(folder), []);
+  // An opening that fails (folder deleted since, refused path) says why instead of doing nothing.
+  const openFailed = useCallback(
+    (error: unknown) => notify(`Impossible d’ouvrir ce dossier : ${cleanIpcError(error)}`, 'negative'),
+    [notify],
   );
 
   // Restaure le dernier dossier utilisé au démarrage (main.py:254-267) — réutilise `activate()`
@@ -94,20 +106,28 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
   // la façon dont il a changé (clic ou restauration automatique). Aucun nouvel op, aucune nouvelle
   // fonction bridge. `activeFolderRef` (plutôt que la prop close dans l'effet) pour ne jamais
   // écraser un dossier déjà activé entre-temps (onboarding, clic manuel) — la même course que
-  // Python évite en testant `not state.active_folder` juste avant d'écrire. Une seule tentative
-  // par montage (`attempted`) ; toute erreur (dossier supprimé depuis, fichier illisible) est
-  // avalée silencieusement, même comportement qu'avant l'existence de cette fonctionnalité.
+  // Python évite en testant `not state.active_folder` juste avant d'écrire ; et `restore` ne
+  // démarre pas si l'utilisateur a déjà demandé un dossier, ni ne s'applique s'il en demande un
+  // pendant qu'elle tourne. Une seule tentative par montage (`attempted`). Un dossier supprimé
+  // depuis est signalé par un message ; une lecture impossible des réglages ou de l'historique
+  // laisse simplement démarrer sans dossier actif.
   const attempted = useRef(false);
   useEffect(() => {
     if (attempted.current) return;
     attempted.current = true;
     (async () => {
+      let last: string;
       try {
         const [settings, list] = await Promise.all([getGlobalSettings(), listFolders()]);
         if (activeFolderRef.current || settings.restore_last_folder === false || !list[0]) return;
-        await activate(list[0].path);
+        last = list[0].path;
       } catch {
-        /* dossier supprimé depuis, ou lecture impossible : on démarre sans dossier actif */
+        return; /* lecture impossible : on démarre sans dossier actif */
+      }
+      try {
+        await activation.current!.restore(last);
+      } catch (error) {
+        notify(`Impossible de rouvrir le dernier dossier : ${cleanIpcError(error)}`, 'negative');
       }
     })();
     // Volontairement unique au montage : `activate`/`activeFolder` sont lus via des refs pour que
@@ -118,15 +138,15 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
   const handleOpenFolder = useCallback(async () => {
     setOpening(true);
     try {
+      // A cancelled dialog answers null: nothing to say.
       const picked = await openFolderDialog();
       if (picked) await activate(picked);
-    } catch {
-      // The dialog was cancelled/failed or activation rejected — nothing to recover,
-      // but the click handler must not leave an unhandled rejection behind.
+    } catch (error) {
+      openFailed(error);
     } finally {
       setOpening(false);
     }
-  }, [activate]);
+  }, [activate, openFailed]);
 
   // "📂 Ouvrir un dossier" of the command palette does exactly what the button does.
   useRegisterAction('open-folder', () => void handleOpenFolder());
@@ -143,14 +163,13 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
     if (!typed) { notify('Impossible d’ouvrir ce dossier : chemin vide', 'negative'); return; }
     setOpening(true);
     try {
-      await activate(typed);
-      input.value = '';
+      if (await activate(typed)) input.value = '';
     } catch (error) {
-      notify(`Impossible d’ouvrir ce dossier : ${cleanIpcError(error)}`, 'negative');
+      openFailed(error);
     } finally {
       setOpening(false);
     }
-  }, [activate, notify]);
+  }, [activate, notify, openFailed]);
 
   const handleInitProject = useCallback(() => {
     if (!activeFolder) { notify("Ouvre un dossier d'abord.", 'warning'); return; }
@@ -264,7 +283,7 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
               data-active={isActive}
               data-permission-waiting={asks ? 'true' : undefined}
               title={asks ? `Une autorisation attend ta réponse dans ${entry.name} : clique pour l’ouvrir.` : undefined}
-              onClick={() => activate(entry.path)}
+              onClick={() => activate(entry.path).catch(openFailed)}
               className={
                 'oa-folder-entry block w-full border-l-2 px-3 py-2 text-left text-xs ' +
                 (isActive

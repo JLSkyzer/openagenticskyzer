@@ -47,3 +47,11 @@ openagent — à ne pas oublier (noté le 2026-12-04)
 
 5. À vérifier chez soi
    - Un vrai téléchargement depuis le catalogue (jamais essayé sur le vrai réseau).
+
+7. Outils MCP et boucles (audit des outils D5 et D6, traités le 2026-12-05)
+   - La grammaire rend obligatoire tout paramètre déclaré, y compris les facultatifs et les imbriqués (limite de
+     node-llama-cpp ; changer toucherait tous les outils).
+   - « Rattrapage » d'un appel d'outil écrit en texte (présent dans l'ancienne version Python) : volontairement non
+     repris, le contenu d'un fichier recopié par le modèle pourrait être exécuté.
+   - Un « allOf » imbriqué sur une valeur déjà typée est laissé tel quel (la grammaire l'ignore, le serveur valide).
+   - Jamais essayé avec un vrai modèle ni un vrai serveur MCP : vérifié avec la grammaire et le validateur seuls.

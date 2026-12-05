@@ -35,6 +35,8 @@ const INVALID_CHOICE = 'Choix de perception invalide';
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const isMode = (value: unknown): value is ProjectPerceptionMode => value === 'inherit' || value === 'on' || value === 'off';
 const isKnownModel = (value: unknown): value is string => typeof value === 'string' && perceptionModel(value) !== null;
+/** Shaped like a model id, known or not (a stored choice may name a model a later or earlier build had). */
+const isModelId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200;
 
 /** A bare .gguf name, the one the download wrote: anything else could point outside the model's folder. */
 function isOwnFileName(name: unknown): boolean {
@@ -127,14 +129,16 @@ export class PerceptionStore {
     }, { backup: false });
   }
 
-  /** What `folder` chose; « Hériter » without a model when nothing readable is stored. */
+  /** What `folder` chose; « Hériter » without a model when nothing readable is stored. A stored model id this build does
+   * not know (a downgrade, a catalogue change) is kept as it is: readiness then says the model is missing, rather than
+   * the project silently using the global model. */
   async project(folder: string): Promise<ProjectPerception> {
     const none: ProjectPerception = { mode: 'inherit', modelId: null };
     if (typeof folder !== 'string' || !isAbsolute(folder)) return none;
     const key = folderKey(await canonicalFolderPath(folder));
     const saved = choicesOf(await this.store.read<unknown>(this.projectsFile, {}))[key];
     if (!isObject(saved)) return none;
-    return { mode: isMode(saved.mode) ? saved.mode : 'inherit', modelId: isKnownModel(saved.modelId) ? saved.modelId : null };
+    return { mode: isMode(saved.mode) ? saved.mode : 'inherit', modelId: isModelId(saved.modelId) ? saved.modelId : null };
   }
 
   async setProject(folder: string, choice: ProjectPerception): Promise<ProjectPerception> {

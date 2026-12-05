@@ -898,13 +898,18 @@ function convertImage(image, signal) {
 }
 
 /** Whether a turn in `folder` may use perception (core/perception-store.mts::perceptionReadiness), from the global
- * switch and model (`config`, null when unreadable: off), the project's choice, the program and the installed models.
- * A state that cannot be read leaves perception out of the turn: the message goes as before. */
+ * switch and model (`config`), the project's choice, the program and the installed models. A state that cannot be
+ * read — the global settings included (`config` null) — leaves perception out of the turn, said in the app log only:
+ * the message goes as before, and no notice claims perception is off when that is not known. */
 async function turnPerception(folder, config) {
+  if (!config) {
+    console.warn('[perception] réglages globaux illisibles : perception laissée de côté pour ce tour');
+    return null;
+  }
   try {
     const [runtime, installed, project] = await Promise.all([perceptionRuntime.status(), perceptionStore.installed(), perceptionStore.project(folder)]);
     return perceptionReadiness({
-      enabled: config?.perception_enabled === true, globalModel: config?.perception_model ?? '', project, runtime: runtime.state, installed,
+      enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', project, runtime: runtime.state, installed,
     });
   } catch (error) {
     console.warn(`[perception] état de la perception illisible : ${error instanceof Error ? error.message : error}`);
@@ -1052,7 +1057,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   };
   const onLoad = event => {
     if (controller.signal.aborted) return;
-    if (event.kind === 'start') { clock.loadStart(); phase(loadPhase()); }
+    if (event.kind === 'start') { attempt = undefined; clock.loadStart(); phase(loadPhase()); }
     if (event.kind === 'retry') { attempt = event.mode; phase(loadPhase(), { attempt, progress: 0 }); }
     if (event.kind === 'progress') phase(loadPhase(), { ...(attempt ? { attempt } : {}), progress: Math.min(100, Math.max(0, Math.floor(event.progress * 100))) });
     if (event.kind === 'end') { clock.loadEnd(); loadFigures = { stages: event.stages, architecture: event.architecture }; }
@@ -1103,7 +1108,14 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // awaited before windowFor, before every complete (`chatProvider`) and before a permission request waits for the user.
     const images = attachments.filter(file => file.content_type === 'image');
     const readiness = await untilAborted(turnPerception(folder, globalConfig), controller.signal);
-    if (readiness && !readiness.ready && images.length) {
+    // Every image of the message, in attachment order: a report's source.index is its place among them. A report kept
+    // from the message being regenerated (same text, same bytes, ok) is not made again — of the same perception model
+    // when one runs this turn; of any model when none can (switched off, model removed): a regenerate never loses it.
+    const allImages = images.map(file => imageFromDataUri(file.name, file.content));
+    const previous = keep === undefined || saved[keep] === undefined ? undefined : servedMessages([saved[keep]])[0];
+    const reusable = images.length ? reusableReports(previous, text, allImages, readiness?.ready ? readiness.model.id : null) : [];
+    const kept = reusable.filter(Boolean);
+    if (readiness && !readiness.ready && kept.length < images.length) {
       const reason = readiness.reason;
       post({ kind: 'perception-unavailable', reason, text: NOT_READY_TEXT[reason] });
       log({ event: 'perception-unavailable', reason, text: NOT_READY_TEXT[reason] });
@@ -1243,15 +1255,14 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       post({ kind: 'permission-request', folder, ...shown });
     });
     if (session && images.length) {
-      // Every image of the message, in attachment order: a report's source.index is its place among them. A report
-      // kept from the message being regenerated (same text, same bytes, same perception model) is not made again.
-      const allImages = images.map(file => imageFromDataUri(file.name, file.content));
-      const previous = keep === undefined || saved[keep] === undefined ? undefined : servedMessages([saved[keep]])[0];
       // Awaited as it is, never cut short: the session is closed (finally) only once the analysis has ended.
-      const reports = await session.analyzeAll(allImages, perceptionQuestion(text), contextExcerpt(history, text),
-        reusableReports(previous, text, allImages, readiness.model.id));
+      const reports = await session.analyzeAll(allImages, perceptionQuestion(text), contextExcerpt(history, text), reusable);
       collected[collected.length - 1] = { ...collected.at(-1), perception: reports };
       post({ kind: 'perception', index: collected.length - 1, reports });
+    } else if (kept.length) {
+      // No session: the saved reports stay on the message (each by its index), an image without one goes as before.
+      collected[collected.length - 1] = { ...collected.at(-1), perception: kept };
+      post({ kind: 'perception', index: collected.length - 1, reports: kept });
     }
     // The perception server stopped and the engine given back, when the chat model had to make room (Ruling R1).
     if (session) await session.beforeChatWrites();
@@ -1259,7 +1270,9 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     postModelStatus(model, folder, runId);
     logModelReady(model, contextTokens, clock.timing().loadMs, log, loadFigures);
     // Before every answer of the chat model: the perception server a `voir` started gives the engine back first; a
-    // reload of the chat model then shows as « chat-reloading ».
+    // reload of the chat model then shows as « chat-reloading » (the session swapped it out), counts in the turn's
+    // loadMs, and once loaded leaves the phase for « reading »: the step's `turn` event came before the reload, and the
+    // model now reads the whole conversation again.
     const chatProvider = !session ? provider : {
       ...provider,
       complete: async options => {
@@ -1267,9 +1280,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
         return provider.complete({
           ...options,
           onLoad: event => {
-            if (controller.signal.aborted) return;
-            if (event.kind === 'start') phase('chat-reloading');
-            if (event.kind === 'progress') phase('chat-reloading', { progress: Math.min(100, Math.max(0, Math.floor(event.progress * 100))) });
+            onLoad(event);
+            if (event.kind === 'end' && !controller.signal.aborted) phase('reading');
           },
         });
       },
@@ -1588,9 +1600,12 @@ async function perceptionStatus(folder) {
   const readiness = perceptionReadiness({
     enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', project, runtime: runtime.state, installed,
   });
+  // A stored project model this build does not know makes readiness say the model is missing; the page, which can only
+  // offer catalogue models and would refuse to save that id again, is given none (its next choice replaces it).
+  const projectView = project && !perceptionModel(project.modelId ?? '') ? { ...project, modelId: null } : project;
   return {
     runtime, enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', models,
-    recommended: hardware ? recommendPerception(hardware) : null, project,
+    recommended: hardware ? recommendPerception(hardware) : null, project: projectView,
     readiness: readiness.ready ? { ready: true } : { ready: false, reason: readiness.reason, text: NOT_READY_TEXT[readiness.reason] },
   };
 }

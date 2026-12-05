@@ -10,8 +10,9 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
 export class TurnClock {
   readonly #startedAt: number;
   readonly #now: () => number;
+  /** The load in progress, and the loads that ended (a turn may load twice: the chat model reloaded after the perception). */
   #loadStart: number | undefined;
-  #loadEnd: number | undefined;
+  #loadMs: number | undefined;
   #readStart: number | undefined;
   #firstChunk: number | undefined;
   /** The current step's first piece (a step starts at readStart). */
@@ -29,9 +30,14 @@ export class TurnClock {
     this.#now = now;
   }
 
-  /** A real load began. loadMs exists only once loadEnd ran: a load stopped or failed midway reports none. */
+  /** A real load began. loadMs is the sum of the loads that ended: a load stopped or failed midway adds nothing, and a
+   * turn whose every load was cut reports none. */
   loadStart(): void { this.#loadStart ??= this.#now(); }
-  loadEnd(): void { if (this.#loadStart !== undefined) this.#loadEnd ??= this.#now(); }
+  loadEnd(): void {
+    if (this.#loadStart === undefined) return;
+    this.#loadMs = (this.#loadMs ?? 0) + (this.#now() - this.#loadStart);
+    this.#loadStart = undefined;
+  }
 
   /** The model starts reading a request (one per step): the first call is the read start. */
   readStart(): void {
@@ -80,7 +86,7 @@ export class TurnClock {
 
   timing(): TurnTiming {
     const timing: TurnTiming = { totalMs: Math.max(0, this.#now() - this.#startedAt) };
-    if (this.#loadStart !== undefined && this.#loadEnd !== undefined) timing.loadMs = this.#loadEnd - this.#loadStart;
+    if (this.#loadMs !== undefined) timing.loadMs = this.#loadMs;
     if (this.#readStart !== undefined && this.#firstChunk !== undefined) timing.readMs = Math.max(0, this.#firstChunk - this.#readStart);
     if (this.#firstText !== undefined) timing.firstTextMs = this.#firstText - this.#startedAt;
     if (this.#stats) {

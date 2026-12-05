@@ -160,13 +160,16 @@ export function perceptionBody(p: { image: PerceptionImage; question: string; co
 }
 
 /** For a regenerated answer: the report of image i kept only when `previous` is the user message with the same text,
- * and its report of index i (the i-th IMAGE attachment) is `ok`, of the same bytes (sha256) and the same model. */
-export function reusableReports(previous: ChatMessage | undefined, text: string, images: readonly PerceptionImage[], modelId: string): (PerceptionReport | null)[] {
+ * and its report of index i (the i-th IMAGE attachment) is `ok`, of the same bytes (sha256) and — when `modelId` is
+ * given (a perception session runs this turn) — of the same model. With `modelId` null, no model could analyse the
+ * image again, and the saved report is kept whatever model made it. */
+export function reusableReports(previous: ChatMessage | undefined, text: string, images: readonly PerceptionImage[], modelId: string | null): (PerceptionReport | null)[] {
   const same = previous?.role === 'user' && typeof previous.content === 'string' && previous.content === text;
   return images.map((image, index) => {
     if (!same) return null;
     const report = reportFor(previous!.perception, index);
-    return report && report.status === 'ok' && report.source.kind === 'attachment' && report.source.sha256 === image.sha256 && report.model.id === modelId
+    return report && report.status === 'ok' && report.source.kind === 'attachment' && report.source.sha256 === image.sha256
+      && (modelId === null || report.model.id === modelId)
       ? report : null;
   });
 }
@@ -218,8 +221,10 @@ export class PerceptionSession {
    * The message's images, in order (all of them: `index` is the position among the message's image attachments).
    * `reused[i]`, when given, is kept for image i and that image is not analysed. One server start for all; an image
    * that fails gives a `failed` report and the others go on; a start that fails gives a `failed` report, with its
-   * message, to every image still to analyse. A stop closes the session and rejects with the signal's reason; a close()
-   * that comes while it runs makes it reject with SESSION_CLOSED, and nothing is started after it.
+   * message, to every image still to analyse. A stop closes the session and rejects with the signal's reason. A close()
+   * that comes while it runs starts nothing after it: during a start, or before an image that still needs a server, it
+   * makes it reject with SESSION_CLOSED; during the analysis of the last image, that image gets a `failed` report (its
+   * server stopped) and it resolves.
    */
   async analyzeAll(images: readonly PerceptionImage[], question: string, context: string, reused: readonly (PerceptionReport | null)[] = []): Promise<PerceptionReport[]> {
     const reports = images.map((image, index): PerceptionReport | null => {
@@ -251,7 +256,9 @@ export class PerceptionSession {
           server = started.server;
           if (started.loadMs !== null) loadMs = (loadMs ?? 0) + started.loadMs;
         } catch (error) {
-          if (this.#signal.aborted || this.#closed) throw error;
+          if (this.#signal.aborted) throw error;
+          // Closed meanwhile: whatever this cycle still holds is given back before the rejection.
+          if (this.#closed) { await this.#shutdown(); throw error; }
           startFailure = messageOf(error);
           await this.#shutdown();
           reports[index] = this.#failed(source(index), question, startFailure, 0);
@@ -291,7 +298,8 @@ export class PerceptionSession {
           server = started.server;
           loadMs = started.loadMs;
         } catch (error) {
-          if (this.#signal.aborted || this.#closed) throw error;
+          if (this.#signal.aborted) throw error;
+          if (this.#closed) { await this.#shutdown(); throw error; }
           await this.#shutdown();
           report = this.#failed(from, question, messageOf(error), 0);
         }
@@ -389,7 +397,7 @@ export class PerceptionSession {
       const regime = await this.#chooseRegime(epoch);
       if (regime === 'exclusive') {
         const loaded = this.#deps.chatLoaded();
-        this.#release = await this.#keep(this.#deps.holdFreedEngine(this.#signal), epoch, release => release());
+        await this.#keep(this.#deps.holdFreedEngine(this.#signal), epoch, release => release(), release => { this.#release = release; });
         if (loaded) this.#swapped = true;
       }
       this.#regime = regime;
@@ -397,8 +405,7 @@ export class PerceptionSession {
     }
     this.#deps.phase('perception-loading');
     const began = this.#deps.now();
-    const server = await this.#keep(this.#deps.startServer(this.#signal), epoch, started => started.stop());
-    this.#server = server;
+    const server = await this.#keep(this.#deps.startServer(this.#signal), epoch, started => started.stop(), started => { this.#server = started; });
     return { server, loadMs: this.#deps.now() - began };
   }
 
@@ -417,8 +424,10 @@ export class PerceptionSession {
   }
 
   /** `pending`'s value, unless the turn stops first, the cycle ended or the session was closed meanwhile: then whatever
-   * it gives — now or later — is disposed of (a reservation given back, a server stopped), and the wait rejects. */
-  async #keep<T>(pending: Promise<T>, epoch: number, dispose: (value: T) => unknown): Promise<T> {
+   * it gives — now or later — is disposed of (a reservation given back, a server stopped), and the wait rejects.
+   * `store` puts the value in the session in the same step as that check: a close() can never come between the two,
+   * so the shutdown it runs always finds what was obtained. */
+  async #keep<T>(pending: Promise<T>, epoch: number, dispose: (value: T) => unknown, store: (value: T) => void): Promise<T> {
     let value: T;
     try {
       value = await untilAborted(pending, this.#signal);
@@ -430,6 +439,7 @@ export class PerceptionSession {
       await dispose(value);
       throw new Error(SESSION_CLOSED);
     }
+    store(value);
     return value;
   }
 

@@ -123,8 +123,12 @@ export class SettingsService {
   async global(): Promise<Config> {
     const saved = await this.store.read(join(this.home, 'config.json'), {});
     object(saved);
-    validateSaved(saved, globalRules);
-    return { ...globalDefaults, ...saved };
+    // A perception model id this build does not know (a downgrade, a catalogue change) reads as none: every read and
+    // save of the settings goes on, and readiness says no model is chosen. Writes stay strict (validatePatch).
+    const read = typeof saved.perception_model === 'string' && !globalRules.perception_model(saved.perception_model)
+      ? { ...saved, perception_model: '' } : saved;
+    validateSaved(read, globalRules);
+    return { ...globalDefaults, ...read };
   }
   async project(folder: string): Promise<Config> {
     const saved = await this.store.read(join(await metadataDirectory(folder), 'config.json'), {});

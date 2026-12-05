@@ -193,6 +193,9 @@ test('reusableReports reuses only same text, same sha256, same model, ok status'
   assert.deepEqual(reusableReports(previous, 'regarde', images, MODEL.id), [saved(0), null, null]);
   assert.deepEqual(reusableReports(previous, 'autre texte', images, MODEL.id), [null, null, null]);
   assert.deepEqual(reusableReports(previous, 'regarde', images, 'gemma-4-e4b'), [null, null, null]);
+  // No session this turn (perception off, model removed): the saved report is kept whatever model made it.
+  assert.deepEqual(reusableReports(previous, 'regarde', images, null), [saved(0), null, null]);
+  assert.deepEqual(reusableReports(previous, 'autre texte', images, null), [null, null, null]);
   assert.deepEqual(reusableReports({ ...previous, role: 'assistant' }, 'regarde', images, MODEL.id), [null, null, null]);
   assert.deepEqual(reusableReports(undefined, 'regarde', images, MODEL.id), [null, null, null]);
   // A saved report without its index is never reused for any image (R-A).
@@ -545,6 +548,36 @@ test('I1: a hold or a start that resolves after close() is disposed of', async t
     await delay(300);
     free(h.gate);
     for (const start of await h.starts()) assert.equal(await goneWithin(start.pid), true, `${pendingStep}: server still runs`);
+  }
+});
+
+/** `fn` after `depth` microtask hops. */
+function afterMicrotasks(depth: number, fn: () => void): void {
+  let chain = Promise.resolve();
+  for (let i = 0; i < depth; i++) chain = chain.then(() => undefined);
+  void chain.then(fn);
+}
+
+test('I1: a close() in any microtask after a reservation or a server is obtained leaves nothing held (no further close)', async t => {
+  for (let depth = 0; depth <= 12; depth++) {
+    // The reservation (exclusive regime): obtained, then close() a few microtasks later.
+    const held = await harness(t, { vramFree: 0 });
+    const lateServer = stub([async () => ({ content: 'vu', finish: 'stop' })]);
+    held.deps.startServer = () => lateServer.start();
+    held.deps.holdFreedEngine = signal => holdEngineFreed({ gate: held.gate, idle: async () => {}, dispose: async () => {} }, signal)
+      .then(release => { afterMicrotasks(depth, () => void held.session().close()); return release; });
+    await held.session().analyzeAll([png('a.png')], 'q', '').catch(() => undefined);
+    await delay(20);
+    assert.deepEqual(held.gate.state(), { shared: 0, exclusive: 'none' }, `reservation kept after close() at microtask ${depth}`);
+    assert.ok(lateServer.made.every(server => server.stopped), `server left running after close() at microtask ${depth}`);
+
+    // The server (together regime): started, then close() a few microtasks later.
+    const started = await harness(t, { vramFree: ENOUGH });
+    const server = stub([async () => ({ content: 'vu', finish: 'stop' })]);
+    started.deps.startServer = () => server.start().then(made => { afterMicrotasks(depth, () => void started.session().close()); return made; });
+    await started.session().analyzeAll([png('a.png')], 'q', '').catch(() => undefined);
+    await delay(20);
+    assert.ok(server.made.every(made => made.stopped), `server left running after close() at microtask ${depth}`);
   }
 });
 

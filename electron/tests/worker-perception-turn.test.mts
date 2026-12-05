@@ -230,6 +230,38 @@ test('regenerate (keep) with the same image and text reuses the saved report: no
   await noServerLeft(paths.record, paths.servers);
 });
 
+test('regenerate after perception was switched off keeps the saved report, says nothing is unavailable, and the chat model reads the report', { timeout: 90_000 }, async t => {
+  const paths = await roots(t);
+  const chat = await chatModel(t);
+  const worker = startWorker(t, paths.home, paths.record);
+  await turn(worker, { folder: paths.folder, text: 'décris', attachments: [image('p.png')], testModel: chat.testModel });
+  const [first] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
+  assert.equal(first.perception[0].status, 'ok');
+  await callWorker(worker, 'save-global-settings', { patch: { perception_enabled: false } });
+
+  const events = await turn(worker, { folder: paths.folder, text: 'décris', attachments: [image('p.png')], keep: 0, testModel: chat.testModel });
+  assert.equal(events.at(-1).kind, 'done', JSON.stringify(events.at(-1)));
+  assert.equal(events.some(event => event.kind === 'perception-unavailable'), false, 'every image has its saved report');
+  assert.deepEqual(events.find(event => event.kind === 'perception')?.reports, first.perception);
+  const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
+  assert.deepEqual(user.perception, first.perception, 'the saved report is not erased');
+  assert.equal(lastUser(chat.seen[1]).content, `${wireReport(first.perception[0])}\n\ndécris`);
+  assert.equal((await fakeRecord(paths.record)).filter(line => line.kind === 'start').length, 1, 'nothing analysed again');
+
+  // A regenerate where only some images have a saved report: those are kept, the others are said unavailable and go
+  // to the chat model as before.
+  const partial = await turn(worker, { folder: paths.folder, text: 'décris', attachments: [image('p.png'), image('q.png')], keep: 0, testModel: chat.testModel });
+  assert.equal(partial.at(-1).kind, 'done', JSON.stringify(partial.at(-1)));
+  assert.deepEqual(partial.filter(event => event.kind === 'perception-unavailable').map(event => event.reason), ['off']);
+  const [again] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
+  assert.deepEqual(again.perception, first.perception, 'the report of the first image is kept');
+  const sent = lastUser(chat.seen[2]).content;
+  assert.ok(Array.isArray(sent), 'the second image goes as an image part');
+  assert.deepEqual(sent.filter((part: any) => part.type === 'image_url').length, 1);
+  assert.ok(sent.some((part: any) => part.type === 'text' && part.text.includes(wireReport(first.perception[0]))), JSON.stringify(sent));
+  await noServerLeft(paths.record, paths.servers);
+});
+
 test('edit with another text makes a new report', { timeout: 90_000 }, async t => {
   const paths = await roots(t);
   const chat = await chatModel(t);

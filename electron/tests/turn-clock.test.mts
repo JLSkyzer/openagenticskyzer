@@ -37,6 +37,25 @@ test('TurnClock: a stop during the load has only totalMs; a warm turn has no loa
   assert.equal(Object.hasOwn(timing, 'outputTokens'), false, 'no stats came (the scripted provider): no tokens, no rate');
 });
 
+test('TurnClock: a second load in the same turn (the chat model reloaded after the perception) is added to loadMs', () => {
+  let t = 0;
+  const clock = new TurnClock(0, () => t);
+  clock.loadStart();
+  t = 1000; clock.loadEnd();
+  t = 5000; clock.loadStart();
+  t = 7500; clock.loadEnd();
+  assert.equal(clock.timing().loadMs, 3500, 'both loads, not the time between them');
+  // A reload stopped midway adds nothing; the loads that ended stay counted.
+  t = 9000; clock.loadStart();
+  t = 9900;
+  assert.equal(clock.timing().loadMs, 3500);
+  // A warm first step, then a reload: that reload alone.
+  const reloaded = new TurnClock(0, () => t);
+  t = 10_000; reloaded.loadStart();
+  t = 12_000; reloaded.loadEnd();
+  assert.equal(reloaded.timing().loadMs, 2000);
+});
+
 test('TurnClock: a moved piece clears firstTextMs until the next text (ruling S1); a step that wrote nothing in 0 ms gives no rate', () => {
   let t = 0;
   const clock = new TurnClock(0, () => t);

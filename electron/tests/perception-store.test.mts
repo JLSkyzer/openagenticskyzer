@@ -162,7 +162,7 @@ test('a project cannot choose from inside its folder; a stored choice that canno
   await store.setProject(project, { mode: 'on', modelId: null });
   const file = join(home, 'project-perception.json');
   const [key] = Object.keys(await readJson(file));
-  await writeFile(file, JSON.stringify({ [key]: { mode: 'toujours', modelId: 'inconnu' } }));
+  await writeFile(file, JSON.stringify({ [key]: { mode: 'toujours', modelId: 17 } }));
   assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
 });
 
@@ -226,4 +226,36 @@ test('settings: perception_enabled defaults to false, perception_model refuses a
   await assert.rejects(settings.saveGlobal({ perception_model: null }), /Paramètre invalide : perception_model/);
   await assert.rejects(settings.saveGlobal({ perception_enabled: 'true' }), /Paramètre invalide : perception_enabled/);
   assert.equal((await settings.saveGlobal({ perception_model: '' })).perception_model, '');
+});
+
+test('settings: a saved perception_model this build does not know reads as none, and every read and save still works', async t => {
+  const { home } = await fixture(t);
+  // After a downgrade or a catalogue change: an id the catalogue no longer has.
+  await writeFile(join(home, 'config.json'), JSON.stringify({ perception_enabled: true, perception_model: 'modele-retire', theme: 'light' }));
+  const settings = new SettingsService(home);
+  const global = await settings.global();
+  assert.equal(global.perception_model, '');
+  assert.equal(global.theme, 'light');
+  assert.equal((await settings.publicGlobal()).perception_model, '');
+  assert.equal((await settings.saveGlobal({ animations: false })).animations, false);
+  // Writes stay strict, and a saved value of the wrong type still says the file is invalid.
+  await assert.rejects(settings.saveGlobal({ perception_model: 'modele-retire' }), /Paramètre invalide : perception_model/);
+  await writeFile(join(home, 'config.json'), JSON.stringify({ perception_model: 42 }));
+  await assert.rejects(settings.global(), /Paramètre historique invalide : perception_model/);
+});
+
+test('a stored project model this build does not know reads as model-missing, never as the global model', async t => {
+  const { home, project, store } = await fixture(t);
+  await store.setProject(project, { mode: 'on', modelId: 'qwen3.5-4b' });
+  const file = join(home, 'project-perception.json');
+  const [key] = Object.keys(await readJson(file));
+  await writeFile(file, JSON.stringify({ [key]: { mode: 'on', modelId: 'modele-retire' } }));
+  const choice = await store.project(project);
+  assert.deepEqual(choice, { mode: 'on', modelId: 'modele-retire' });
+  const installed: InstalledPerceptionModel[] = [{ id: 'gemma-4-e4b', dir: join(tmpdir(), 'gemma'), files: [], installedAt: '2026-12-04T00:00:00.000Z' }];
+  const readiness = perceptionReadiness({ enabled: true, globalModel: 'gemma-4-e4b', project: choice, runtime: 'installed', installed });
+  assert.deepEqual(readiness, { ready: false, reason: 'model-missing' });
+  // Not a model id at all: no choice.
+  await writeFile(file, JSON.stringify({ [key]: { mode: 'on', modelId: 42 } }));
+  assert.deepEqual(await store.project(project), { mode: 'on', modelId: null });
 });

@@ -82,6 +82,9 @@ function createWindow() {
     backgroundColor: '#090c12',
     title: 'openagent',
     webPreferences: {
+      // The chat keeps following the agent's work while the window is behind another one or minimized (timers and
+      // rendering are not throttled): otherwise it is found stopped above the bottom when the user comes back.
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,

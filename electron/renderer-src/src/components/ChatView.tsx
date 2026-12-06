@@ -30,9 +30,17 @@ export function ChatView() {
   };
   // Shown when the user has scrolled up: one click brings the view back to the bottom and resumes following the reply.
   const [away, setAway] = useState(false);
+  const lastHeight = useRef(0);
   const onScroll = () => {
     const el = scrollRef.current;
-    if (el) { atBottom.current = isAtBottom(el); setAway(!atBottom.current); }
+    if (!el) return;
+    // A scroll event caused by the content growing (the browser re-anchoring the view, not the user) must not read as
+    // « left the bottom »: the view was at the bottom, so it follows the new bottom.
+    const grew = el.scrollHeight !== lastHeight.current;
+    lastHeight.current = el.scrollHeight;
+    if (grew && atBottom.current) { el.scrollTop = el.scrollHeight; return; }
+    atBottom.current = isAtBottom(el);
+    setAway(!atBottom.current);
   };
   const jumpToBottom = () => {
     const el = scrollRef.current;
@@ -108,7 +116,7 @@ export function ChatView() {
           <EmptyState activeFolder={activeFolder} />
         </div>
       ) : (
-        <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overflow-x-hidden py-3" data-testid="oa-chat-scroll">
+        <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overflow-x-hidden py-3" style={{ overflowAnchor: 'none' }} data-testid="oa-chat-scroll">
           <div ref={contentRef}>
           {state.messages.map((message, index) => {
             // The action row is absent (not greyed) while a run is in flight: forking then would cut

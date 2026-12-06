@@ -11,6 +11,7 @@ const { resolveHomes } = require('./core/data-home.cjs');
 const { realLogDir } = require('./core/log-dir.cjs');
 const { killRecordedServers } = require('./core/perception-orphans.cjs');
 const anthropicKey = require('./core/anthropic-key.cjs');
+const cloudKeys = require('./core/cloud-keys.cjs');
 const { safeStorage } = require('electron');
 const { handleImageConvert, convertWebpToPng, closeImageConversions, ConvertError } = require('./image-convert.cjs');
 
@@ -583,9 +584,19 @@ async function handleBackendRequest(event, request) {
     else if (request.op !== 'anthropic-key-status') throw new Error('Opération IPC inconnue');
     return { configured: anthropicKey.readKey(startupDataHome, safeStorage) !== null };
   }
+  // The OpenRouter and Google AI Studio keys: same rule, one file each.
+  if (request.op.startsWith('cloud-key-')) {
+    if (!startupDataHome) throw new Error('Dossier de données indisponible');
+    const provider = request.payload?.provider;
+    if (request.op === 'cloud-key-set') cloudKeys.saveKey(startupDataHome, provider, request.payload?.key, safeStorage);
+    else if (request.op === 'cloud-key-clear') cloudKeys.clearKey(startupDataHome, provider);
+    else if (request.op !== 'cloud-key-status') throw new Error('Opération IPC inconnue');
+    return { configured: cloudKeys.readKey(startupDataHome, provider, safeStorage) !== null };
+  }
   if (!allowed.has(request.op)) throw new Error('Opération IPC inconnue');
   if (!backend) throw new Error(WORKER_GONE);
   request = anthropicKey.withKey(request, startupDataHome, safeStorage);
+  request = cloudKeys.withCloudKeys(request, startupDataHome, safeStorage);
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const cap = ipcCapFor(request.op);
   return new Promise((resolve, reject) => {

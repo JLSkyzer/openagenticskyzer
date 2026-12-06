@@ -2,6 +2,7 @@ import { join, isAbsolute } from 'node:path';
 import { JsonStore, metadataDirectory, object } from './json-store.mts';
 import { perceptionModel } from './perception-catalogue.mts';
 import type { TurnLogLevel } from './turn-log.mts';
+import { validOrder } from './chat-choices.mts';
 
 export const globalDefaults = {
   agent_mode: 'auto', auto_compact: true, compact_threshold: 70,
@@ -31,8 +32,12 @@ export const globalDefaults = {
   perception_enabled: false, perception_model: '',
   // « Claude » : who answers. `local` is the active .gguf; `anthropic` is Claude through the user's own API key
   // (core/anthropic-provider.mts; the key itself is never a setting, see core/anthropic-key.cjs). Global only.
-  chat_provider: 'local' as 'local' | 'anthropic',
+  chat_provider: 'local' as 'local' | 'anthropic' | 'cloud',
   anthropic_model: 'claude-opus-5-5', anthropic_effort: 'medium',
+  // « Modèles en ligne » : with chat_provider 'cloud', these providers are tried in this order and the quota of one that
+  // is spent passes the turn to the next (core/provider-chain.mts). Models are ids typed by the user; keys are never settings.
+  cloud_order: ['anthropic', 'google', 'openrouter'] as string[],
+  openrouter_model: 'openrouter/free', google_model: 'gemini-2.5-flash',
 };
 export const projectDefaults = {
   agent_mode: 'inherit', ignored_patterns: 'node_modules/, .env, dist/',
@@ -63,7 +68,10 @@ const globalRules: Record<string, Rule> = {
   theme: choice('dark', 'light'), accent_color: v => typeof v === 'string' && /^#[\da-f]{6}$/i.test(v),
   onboarding_done: bool,
   active_local_model: text(200),
-  chat_provider: choice('local', 'anthropic'),
+  chat_provider: choice('local', 'anthropic', 'cloud'),
+  cloud_order: v => validOrder(v),
+  openrouter_model: v => typeof v === 'string' && /^[A-Za-z0-9._:\/-]{1,200}$/.test(v),
+  google_model: v => typeof v === 'string' && /^[A-Za-z0-9._:\/-]{1,200}$/.test(v),
   anthropic_model: v => typeof v === 'string' && /^claude-[a-z0-9.-]{1,80}$/.test(v),
   anthropic_effort: choice('low', 'medium', 'high', 'xhigh', 'max'),
   models_dir: v => v === '' || (text(1000)(v) && isAbsolute(v as string)),

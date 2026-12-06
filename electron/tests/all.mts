@@ -154,6 +154,7 @@ import './perception-catalogue.test.mts';
 import './perception-runtime.test.mts';
 import './openai-compatible-provider.test.mts';
 import './provider-chain.test.mts';
+import './cloud-keys.test.mts';
 import './audio-extract.test.mts';
 import './perception-downloads.test.mts';
 import './perception-store.test.mts';

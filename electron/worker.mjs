@@ -35,6 +35,10 @@ import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_M
 import { closeDanglingCalls } from './core/request-context.mts';
 import { anthropicProvider, listAnthropicModels, NO_ANTHROPIC_KEY } from './core/anthropic-provider.mts';
 import { ChatChoices, chatChoiceFor, validChoice } from './core/chat-choices.mts';
+import { CLOUD_PROVIDERS, cloudProvider } from './core/openai-compatible-provider.mts';
+import { providerChain } from './core/provider-chain.mts';
+
+const NO_CLOUD_KEY = 'Aucune clé API disponible pour les modèles en ligne choisis : ajoute-en une dans Réglages › Modèles en ligne.';
 import { buildHtml, buildJson, buildMarkdown, exportFilename, renderEntries } from './core/export.mts';
 import { cleanupOldFolders } from './core/cleanup.mts';
 import { ensureDataFolders, writeReadme } from './core/data-folders.mts';
@@ -861,6 +865,26 @@ async function turnProvider(payload) {
     if (!payload.anthropicKey) throw new Error(NO_ANTHROPIC_KEY);
     const provider = anthropicProvider({ apiKey: payload.anthropicKey, model: chosen.model, effort: chosen.effort, ...anthropicEndpoint() });
     return { provider, model: null, engine: null, cloud: claudeStatus(chosen.model) };
+  }
+  // « Modèles en ligne »: the providers of the order, each with the user's key (from main), tried one after the other
+  // when a free quota is spent. A provider without a key is skipped; none left is said before anything starts.
+  if (chosen.provider === 'cloud') {
+    const global = await settings.global();
+    const keys = payload.cloudKeys ?? {};
+    const entries = [];
+    for (const id of chosen.order) {
+      if (id === 'anthropic') {
+        if (!payload.anthropicKey) continue;
+        const claudeModel = global.anthropic_model;
+        entries.push({ id, name: `Claude ${claudeModel.replace(/^claude-/, '')}`, provider: anthropicProvider({ apiKey: payload.anthropicKey, model: claudeModel, effort: global.anthropic_effort, ...anthropicEndpoint() }) });
+      } else if (keys[id]) {
+        const modelId = id === 'google' ? global.google_model : global.openrouter_model;
+        entries.push({ id, name: `${CLOUD_PROVIDERS[id].name} ${modelId}`, provider: cloudProvider({ provider: id, apiKey: keys[id], model: modelId }) });
+      }
+    }
+    if (!entries.length) throw new Error(NO_CLOUD_KEY);
+    const provider = providerChain(entries, (from, to) => parentPort.postMessage({ type: 'event', event: 'cloud-fallback', from: from.name, to: to.name, folder: payload.folder ?? null }));
+    return { provider, model: null, engine: null, cloud: { id: 'cloud', name: entries.map(e => e.name).join(' › '), missing: false, contextWindow: 128_000, loaded: false } };
   }
   // The project's model (else the global one) is read here, at the send: a turn keeps the model it started with.
   const model = await activeModel(settings, ggufLibrary, payload.folder);
@@ -2114,7 +2138,7 @@ async function handle(message) {
     if (op === 'chat-choice-set') {
       const choice = validChoice(payload.choice);
       if (payload.folder) await chatChoices.set(payload.folder, choice);
-      else await settings.saveGlobal({ chat_provider: choice.provider, ...(choice.provider === 'anthropic' ? { anthropic_model: choice.model, anthropic_effort: choice.effort } : {}) });
+      else await settings.saveGlobal({ chat_provider: choice.provider, ...(choice.provider === 'anthropic' ? { anthropic_model: choice.model, anthropic_effort: choice.effort } : {}), ...(choice.provider === 'cloud' ? { cloud_order: choice.order } : {}) });
       result = await chatChoiceFor(settings, chatChoices, payload.folder);
     }
     if (op === 'save-global-settings') {

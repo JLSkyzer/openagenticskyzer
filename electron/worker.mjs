@@ -53,7 +53,7 @@ import { resolveHomes } from './core/data-home.cjs';
 import { initializeProject } from './core/project-analyzer.mts';
 import { McpConfigStore, readProjectMcpConfig, mergeServerConfigs, redactSecrets, expandServerPlaceholders, serverIdentity } from './core/mcp-config.mts';
 import { mcpTools, stopAllMcpServers, McpPool, mcpTargetKey } from './core/mcp-client.mts';
-import { indexFolder } from './core/semantic-index.mts';
+import { runIndexThread } from './core/index-runner.mts';
 import { setModelsDir, DEFAULT_MODELS_DIR, stopEmbeddings, embeddingsIdle } from './core/embeddings.mts';
 import { loadPlugins, projectPythonPluginFiles } from './core/plugin-loader.mts';
 import { ProjectTrustService } from './core/project-trust.mts';
@@ -341,7 +341,7 @@ async function triggerIndexing(folder) {
     // it): an ignored or secret file is never indexed, and the rebuild purges what an older index held of it. An
     // unreadable project config ends in 'error' with nothing written.
     const { ignored_patterns: ignoredPatterns } = await settings.project(folder);
-    await indexFolder(folder, dataHome, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), ignoredPatterns, abort.signal);
+    await runIndexThread({ folder, home: dataHome, ignoredPatterns, modelsDir: workerData?.modelsDir ?? DEFAULT_MODELS_DIR }, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), abort.signal);
     postIndexEvent(folder, { state: 'ready', current: undefined, total: undefined, message: undefined });
   } catch (error) {
     if (abort.signal.aborted) postIndexEvent(folder, { state: 'idle', current: undefined, total: undefined, message: undefined });

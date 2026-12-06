@@ -18,7 +18,7 @@ const INDEXED_EXTENSIONS = new Set(['.py', '.js', '.ts', '.tsx', '.jsx', '.go', 
 /** Source files stay far below this; a bigger one is generated or data (a 1.9 MB minecraftinstance.json made the worker unresponsive for minutes). */
 const MAX_FILE_BYTES = 256 * 1024;
 /** Chunks embedded per run of the model: the index checks for a cancellation and lets the worker answer between two runs. */
-const EMBED_SLICE = 8;
+const EMBED_SLICE = 32;
 /** A file contributes at most this many chunks (~40 KB of text): the rest of a long file is rarely what a search wants. */
 const MAX_CHUNKS_PER_FILE = 60;
 /** The whole index stays under this many chunks: the store is one JSON file read and rewritten whole by the worker, and a

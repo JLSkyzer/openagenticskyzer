@@ -18,6 +18,12 @@ type TransformersModule = typeof import('@huggingface/transformers');
 let transformers: TransformersModule | null = null;
 let extractorPromise: Promise<any> | null = null;
 let modelsDir = DEFAULT_MODELS_DIR;
+/** ONNX threads per run; undefined = the library's own choice. The indexing thread asks for more (see index-thread.mts). */
+let intraOpThreads: number | undefined;
+export function setEmbeddingThreads(count: number | undefined): void {
+  intraOpThreads = count;
+  extractorPromise = null;
+}
 
 /** Points the loader at another models folder (absolute) and drops the pipeline loaded from the previous one. */
 export function setModelsDir(dir: string): void {
@@ -59,7 +65,7 @@ function getExtractor(): Promise<any> {
     env.localModelPath = dir.endsWith(sep) ? dir : dir + sep;
     env.useFSCache = false;
     env.useBrowserCache = false;
-    return pipeline('feature-extraction', EMBEDDING_MODEL, { device: 'cpu', dtype: 'q8', local_files_only: true });
+    return pipeline('feature-extraction', EMBEDDING_MODEL, { device: 'cpu', dtype: 'q8', local_files_only: true, ...(intraOpThreads ? { session_options: { intraOpNumThreads: intraOpThreads } } : {}) });
   })();
   extractorPromise = loading;
   // A failed load is not kept: the next call checks the folder again (e.g. after a repair of the installation).

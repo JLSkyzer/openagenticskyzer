@@ -259,9 +259,9 @@ test('perception-project-set then perception-status { folder } shows the choice 
   const worker = startWorker(t, home, { testPerception: release.testPerception });
   await assert.rejects(callWorker(worker, 'perception-project-set', { folder, mode: 'parfois', modelId: null }), { message: 'Choix de perception invalide' });
   await assert.rejects(callWorker(worker, 'perception-project-set', { folder, mode: 'on', modelId: 'inconnu' }), { message: 'Modèle de perception inconnu' });
-  assert.deepEqual(await callWorker(worker, 'perception-project-set', { folder, mode: 'on', modelId: 'gemma-4-e4b' }), { mode: 'on', modelId: 'gemma-4-e4b' });
+  assert.deepEqual(await callWorker(worker, 'perception-project-set', { folder, mode: 'on', modelId: 'gemma-4-e4b' }), { mode: 'on', modelId: 'gemma-4-e4b', audioModelId: null });
   let status = await callWorker(worker, 'perception-status', { folder });
-  assert.deepEqual(status.project, { mode: 'on', modelId: 'gemma-4-e4b' });
+  assert.deepEqual(status.project, { mode: 'on', modelId: 'gemma-4-e4b', audioModelId: null });
   assert.equal(status.enabled, false, 'the global switch is untouched: the project turns perception on for itself');
   assert.deepEqual(status.readiness, { ready: false, reason: 'no-runtime', text: NOT_READY_TEXT['no-runtime'] });
   assert.equal((await callWorker(worker, 'perception-status', {})).project, null, 'no folder: no project');
@@ -285,7 +285,7 @@ test('perception-project-set then perception-status { folder } shows the choice 
   assert.deepEqual(JSON.parse(await readFile(join(home, 'perception-models.json'), 'utf8')), []);
 
   // Back to « Hériter » without a model: the stored choice goes, and the global switch (off) decides again.
-  assert.deepEqual(await callWorker(worker, 'perception-project-set', { folder, mode: 'inherit', modelId: null }), { mode: 'inherit', modelId: null });
+  assert.deepEqual(await callWorker(worker, 'perception-project-set', { folder, mode: 'inherit', modelId: null }), { mode: 'inherit', modelId: null, audioModelId: null });
   assert.deepEqual((await callWorker(worker, 'perception-status', { folder })).readiness, { ready: false, reason: 'off', text: NOT_READY_TEXT.off });
 });
 

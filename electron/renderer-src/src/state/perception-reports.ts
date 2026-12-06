@@ -3,7 +3,7 @@
 // reader the worker and the export use (a pure file, which Vite bundles into the page, as core/context-budget.mts).
 import type { ChatMessage } from '../ipc/bridge';
 // Explicit extensions: the unit tests load this file with Node itself (type stripping).
-import { readReport, type PerceptionReport } from '../../../core/perception-report.mts';
+import { readReport, reportSourceName, type PerceptionReport } from '../../../core/perception-report.mts';
 import { formatDuration } from './turn-status.ts';
 
 export type { PerceptionReport };
@@ -17,7 +17,7 @@ export function reportSummary(report: PerceptionReport): string {
 
 /** The image a report is about: an attachment's name, or a project file's path (`look_at_image`). */
 export function reportName(report: PerceptionReport): string {
-  return report.source.kind === 'file' ? report.source.path : report.source.name;
+  return reportSourceName(report.source);
 }
 
 /** The reports saved with a message: a user message carries a list (one per image), a `look_at_image` result a single report.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   LEVEL_LABELS, LLAMA_CPP_LICENSE, LLAMA_CPP_LICENSE_SHA256, PERCEPTION_CONTEXT_TOKENS, PERCEPTION_HOST_RAM_BYTES,
-  PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionFit, perceptionMemory, perceptionModel, perceptionVariant,
+  PERCEPTION_MODELS, PERCEPTION_RUNTIME, audioModels, perceptionFit, perceptionMemory, perceptionModel, perceptionVariant,
   recommendPerception,
 } from '../core/perception-catalogue.mts';
 import { safeModelFileName } from '../core/hf-catalogue.mts';
@@ -49,6 +49,8 @@ test('names, levels, image tokens and tried marks', () => {
     ['Gemma 4 26B-A4B', 'very-strong', 1120],
     ['Qwen3.6 27B', 'very-strong', 2048],
   ]);
+  assert.deepEqual(audioModels().map((m) => m.id), ['gemma-4-e4b'], 'only Gemma 4 E4B listens');
+  assert.deepEqual(PERCEPTION_MODELS.filter((m) => !m.audio).length, PERCEPTION_MODELS.length - 1);
   assert.deepEqual(PERCEPTION_MODELS.filter((m) => m.tried).map((m) => m.id), ['qwen3.5-4b', 'gemma-4-e4b', 'gemma-4-12b-qat', 'gemma-4-26b-a4b', 'qwen3.6-27b']);
 });
 

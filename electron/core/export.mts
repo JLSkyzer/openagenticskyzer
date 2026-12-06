@@ -1,7 +1,7 @@
 // Conversation export: exporter.py, ported field for field. `renderEntries` is the single
 // source of truth every format (Markdown/HTML/JSON) reads from — exactly what NiceGUI's
 // `state.messages` already was (a flat list with tool name/tag resolved once).
-import { readReport, reportFor, type PerceptionReport } from './perception-report.mts';
+import { readReport, reportFor, reportSourceName, type PerceptionReport } from './perception-report.mts';
 
 interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export interface ExportMessage {
@@ -28,7 +28,7 @@ function reportsOf(message: ExportMessage, kind: RenderedEntry['kind'], toolName
     for (let index = 0; index < images; index++) reports.push(reportFor(message.perception, index));
   } else if (kind === 'tool' && toolName === 'look_at_image') reports.push(readReport(message.perception));
   const rendered = reports.filter(report => report !== null).map(({ source, model, durationMs, status, text }) =>
-    ({ name: source.kind === 'file' ? source.path : source.name, model: model.name, durationMs, status, text }));
+    ({ name: reportSourceName(source), model: model.name, durationMs, status, text }));
   return rendered.length ? rendered : undefined;
 }
 

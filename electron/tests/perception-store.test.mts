@@ -135,14 +135,14 @@ test('remove keeps the entry when a file cannot be deleted', async t => {
 
 test('project choice is keyed like folders.json (two spellings, one entry) and defaults to inherit/null', async t => {
   const { home, project, store } = await fixture(t);
-  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
-  assert.deepEqual(await store.project('relatif'), { mode: 'inherit', modelId: null });
-  assert.deepEqual(await store.setProject(project, { mode: 'on', modelId: 'qwen3.5-4b' }), { mode: 'on', modelId: 'qwen3.5-4b' });
+  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null, audioModelId: null });
+  assert.deepEqual(await store.project('relatif'), { mode: 'inherit', modelId: null, audioModelId: null });
+  assert.deepEqual(await store.setProject(project, { mode: 'on', modelId: 'qwen3.5-4b' }), { mode: 'on', modelId: 'qwen3.5-4b', audioModelId: null });
   const spelled = `${project.replace(/\\/g, '/')}/`;
   const other = process.platform === 'win32' ? spelled.toUpperCase() : spelled;
-  assert.deepEqual(await store.project(other), { mode: 'on', modelId: 'qwen3.5-4b' });
+  assert.deepEqual(await store.project(other), { mode: 'on', modelId: 'qwen3.5-4b', audioModelId: null });
   await store.setProject(other, { mode: 'off', modelId: null });
-  assert.deepEqual(await store.project(project), { mode: 'off', modelId: null });
+  assert.deepEqual(await store.project(project), { mode: 'off', modelId: null, audioModelId: null });
   assert.equal(Object.keys(await readJson(join(home, 'project-perception.json'))).length, 1);
   assert.deepEqual(await readdir(project), [], 'nothing is written in the project');
   await store.setProject(project, { mode: 'inherit', modelId: null });
@@ -154,7 +154,7 @@ test('a project cannot choose from inside its folder; a stored choice that canno
   await mkdir(join(project, '.openagent'));
   await writeFile(join(project, '.openagent', 'project-perception.json'), JSON.stringify({ mode: 'on', modelId: 'qwen3.5-4b' }));
   await writeFile(join(project, '.openagent', 'config.json'), JSON.stringify({ perception_enabled: true, perception_model: 'qwen3.5-4b' }));
-  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
+  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null, audioModelId: null });
   const settings = await new SettingsService(home).effective(project);
   assert.equal(settings.perception_enabled, false);
   assert.equal(settings.perception_model, '');
@@ -163,7 +163,7 @@ test('a project cannot choose from inside its folder; a stored choice that canno
   const file = join(home, 'project-perception.json');
   const [key] = Object.keys(await readJson(file));
   await writeFile(file, JSON.stringify({ [key]: { mode: 'toujours', modelId: 17 } }));
-  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null });
+  assert.deepEqual(await store.project(project), { mode: 'inherit', modelId: null, audioModelId: null });
 });
 
 test('setProject refuses a mode outside inherit/on/off and an unknown model id', async t => {
@@ -229,6 +229,36 @@ test('settings: perception_enabled defaults to false, perception_model refuses a
   assert.equal((await settings.saveGlobal({ perception_model: '' })).perception_model, '');
 });
 
+test('settings: perception_audio_model accepts only a model that listens, and an unknown saved one reads as none', async t => {
+  const { home } = await fixture(t);
+  const settings = new SettingsService(home);
+  assert.equal((await settings.publicGlobal()).perception_audio_model, '');
+  assert.equal((await settings.saveGlobal({ perception_audio_model: 'gemma-4-e4b' })).perception_audio_model, 'gemma-4-e4b');
+  await assert.rejects(settings.saveGlobal({ perception_audio_model: 'qwen3.5-4b' }), /Paramètre invalide : perception_audio_model/);
+  await assert.rejects(settings.saveGlobal({ perception_audio_model: 'inconnu' }), /Paramètre invalide : perception_audio_model/);
+  assert.equal((await settings.saveGlobal({ perception_audio_model: '' })).perception_audio_model, '');
+  await writeFile(join(home, 'config.json'), JSON.stringify({ perception_audio_model: 'qwen3.5-4b', theme: 'light' }));
+  assert.equal((await settings.global()).perception_audio_model, '', 'a model without hearing reads as none');
+  assert.equal((await settings.saveGlobal({ animations: false })).animations, false);
+});
+
+test('a project reads an old choice without audioModelId as null, and stores a listening model only if it listens', async t => {
+  const { home, project, store } = await fixture(t);
+  await store.setProject(project, { mode: 'on', modelId: null });
+  assert.deepEqual(await store.project(project), { mode: 'on', modelId: null, audioModelId: null });
+  const file = join(home, 'project-perception.json');
+  const saved = await readJson(file);
+  const [only] = Object.keys(saved);
+  await writeFile(file, JSON.stringify({ [only]: { mode: 'on', modelId: 'qwen3.5-4b' } }));
+  assert.deepEqual(await store.project(project), { mode: 'on', modelId: 'qwen3.5-4b', audioModelId: null }, 'an entry written before audio');
+  assert.deepEqual(await store.setProject(project, { mode: 'inherit', modelId: null, audioModelId: 'gemma-4-e4b' }),
+    { mode: 'inherit', modelId: null, audioModelId: 'gemma-4-e4b' });
+  assert.equal((await store.project(project)).audioModelId, 'gemma-4-e4b');
+  await assert.rejects(store.setProject(project, { mode: 'on', modelId: null, audioModelId: 'qwen3.5-4b' }), /Modèle de perception inconnu/);
+  await store.setProject(project, { mode: 'inherit', modelId: null, audioModelId: null });
+  assert.deepEqual(await readJson(file), {}, 'back to the default: the entry is removed');
+});
+
 test('settings: a saved perception_model this build does not know reads as none, and every read and save still works', async t => {
   const { home } = await fixture(t);
   // After a downgrade or a catalogue change: an id the catalogue no longer has.
@@ -285,11 +315,11 @@ test('a stored project model this build does not know reads as model-missing, ne
   const [key] = Object.keys(await readJson(file));
   await writeFile(file, JSON.stringify({ [key]: { mode: 'on', modelId: 'modele-retire' } }));
   const choice = await store.project(project);
-  assert.deepEqual(choice, { mode: 'on', modelId: 'modele-retire' });
+  assert.deepEqual(choice, { mode: 'on', modelId: 'modele-retire', audioModelId: null });
   const installed: InstalledPerceptionModel[] = [{ id: 'gemma-4-e4b', dir: join(tmpdir(), 'gemma'), files: [], installedAt: '2026-12-04T00:00:00.000Z' }];
   const readiness = perceptionReadiness({ enabled: true, globalModel: 'gemma-4-e4b', project: choice, runtime: 'installed', installed });
   assert.deepEqual(readiness, { ready: false, reason: 'model-missing' });
   // Not a model id at all: no choice.
   await writeFile(file, JSON.stringify({ [key]: { mode: 'on', modelId: 42 } }));
-  assert.deepEqual(await store.project(project), { mode: 'on', modelId: null });
+  assert.deepEqual(await store.project(project), { mode: 'on', modelId: null, audioModelId: null });
 });

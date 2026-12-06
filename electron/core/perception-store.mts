@@ -14,7 +14,8 @@ import type { RuntimeState } from './perception-runtime.mts';
 
 export interface InstalledPerceptionModel { id: string; dir: string; files: { name: string; size: number }[]; installedAt: string }
 export type ProjectPerceptionMode = 'inherit' | 'on' | 'off';
-export interface ProjectPerception { mode: ProjectPerceptionMode; modelId: string | null }
+/** `audioModelId`: the model that listens, for this project (null: the global one). */
+export interface ProjectPerception { mode: ProjectPerceptionMode; modelId: string | null; audioModelId?: string | null }
 /** 'unreadable': the state perception depends on could not be read (a state file corrupted or inaccessible, the
  * global settings unreadable): whether it is on is not known, and the message's images go unseen. */
 export type NotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing' | 'unreadable';
@@ -147,27 +148,32 @@ export class PerceptionStore {
    * not know (a downgrade, a catalogue change) is kept as it is: readiness then says the model is missing, rather than
    * the project silently using the global model. */
   async project(folder: string): Promise<ProjectPerception> {
-    const none: ProjectPerception = { mode: 'inherit', modelId: null };
+    const none: ProjectPerception = { mode: 'inherit', modelId: null, audioModelId: null };
     if (typeof folder !== 'string' || !isAbsolute(folder)) return none;
     const key = folderKey(await canonicalFolderPath(folder));
     const saved = this.choicesOf(await this.store.read<unknown>(this.projectsFile, {}))[key];
     if (!isObject(saved)) return none;
-    return { mode: isMode(saved.mode) ? saved.mode : 'inherit', modelId: isModelId(saved.modelId) ? saved.modelId : null };
+    return {
+      mode: isMode(saved.mode) ? saved.mode : 'inherit', modelId: isModelId(saved.modelId) ? saved.modelId : null,
+      audioModelId: isModelId(saved.audioModelId) ? saved.audioModelId : null,
+    };
   }
 
   async setProject(folder: string, choice: ProjectPerception): Promise<ProjectPerception> {
     if (typeof folder !== 'string' || !isAbsolute(folder)) throw new Error('Dossier absolu requis');
     if (!isObject(choice) || !isMode(choice.mode)) throw new Error(INVALID_CHOICE);
     const { mode, modelId } = choice;
+    const audioModelId = choice.audioModelId ?? null;
     if (modelId !== null && !isKnownModel(modelId)) throw new Error(UNKNOWN_MODEL);
+    if (audioModelId !== null && perceptionModel(audioModelId)?.audio !== true) throw new Error(UNKNOWN_MODEL);
     const key = folderKey(await canonicalFolderPath(folder));
     await this.store.update<unknown>(this.projectsFile, {}, current => {
       const choices = this.choicesOf(current);
-      if (mode === 'inherit' && modelId === null) delete choices[key];
-      else choices[key] = { mode, modelId };
+      if (mode === 'inherit' && modelId === null && audioModelId === null) delete choices[key];
+      else choices[key] = { mode, modelId, audioModelId };
       return choices;
     }, { backup: false });
-    return { mode, modelId };
+    return { mode, modelId, audioModelId };
   }
 }
 

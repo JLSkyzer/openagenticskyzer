@@ -78,12 +78,14 @@ export interface PerceptionModelInfo {
   model: PerceptionFile; mmproj: PerceptionFile;
   licence: 'Apache 2.0'; licenceUrl: string;
   tried: boolean; imageTokens: number; strengths: string; weaknesses: string;
+  /** Can also listen (sound as input): the model that transcribes a sound or a video's soundtrack. */
+  audio: boolean;
 }
 
-type Entry = Omit<PerceptionModelInfo, 'licence' | 'licenceUrl'>;
+type Entry = Omit<PerceptionModelInfo, 'licence' | 'licenceUrl' | 'audio'> & { audio?: true };
 
 // Every repository below and its base model declared apache-2.0, not gated, on 2026-12-04.
-const entry = (info: Entry): PerceptionModelInfo => ({ ...info, licence: 'Apache 2.0', licenceUrl: `https://huggingface.co/${info.repo}` });
+const entry = (info: Entry): PerceptionModelInfo => ({ ...info, audio: info.audio === true, licence: 'Apache 2.0', licenceUrl: `https://huggingface.co/${info.repo}` });
 
 /** Ordered from the lightest to the strongest. Image tokens of an untried model repeat its tried family: an assumption. */
 export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
@@ -101,7 +103,7 @@ export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
     repo: 'ggml-org/gemma-4-E4B-it-GGUF', revision: '8903cb408c7df39cde2ed15fac397e6d7be92951',
     model: { path: 'gemma-4-E4B-it-Q4_0.gguf', size: 4_590_807_392, sha256: 'a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2' },
     mmproj: { path: 'mmproj-gemma-4-E4B-it-Q8_0.gguf', size: 559_874_848, sha256: '9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34' },
-    tried: true, imageTokens: 1120,
+    tried: true, imageTokens: 1120, audio: true,
     strengths: 'N’a rien inventé aux essais du 2026-12-04. Sait aussi écouter.',
     weaknesses: 'N’a pas vu les défauts d’affichage des essais du 2026-12-04.',
   }),
@@ -140,6 +142,11 @@ export const PERCEPTION_HOST_RAM_BYTES = 1_073_741_824;
 
 export function perceptionModel(id: string): PerceptionModelInfo | null {
   return PERCEPTION_MODELS.find((model) => model.id === id) ?? null;
+}
+
+/** The models that can listen. */
+export function audioModels(): PerceptionModelInfo[] {
+  return PERCEPTION_MODELS.filter((model) => model.audio);
 }
 
 export function perceptionVariant(model: PerceptionModelInfo): ModelVariant {

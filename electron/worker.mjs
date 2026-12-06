@@ -2016,7 +2016,12 @@ async function handle(message) {
       result = await perceptionStatus(payload.folder ?? null);
     }
     if (op === 'perception-project-set') {
-      result = await perceptionWrite(perceptionStore.setProject(payload.folder, { mode: payload.mode, modelId: payload.modelId ?? null }));
+      // `audioModelId` absent: the project's listening model is left as it is (changing the image model must not reset it).
+      result = await perceptionWrite((async () => {
+        const audioModelId = payload.audioModelId !== undefined ? payload.audioModelId
+          : (await perceptionStore.project(payload.folder).catch(() => null))?.audioModelId ?? null;
+        return perceptionStore.setProject(payload.folder, { mode: payload.mode, modelId: payload.modelId ?? null, audioModelId });
+      })());
     }
     if (op === 'estimate-model') result = await estimateModel(payload);
     if (op === 'estimate-cancel') result = { cancelled: estimateJobs.cancel(String(payload.estimateId ?? '')) };

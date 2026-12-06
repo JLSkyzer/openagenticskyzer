@@ -33,6 +33,8 @@ export const globalDefaults = {
   // « Perception » (images read by a second local model): off until the user turns it on. The model is an id of
   // core/perception-catalogue.mts, '' when none is chosen. A project's own choice is core/perception-store.mts.
   perception_enabled: false, perception_model: '',
+  // The model that listens (sound and video soundtracks): '' or the id of a catalogue model that can listen.
+  perception_audio_model: '',
   // « Claude » : who answers. `local` is the active .gguf; `anthropic` is Claude through the user's own API key
   // (core/anthropic-provider.mts; the key itself is never a setting, see core/anthropic-key.cjs). Global only.
   chat_provider: 'local' as 'local' | 'anthropic' | 'cloud',
@@ -68,6 +70,7 @@ const globalRules: Record<string, Rule> = {
   turn_log: choice('full', 'metadata', 'off'),
   perception_enabled: bool,
   perception_model: v => v === '' || (typeof v === 'string' && perceptionModel(v) !== null),
+  perception_audio_model: v => v === '' || (typeof v === 'string' && perceptionModel(v)?.audio === true),
   show_context_bar: bool, session_retention_days: choice(0, 7, 30, 90), animations: bool,
   restore_last_folder: bool, ...permissionRules,
   data_dir: text(1000), hf_token: text(1000),
@@ -147,8 +150,8 @@ export class SettingsService {
     object(saved);
     // A perception model id this build does not know (a downgrade, a catalogue change) reads as none: every read and
     // save of the settings goes on, and readiness says no model is chosen. Writes stay strict (validatePatch).
-    const read = typeof saved.perception_model === 'string' && !globalRules.perception_model(saved.perception_model)
-      ? { ...saved, perception_model: '' } : saved;
+    const unknown = (key: string) => typeof saved[key] === 'string' && !globalRules[key](saved[key]);
+    const read = { ...saved, ...(unknown('perception_model') ? { perception_model: '' } : {}), ...(unknown('perception_audio_model') ? { perception_audio_model: '' } : {}) };
     validateSaved(read, globalRules);
     return { ...globalDefaults, ...read };
   }

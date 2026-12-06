@@ -20,7 +20,7 @@ import type { ChatMessage } from './model-types.mts';
 import { RAM_RESERVE_BYTES } from './model-score.mts';
 import { projectPathGuard } from './path-guard.mts';
 import { perceptionMemory, type PerceptionModelInfo } from './perception-catalogue.mts';
-import { notSeen, reportFor, wireReport, type PerceptionReport, type ReportSource } from './perception-report.mts';
+import { notSeen, reportFor, reportSourceName, wireReport, type PerceptionReport, type ReportSource } from './perception-report.mts';
 import type { PerceptionServer } from './perception-server.mts';
 import { defineTool } from './tool-kit.mts';
 
@@ -545,7 +545,7 @@ export function voirTool(p: { session: () => PerceptionSession; folder: string; 
       looks += 1;
       const zone = typeof args.zone === 'string' && args.zone !== 'entiere' ? args.zone : undefined;
       const report = await session.ask(target.image, question, p.context(), target.source, zone);
-      const name = target.source.kind === 'file' ? target.source.path : target.source.name;
+      const name = reportSourceName(target.source);
       return { content: report.status === 'ok' ? wireReport(report) : notSeen(name, report.text), saved: { perception: report } };
     },
   });

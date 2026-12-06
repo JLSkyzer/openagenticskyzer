@@ -226,6 +226,17 @@ export function listeningReadiness(p: ListeningInputs): ListeningReadiness {
   return { ready: true, model, installed };
 }
 
+/** listeningReadiness of what `read` gathers; an unreadable state is the reason 'unreadable', like perceptionReadinessOf. */
+export async function listeningReadinessOf(read: () => Promise<ListeningInputs>, onError: (error: unknown) => void): Promise<ListeningReadiness> {
+  let inputs: ListeningInputs;
+  try { inputs = await read(); }
+  catch (error) {
+    onError(error);
+    return { ready: false, reason: 'unreadable' };
+  }
+  return listeningReadiness(inputs);
+}
+
 /** Whether a turn may use perception, and with which model: the first thing missing is the one reported. */
 export function perceptionReadiness(p: ReadinessInputs): PerceptionReadiness {
   const mode = p.project?.mode ?? 'inherit';

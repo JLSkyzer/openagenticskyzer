@@ -63,7 +63,10 @@ import { ProjectTrustService } from './core/project-trust.mts';
 import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
 import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
 import { FFMPEG_PROGRAM, PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
-import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, perceptionFilePaths, NOT_READY_TEXT } from './core/perception-store.mts';
+import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, listeningReadinessOf, perceptionFilePaths, NOT_READY_TEXT, LISTENING_NOT_READY_TEXT } from './core/perception-store.mts';
+import { ListeningSession, listenTool } from './core/listening.mts';
+import { reportForMedia } from './core/perception-report.mts';
+import { extractPcm, probeDuration } from './core/audio-extract.mts';
 import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
 import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
 import { killRecordedServer, killRecordedServers, serverRecordFile } from './core/perception-orphans.cjs';
@@ -129,6 +132,10 @@ function checkTestPerception(seam) {
   const script = seam.serverScript;
   if (script != null && (typeof script !== 'string' || !isAbsolute(script) || basename(script) !== 'fake-llama-server.mjs')) {
     throw new Error('Seam de test de perception refusé : serverScript doit être le chemin absolu de fake-llama-server.mjs.');
+  }
+  const ffmpeg = seam.ffmpegScript;
+  if (ffmpeg != null && (typeof ffmpeg !== 'string' || !isAbsolute(ffmpeg) || basename(ffmpeg) !== 'fake-ffmpeg.mjs')) {
+    throw new Error('Seam de test de perception refusé : ffmpegScript doit être le chemin absolu de fake-ffmpeg.mjs.');
   }
   return seam;
 }
@@ -1099,6 +1106,39 @@ async function turnPerception(folder, config) {
   }, error => console.warn(`[perception] état de la perception illisible : ${error instanceof Error ? error.message : error}`));
 }
 
+/** Whether a turn in `folder` may listen (core/perception-store.mts::listeningReadiness): the images' conditions, FFmpeg
+ * installed and a downloaded model that can listen. Unreadable state: the reason 'unreadable', never a silent skip. */
+async function turnListening(folder, config) {
+  return listeningReadinessOf(async () => {
+    if (!config) throw new Error('réglages globaux illisibles');
+    const [runtime, media, installed, project] = await Promise.all([perceptionRuntime.status(), mediaRuntime.status(), perceptionStore.installed(), perceptionStore.project(folder)]);
+    return {
+      enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', globalAudioModel: config.perception_audio_model ?? '',
+      project, runtime: runtime.state, media: media.state, installed,
+    };
+  }, error => console.warn(`[perception] état de l’écoute illisible : ${error instanceof Error ? error.message : error}`));
+}
+
+/** FFmpeg's and ffprobe's programs, as audio-extract.mts runs them: the installed ones, or under the test seam the fake
+ * script run by this Node. null when FFmpeg is not installed. */
+async function mediaPrograms() {
+  const launch = await mediaRuntime.launch();
+  const probe = await mediaRuntime.probePath();
+  if (!launch || !probe) return null;
+  const script = testPerception?.ffmpegScript;
+  return script
+    ? { ffmpeg: { command: process.execPath, prefixArgs: [script] }, ffprobe: { command: process.execPath, prefixArgs: [script] } }
+    : { ffmpeg: { command: launch.command }, ffprobe: { command: probe } };
+}
+
+/** The sounds and videos of a conversation's user messages, newest last: what `listen_to_audio` may name. */
+function conversationMedia(messages, name) {
+  const found = messages.flatMap(message => (message.role === 'user' && Array.isArray(message.attachments)
+    ? message.attachments.filter(file => file.content_type === 'media' && file.name === name).map(file => file.content)
+    : []));
+  return found.at(-1) ?? null;
+}
+
 /** The images of a conversation's user messages, oldest first: what `look_at_image` may name. */
 function conversationImages(messages) {
   return messages.flatMap(message => (message.role === 'user' && Array.isArray(message.attachments)
@@ -1225,6 +1265,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   let loadFigures = null;
   // The turn's perception session (core/perception.mts), when perception is ready for this folder; closed in `finally`.
   let session = null;
+  // The turn's listening session (core/listening.mts): the sound and video of the message, and `listen_to_audio`.
+  let listening = null;
   // The perception servers being started for this turn: the turn ends only once each has settled (a stopped start has
   // killed its process by then).
   const perceptionStarts = new Set();
@@ -1234,8 +1276,16 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   // terminal event (a Stop then finds no process and no server record left) and again in `finally`, whatever ended the
   // turn. Only once the turn's awaited work has ended: no two session calls ever run at once.
   const endPerception = async () => {
-    if (session) await session.close().catch(error => console.warn(`[perception] arrêt du serveur de perception : ${error instanceof Error ? error.message : error}`));
+    for (const open of [session, listening]) {
+      if (open) await open.close().catch(error => console.warn(`[perception] arrêt du serveur de perception : ${error instanceof Error ? error.message : error}`));
+    }
     await Promise.all([...perceptionStarts]);
+  };
+  // The engine given back by whichever of the two sessions holds it: both may not hold it at once (the second would wait
+  // for the first, which only gives it back when the chat model writes).
+  const yieldEngine = async () => {
+    if (session) await session.beforeChatWrites();
+    if (listening) await listening.beforeChatWrites();
   };
   const onLoad = event => {
     if (controller.signal.aborted) return;
@@ -1346,6 +1396,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
             return { vramFree: hardware.vram?.free ?? null, ramFree: hardware.ram.free };
           },
           holdFreedEngine: async signal => {
+            // The listening session may hold the engine: it gives it back first.
+            if (listening) await listening.beforeChatWrites();
             // A cancelled estimate still running natively must end before the engine is freed for another model.
             estimateJobs.cancelAll();
             await untilAborted(estimateJobs.idle(), signal);
@@ -1362,6 +1414,75 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       tools = [...tools.filter(tool => tool.name !== 'look_at_image'), voirTool({
         session: () => session, folder, ignoredPatterns: effective.ignored_patterns,
         attachedImages: () => conversationImages(collected), context: () => contextExcerpt(collected, text),
+      })];
+    }
+    // Listening (core/listening.mts): the sound and video attached to the message are transcribed before the chat model
+    // answers, and `listen_to_audio` lets it ask again. Same ruling R1 as the images: the engine is given back before the
+    // chat model writes, a permission request waits, or the images' session starts.
+    const medias = attachments.filter(file => file.content_type === 'media');
+    const hearing = await untilAborted(turnListening(folder, globalConfig), controller.signal);
+    const heardBefore = media => reportForMedia(previous?.perception, media.content);
+    const regenerated = previous?.role === 'user' && previous.content === text;
+    const keptListening = medias.map(file => (regenerated ? heardBefore(file) : null)).filter(report => report?.status === 'ok');
+    if (!hearing.ready && medias.length && keptListening.length < medias.length) {
+      const reason = hearing.reason;
+      post({ kind: 'perception-unavailable', reason, text: LISTENING_NOT_READY_TEXT[reason] });
+      log({ event: 'perception-unavailable', reason, text: LISTENING_NOT_READY_TEXT[reason] });
+    }
+    if (hearing.ready) {
+      const listeningModel = hearing.model;
+      listening = new ListeningSession({
+        model: listeningModel,
+        signal: controller.signal,
+        deps: {
+          startServer: signal => {
+            const start = (async () => {
+              await untilAborted(Promise.all([...perceptionWrites]), signal);
+              await untilAborted(estimateJobs.idle(), signal);
+              const launch = await perceptionLaunch();
+              if (!launch) throw new Error(NOT_READY_TEXT['no-runtime']);
+              const installed = (await perceptionStore.installed()).find(entry => entry.id === listeningModel.id);
+              if (!installed) throw new Error(LISTENING_NOT_READY_TEXT['audio-model-missing']);
+              const paths = perceptionFilePaths(listeningModel, installed);
+              const server = await PerceptionServer.start({
+                launch, model: paths.model, mmproj: paths.mmproj, imageTokens: listeningModel.imageTokens,
+                recordFile: serverRecordFile(PERCEPTION_SERVERS_DIR), onLog: line => log({ event: 'perception-server', line }),
+              }, signal);
+              if (signal.aborted) { await server.stop(); throw signal.reason; }
+              return server;
+            })();
+            const settled = start.then(() => undefined, () => undefined);
+            perceptionStarts.add(settled);
+            void settled.then(() => perceptionStarts.delete(settled));
+            return start;
+          },
+          extract: async (file, range, signal) => {
+            const programs = await mediaPrograms();
+            if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
+            return extractPcm(file, range, programs.ffmpeg, signal);
+          },
+          duration: async (file, signal) => {
+            const programs = await mediaPrograms();
+            if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
+            return probeDuration(file, programs.ffprobe, signal);
+          },
+          chatLoaded: () => warmModelPath() !== null,
+          hold: async signal => {
+            // The images' session may hold the engine: it gives it back first (never two reservations at once).
+            if (session) await session.beforeChatWrites();
+            estimateJobs.cancelAll();
+            await untilAborted(estimateJobs.idle(), signal);
+            return holdFreedEngine(signal);
+          },
+          phase: (name, extra) => phase(name, extra ?? {}),
+          log: event => log({ event: 'listening', model: listeningModel.id, ...event }),
+          now: () => Date.now(),
+        },
+      });
+      for (const tool of tools) if (tool.name === 'listen_to_audio') console.warn('[perception] outil listen_to_audio de l’extension ignoré : l’écoute intégrée le remplace');
+      tools = [...tools.filter(tool => tool.name !== 'listen_to_audio'), listenTool({
+        session: () => listening, folder, ignoredPatterns: effective.ignored_patterns,
+        attachedMedia: name => conversationMedia(collected, name), context: () => contextExcerpt(collected, text),
       })];
     }
     // The agent can put questions to the user (choices and « Autre »); the page answers through op question-answer. The
@@ -1447,7 +1568,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     const confirm = async (request, signal) => {
       if (sessionAllowed.has(allowKey(folder, request.tool))) return true;
       // The user may take a while: a `voir` of this step must not keep other folders' generations waiting meanwhile.
-      if (session) await session.beforeChatWrites();
+      await yieldEngine();
       return askUser(request, signal);
     };
     const askUser = (request, signal) => new Promise((resolve, reject) => {
@@ -1460,18 +1581,32 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       // `folder`: a page showing another folder says which one waits (Sidebar, state/waiting-permissions.ts).
       post({ kind: 'permission-request', folder, ...shown });
     });
+    let messageReports = [];
     if (session && images.length) {
       // Awaited as it is, never cut short: the session is closed (finally) only once the analysis has ended.
-      const reports = await session.analyzeAll(allImages, perceptionQuestion(text), contextExcerpt(history, text), reusable);
-      collected[collected.length - 1] = { ...collected.at(-1), perception: reports };
-      post({ kind: 'perception', index: collected.length - 1, reports });
+      messageReports = await session.analyzeAll(allImages, perceptionQuestion(text), contextExcerpt(history, text), reusable);
     } else if (kept.length) {
       // No session: the saved reports stay on the message (each by its index), an image without one goes as before.
-      collected[collected.length - 1] = { ...collected.at(-1), perception: kept };
-      post({ kind: 'perception', index: collected.length - 1, reports: kept });
+      messageReports = kept;
     }
-    // The perception server stopped and the engine given back, when the chat model had to make room (Ruling R1).
-    if (session) await session.beforeChatWrites();
+    // The images' session gives the engine back before the listening one takes it (never two reservations at once).
+    if (listening && medias.length) {
+      if (session) await session.beforeChatWrites();
+      for (const file of medias) {
+        const again = regenerated ? heardBefore(file) : null;
+        if (again?.status === 'ok') { messageReports = [...messageReports, again]; continue; }
+        const report = await listening.transcribeFile({ file: file.content, start: 0, context: contextExcerpt(history, text) });
+        messageReports = [...messageReports, report];
+      }
+    } else if (keptListening.length) {
+      messageReports = [...messageReports, ...keptListening];
+    }
+    if (messageReports.length) {
+      collected[collected.length - 1] = { ...collected.at(-1), perception: messageReports };
+      post({ kind: 'perception', index: collected.length - 1, reports: messageReports });
+    }
+    // The perception servers stopped and the engine given back, when the chat model had to make room (Ruling R1).
+    await yieldEngine();
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
     postModelStatus(model, folder, runId, cloud);
     logModelReady(model, contextTokens, clock.timing().loadMs, log, loadFigures);
@@ -1479,10 +1614,10 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // reload of the chat model then shows as « chat-reloading » (the session swapped it out), counts in the turn's
     // loadMs, and once loaded leaves the phase for « reading »: the step's `turn` event came before the reload, and the
     // model now reads the whole conversation again.
-    const chatProvider = !session ? provider : {
+    const chatProvider = !session && !listening ? provider : {
       ...provider,
       complete: async options => {
-        await session.beforeChatWrites();
+        await yieldEngine();
         return provider.complete({
           ...options,
           onLoad: event => {

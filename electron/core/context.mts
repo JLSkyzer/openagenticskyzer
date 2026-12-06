@@ -1,7 +1,36 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, isAbsolute, basename } from 'node:path';
 import { metadataDirectory } from './json-store.mts';
 import { SettingsService } from './settings.mts';
+
+/**
+ * Creates an empty OPENAGENT.md in `dir` when there is none, so that people know the file exists (the global one, in the
+ * data home, and each project's). Never overwrites, never follows an existing entry; a folder that cannot be written to
+ * is simply left as it is. Returns whether a file was created.
+ */
+export async function ensureInstructionFile(dir: string): Promise<boolean> {
+  if (!isAbsolute(dir)) return false;
+  try {
+    await writeFile(join(dir, 'OPENAGENT.md'), '', { flag: 'wx' });
+  } catch {
+    return false;
+  }
+  // In a git repository the new file would make a clean tree look modified (the ● of the sidebar): it is excluded
+  // locally (.git/info/exclude, never versioned). Whoever wants to share it with the team commits it with `git add -f`.
+  try {
+    const git = join(dir, '.git');
+    if ((await lstat(git)).isDirectory()) {
+      const exclude = join(git, 'info', 'exclude');
+      await mkdir(join(git, 'info'), { recursive: true });
+      let current = '';
+      try { current = await readFile(exclude, 'utf8'); } catch { /* none yet */ }
+      if (!current.split(/\r?\n/).some(line => line.trim() === '/OPENAGENT.md')) {
+        await appendFile(exclude, `${current === '' || current.endsWith('\n') ? '' : '\n'}/OPENAGENT.md\n`);
+      }
+    }
+  } catch { /* not a repository, or not writable: the file stays, only the git hint is missing */ }
+  return true;
+}
 
 export async function buildInstructions(options: { folder: string; home: string; base: string }) {
   if (!isAbsolute(options.folder) || !isAbsolute(options.home)) throw new Error('Chemins absolus requis');
@@ -24,8 +53,9 @@ export async function buildInstructions(options: { folder: string; home: string;
   if (globalInstructions) blocks.push(`[INSTRUCTIONS GLOBALES — OPENAGENT.md]\n${globalInstructions.slice(0, 8000)}\n[FIN INSTRUCTIONS GLOBALES]`);
   for (const name of ['OPENAGENT.md', 'CLAUDE.md']) {
     const content = await load(join(folder, name));
-    if (content === undefined) continue;
-    if (content) blocks.push(`[INSTRUCTIONS PROJET — ${name}]\n${content.slice(0, 8000)}\n[FIN INSTRUCTIONS PROJET]`);
+    // An empty file (the OPENAGENT.md created for the user to fill in) must not hide the CLAUDE.md behind it.
+    if (!content) continue;
+    blocks.push(`[INSTRUCTIONS PROJET — ${name}]\n${content.slice(0, 8000)}\n[FIN INSTRUCTIONS PROJET]`);
     break;
   }
   const settings = await new SettingsService(options.home).project(folder);

@@ -24,7 +24,7 @@ import { basePrompt } from './core/system-prompt.mts';
 import { appendCompactionSummary } from './core/memory-tools.mts';
 import { builtInTools } from './core/builtin-tools.mts';
 import { stopAllServers } from './core/shell-tool.mts';
-import { buildInstructions } from './core/context.mts';
+import { buildInstructions, ensureInstructionFile } from './core/context.mts';
 import { compactMessages, planCompaction, SUMMARY_PREFIX } from './core/compact.mts';
 import { PromptLibrary } from './core/prompts.mts';
 import { readProjectMemory } from './core/project-memory.mts';
@@ -157,6 +157,8 @@ const LEGACY_SERVER_RECORD = join(dataHome, 'perception', 'server.json');
   for (const outcome of outcomes.length ? outcomes : ['none']) console.info(`[perception] serveur de perception laissé par un arrêt précédent : ${outcome}`);
 }
 await perceptionRuntime.finishPendingRemoval();
+// The global OPENAGENT.md, empty, in the data home when there is none: read before every project's own.
+await ensureInstructionFile(dataHome);
 await mediaRuntime.finishPendingRemoval();
 /** How a perception server is started: the installed program, or under the test seam the fake server script run by this
  * Node (cwd its folder). null when the expected program is not installed. */
@@ -2094,6 +2096,8 @@ async function handle(message) {
       // An unreadable history fails the opening with its reason (C5): served as empty, an edit counted on that view would
       // cut the real one.
       const history = await readHistory(payload.folder, 'main');
+      // An empty OPENAGENT.md in the project when there is none, so that it is known to exist (never overwritten).
+      await ensureInstructionFile(canonical);
       result = { history: servedMessages(history), folders: list, folder: canonical };
       track(triggerIndexing(canonical), 'indexation');
     }

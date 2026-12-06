@@ -414,6 +414,12 @@ export function getCudaPackStatus(): Promise<CudaPackView> {
 }
 
 // Answered at once with the install's id; its progress and end arrive through onCudaPackEvent.
+/** The fp32 model the graphics card indexes with (core/embeddings-gpu.mts): `installing` is polled through status. */
+export interface IndexGpuView { available: boolean; ready: boolean; installing: boolean; done: number; total: number; error: string | null }
+export const indexGpuStatus = (): Promise<IndexGpuView> => request('index-gpu-status');
+export const indexGpuInstall = (): Promise<IndexGpuView> => request('index-gpu-install');
+export const indexGpuRemove = (): Promise<IndexGpuView> => request('index-gpu-remove');
+
 export function installCudaPack(): Promise<{ installId: string }> {
   return request('cuda-pack-install');
 }

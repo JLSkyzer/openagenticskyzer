@@ -3,6 +3,9 @@ import {
   cancelCudaPackInstall,
   getCudaPackStatus,
   getHardwareInfo,
+  indexGpuInstall,
+  indexGpuRemove,
+  indexGpuStatus,
   installCudaPack,
   onCudaPackEvent,
   onEngineEvent,
@@ -12,6 +15,7 @@ import {
   type CudaPackView,
   type GpuBackendChoice,
   type HardwareInfo,
+  type IndexGpuView,
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { DEFAULT_LOCAL_CONTEXT, type LocalContextSetting } from '../../../../core/context-budget.mts';
@@ -214,6 +218,7 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
               ))}
             </select>
           </Row>
+          <IndexGpuRow draft={draft} />
           {choice.restart && (
             <div data-testid="oa-restart" className="flex flex-col gap-2 border-b border-gray-800 px-4 py-3">
               <span className="text-xs text-yellow-600">{choice.restart.text}</span>
@@ -337,5 +342,45 @@ function ModelsDirGroup({ draft }: { draft: SettingsDraft }) {
         </div>
       </Group>
     </div>
+  );
+}
+
+// « Indexation sur la carte graphique »: DirectML (Windows). Ticking it downloads the fp32 model once (about 90 Mo); the
+// next indexing then runs on the card, and falls back to the processor by itself if the card cannot.
+function IndexGpuRow({ draft }: { draft: SettingsDraft }) {
+  const [view, setView] = useState<IndexGpuView | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => { void indexGpuStatus().then(setView).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!view?.installing) return;
+    const timer = setInterval(() => { void indexGpuStatus().then(setView).catch(() => {}); }, 1000);
+    return () => clearInterval(timer);
+  }, [view?.installing]);
+  const on = draft.get<boolean>('index_gpu', false);
+  const change = async (checked: boolean) => {
+    draft.set('index_gpu', checked);
+    setFailure(null);
+    if (checked && view && !view.ready) {
+      try { setView(await indexGpuInstall()); } catch (error) { setFailure(cleanIpcError(error)); }
+    }
+  };
+  const percent = view && view.total > 0 ? Math.min(100, Math.round((view.done / view.total) * 100)) : 0;
+  const hint = !view ? 'Lecture…'
+    : !view.available ? 'Disponible sous Windows uniquement (DirectML).'
+    : view.installing ? `Téléchargement du modèle : ${percent} %`
+    : view.error || failure ? (view.error ?? failure ?? '')
+    : view.ready ? 'Modèle prêt. Appliqué à la prochaine indexation ; retour automatique au processeur si la carte échoue.'
+    : 'Télécharge un modèle de 90 Mo, une fois. Utilise la carte pendant l’indexation (à laisser décochée si tu joues).';
+  return (
+    <Row label="Indexation sur la carte graphique" hint={hint}>
+      <div className="flex items-center gap-3">
+        <input data-testid="oa-index-gpu" data-setting="index_gpu" type="checkbox" checked={on} disabled={!view?.available} onChange={event => void change(event.target.checked)} />
+        {view?.ready && (
+          <button type="button" className={buttonClass} onClick={() => void indexGpuRemove().then(setView).catch(error => setFailure(cleanIpcError(error)))}>
+            Supprimer le modèle
+          </button>
+        )}
+      </div>
+    </Row>
   );
 }

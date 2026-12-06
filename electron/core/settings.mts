@@ -25,6 +25,9 @@ export const globalDefaults = {
   // « Moteur » (hardware and offload, Task 10): auto | cuda | vulkan | cpu, applied at the next app start
   // (core/llama-runtime.mts decides the backend once per worker; main.cjs reads it before creating the worker).
   gpu_backend: 'auto' as 'auto' | 'cuda' | 'vulkan' | 'cpu',
+  // « Indexation sur la carte graphique » (Matériel, Windows): the code index is embedded by DirectML with the fp32 model
+  // downloaded into <data home>/embeddings-gpu (core/embeddings-gpu.mts). Off by default: the card is also the player's.
+  index_gpu: false,
   // « Journal des tours » (core/turn-log.mts): full (the default, the user's request) | metadata (no contents) | off.
   turn_log: 'full' as TurnLogLevel,
   // « Perception » (images read by a second local model): off until the user turns it on. The model is an id of
@@ -61,6 +64,7 @@ const globalRules: Record<string, Rule> = {
   local_context: choice(16384, 32768, 65536, 131072, 'max'),
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),
+  index_gpu: bool,
   turn_log: choice('full', 'metadata', 'off'),
   perception_enabled: bool,
   perception_model: v => v === '' || (typeof v === 'string' && perceptionModel(v) !== null),

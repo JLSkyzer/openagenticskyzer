@@ -54,6 +54,7 @@ import { initializeProject } from './core/project-analyzer.mts';
 import { McpConfigStore, readProjectMcpConfig, mergeServerConfigs, redactSecrets, expandServerPlaceholders, serverIdentity } from './core/mcp-config.mts';
 import { mcpTools, stopAllMcpServers, McpPool, mcpTargetKey } from './core/mcp-client.mts';
 import { runIndexThread } from './core/index-runner.mts';
+import { GPU_UNSUPPORTED, gpuAvailable, gpuModelReady, gpuModelsDir, installGpuModel, removeGpuModel } from './core/embeddings-gpu.mts';
 import { setModelsDir, DEFAULT_MODELS_DIR, stopEmbeddings, embeddingsIdle } from './core/embeddings.mts';
 import { loadPlugins, projectPythonPluginFiles } from './core/plugin-loader.mts';
 import { ProjectTrustService } from './core/project-trust.mts';
@@ -302,6 +303,7 @@ const HOME_WRITE_OPS = new Set([
   'knowledge-add', 'knowledge-remove',      // knowledge/
   'remove-folder',                    // folders.json: the folder would come back after the restart
   'cuda-pack-install', 'cuda-pack-uninstall', // cuda-pack/ (gigabytes written into the old home)
+  'index-gpu-install', 'index-gpu-remove', // embeddings-gpu/
   'perception-runtime-install', 'perception-runtime-uninstall', // perception/runtime/
   'media-runtime-install', 'media-runtime-uninstall', // perception/media/
   'perception-model-download', 'perception-model-remove', // model-downloads.json, the models folder, perception-models.json
@@ -330,6 +332,13 @@ function postIndexEvent(folder, patch) {
  * progress through the 'index' event. One run at a time per folder — a second trigger while one is
  * already in flight (e.g. re-activating the same folder) is a harmless no-op, not a queued restart. */
 const indexAborts = new Map();
+// The fp32 model download for the graphics card (core/embeddings-gpu.mts), polled by the settings through index-gpu-status.
+let indexGpuJob = null;
+async function indexGpuView() {
+  const ready = await gpuModelReady(dataHome);
+  const job = indexGpuJob;
+  return { available: gpuAvailable(), ready, installing: Boolean(job && !job.finished), done: job?.done ?? 0, total: job?.total ?? 0, error: ready ? null : (job?.error ?? null) };
+}
 async function triggerIndexing(folder) {
   const key = resolve(String(folder));
   if (indexStatus.get(key)?.state === 'indexing') return;
@@ -341,7 +350,8 @@ async function triggerIndexing(folder) {
     // it): an ignored or secret file is never indexed, and the rebuild purges what an older index held of it. An
     // unreadable project config ends in 'error' with nothing written.
     const { ignored_patterns: ignoredPatterns } = await settings.project(folder);
-    await runIndexThread({ folder, home: dataHome, ignoredPatterns, modelsDir: workerData?.modelsDir ?? DEFAULT_MODELS_DIR }, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), abort.signal);
+    const wantsGpu = gpuAvailable() && (await settings.global().catch(() => ({}))).index_gpu === true && await gpuModelReady(dataHome);
+    await runIndexThread({ folder, home: dataHome, ignoredPatterns, modelsDir: workerData?.modelsDir ?? DEFAULT_MODELS_DIR, gpuDir: wantsGpu ? gpuModelsDir(dataHome) : null }, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), abort.signal);
     postIndexEvent(folder, { state: 'ready', current: undefined, total: undefined, message: undefined });
   } catch (error) {
     if (abort.signal.aborted) postIndexEvent(folder, { state: 'idle', current: undefined, total: undefined, message: undefined });
@@ -400,7 +410,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -1884,6 +1894,24 @@ async function handle(message) {
     if (op === 'hardware-info') {
       const extra = { backendChoice: backendChoice(), restartRequired: await restartNeeded() };
       result = await engineWithin(HARDWARE_WAIT_MS) ? { ...await readHardware(), ...extra } : { initializing: true, ...extra };
+    }
+    if (op === 'index-gpu-status') result = await indexGpuView();
+    if (op === 'index-gpu-install') {
+      if (!gpuAvailable()) throw new Error(GPU_UNSUPPORTED);
+      if (!indexGpuJob || indexGpuJob.error || indexGpuJob.finished) {
+        const job = { controller: new AbortController(), done: 0, total: 0, error: null, finished: false };
+        indexGpuJob = job;
+        track(installGpuModel(dataHome, (done, total) => { job.done = done; job.total = total; }, job.controller.signal)
+          .catch(error => { job.error = error instanceof Error ? error.message : 'Erreur interne'; })
+          .finally(() => { job.finished = true; }), 'téléchargement du modèle de la carte graphique');
+      }
+      result = await indexGpuView();
+    }
+    if (op === 'index-gpu-remove') {
+      indexGpuJob?.controller.abort();
+      indexGpuJob = null;
+      await removeGpuModel(dataHome);
+      result = await indexGpuView();
     }
     if (op === 'cuda-pack-status') result = await cudaPackView();
     if (op === 'cuda-pack-install') {

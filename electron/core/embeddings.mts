@@ -20,6 +20,13 @@ let extractorPromise: Promise<any> | null = null;
 let modelsDir = DEFAULT_MODELS_DIR;
 /** ONNX threads per run; undefined = the library's own choice. The indexing thread asks for more (see index-thread.mts). */
 let intraOpThreads: number | undefined;
+/** The graphics card (DirectML, fp32 model in `dir`), asked by the indexing thread. A card that fails to load or to run
+ * one text falls back to the processor with the bundled model: indexing never fails because of the option. */
+let gpuDir: string | null = null;
+export function setEmbeddingGpu(dir: string | null): void {
+  gpuDir = dir;
+  extractorPromise = null;
+}
 export function setEmbeddingThreads(count: number | undefined): void {
   intraOpThreads = count;
   extractorPromise = null;
@@ -57,14 +64,25 @@ function getExtractor(): Promise<any> {
   if (extractorPromise) return extractorPromise;
   const dir = modelsDir;
   const loading = (async () => {
-    if (!(await bundledFilesPresent(dir))) throw new Error(EMBEDDINGS_MISSING);
     if (!transformers) transformers = await import('@huggingface/transformers');
     const { pipeline, env } = transformers;
     env.allowRemoteModels = false;
     env.allowLocalModels = true;
-    env.localModelPath = dir.endsWith(sep) ? dir : dir + sep;
     env.useFSCache = false;
     env.useBrowserCache = false;
+    const useDir = (folder: string) => { env.localModelPath = folder.endsWith(sep) ? folder : folder + sep; };
+    if (gpuDir) {
+      try {
+        useDir(gpuDir);
+        const onCard = await pipeline('feature-extraction', EMBEDDING_MODEL, { device: 'dml', dtype: 'fp32', local_files_only: true });
+        await onCard(['test'], { pooling: 'mean', normalize: true }); // a card that loads but cannot run shows here
+        return onCard;
+      } catch (error) {
+        console.error(`[embeddings] carte graphique indisponible, retour au processeur : ${error instanceof Error ? error.message : error}`);
+      }
+    }
+    if (!(await bundledFilesPresent(dir))) throw new Error(EMBEDDINGS_MISSING);
+    useDir(dir);
     return pipeline('feature-extraction', EMBEDDING_MODEL, { device: 'cpu', dtype: 'q8', local_files_only: true, ...(intraOpThreads ? { session_options: { intraOpNumThreads: intraOpThreads } } : {}) });
   })();
   extractorPromise = loading;

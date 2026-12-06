@@ -4,7 +4,7 @@
 // ONNX run (a native addon: that crashes the process); it stops the loop and lets the run in flight end.
 import { parentPort, workerData } from 'node:worker_threads';
 import { indexFolder } from './semantic-index.mts';
-import { setModelsDir, setEmbeddingThreads, stopEmbeddings, embeddingsIdle } from './embeddings.mts';
+import { setModelsDir, setEmbeddingThreads, setEmbeddingGpu, stopEmbeddings, embeddingsIdle } from './embeddings.mts';
 
 const abort = new AbortController();
 parentPort!.on('message', (message: any) => {
@@ -12,6 +12,7 @@ parentPort!.on('message', (message: any) => {
 });
 setModelsDir(workerData.modelsDir);
 setEmbeddingThreads(workerData.threads);
+setEmbeddingGpu(workerData.gpuDir ?? null);
 try {
   await indexFolder(workerData.folder, workerData.home, (current: number, total: number) => parentPort!.postMessage({ type: 'progress', current, total }), workerData.ignoredPatterns, abort.signal);
   await embeddingsIdle();

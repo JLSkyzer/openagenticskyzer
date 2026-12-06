@@ -63,7 +63,7 @@ import { ProjectTrustService } from './core/project-trust.mts';
 import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
 import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
 import { FFMPEG_PROGRAM, PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
-import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, listeningReadinessOf, perceptionFilePaths, NOT_READY_TEXT, LISTENING_NOT_READY_TEXT } from './core/perception-store.mts';
+import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, listeningReadiness, listeningReadinessOf, perceptionFilePaths, NOT_READY_TEXT, LISTENING_NOT_READY_TEXT } from './core/perception-store.mts';
 import { ListeningSession, listenTool } from './core/listening.mts';
 import { reportForMedia } from './core/perception-report.mts';
 import { extractPcm, probeDuration } from './core/audio-extract.mts';
@@ -2015,8 +2015,16 @@ async function perceptionStatus(folder) {
   // A stored project model this build does not know makes readiness say the model is missing; the page, which can only
   // offer catalogue models and would refuse to save that id again, is given none (its next choice replaces it).
   const projectView = project && !perceptionModel(project.modelId ?? '') ? { ...project, modelId: null } : project;
+  // Hearing: the same conditions plus FFmpeg and a downloaded model that can listen (core/perception-store.mts).
+  const listening = listeningReadiness({
+    enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', globalAudioModel: config.perception_audio_model ?? '',
+    project, runtime: runtime.state, media: media.state, installed,
+  });
   return {
     runtime, media, enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', models,
+    globalAudioModel: config.perception_audio_model ?? '',
+    listening: dataHomeMoved ? { ready: false, text: PERCEPTION_HOME_MOVED }
+      : listening.ready ? { ready: true } : { ready: false, text: LISTENING_NOT_READY_TEXT[listening.reason] },
     recommended: hardware ? recommendPerception(hardware) : null, project: projectView,
     // After a data-home move, everything above was read in the folder left behind: said instead of what it would claim.
     readiness: dataHomeMoved ? { ready: false, reason: 'unreadable', text: PERCEPTION_HOME_MOVED }

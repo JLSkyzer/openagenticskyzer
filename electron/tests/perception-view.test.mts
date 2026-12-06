@@ -3,11 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  audioModelCards, FFMPEG_URL, listeningLine, LISTENING_HONESTY, projectAudioModelOptions,
   FIT_RETRIES, fitNotice, fitReading, inheritHint, isJobEnd, LEVEL_LABELS, modelActionLabel, modelCard, projectModelOptions, readinessLine, RECOMMENDED_BADGE,
   runtimeLine, USED_BADGE, withInstallProgress, withJob,
 } from '../renderer-src/src/components/settings/perception-view.ts';
 import type { DownloadJob, PerceptionModelView, PerceptionRuntimeView, PerceptionStatusView } from '../renderer-src/src/ipc/types.ts';
-import { LEVEL_LABELS as CORE_LEVEL_LABELS, LLAMA_CPP_LICENSE, PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionMemory } from '../core/perception-catalogue.mts';
+import { FFMPEG_RUNTIME, LEVEL_LABELS as CORE_LEVEL_LABELS, LLAMA_CPP_LICENSE, PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionMemory } from '../core/perception-catalogue.mts';
 import { formatBytes } from '../core/units.mts';
 
 const runtime = (patch: Partial<PerceptionRuntimeView> = {}): PerceptionRuntimeView => ({
@@ -145,7 +146,8 @@ test('fitReading: reading while retries remain, unknown once they are spent or t
 });
 
 const status = (patch: Partial<PerceptionStatusView> = {}): PerceptionStatusView => ({
-  runtime: runtime(), enabled: false, globalModel: '', models: PERCEPTION_MODELS.map((_, index) => view(index)),
+  runtime: runtime(), media: runtime({ downloadBytes: FFMPEG_RUNTIME.size, expectedBuild: FFMPEG_RUNTIME.build }), globalAudioModel: '',
+  listening: { ready: false, text: 'aucun modèle d’écoute n’est choisi' }, enabled: false, globalModel: '', models: PERCEPTION_MODELS.map((_, index) => view(index)),
   recommended: null, project: null, readiness: { ready: false, reason: 'off', text: 'la perception est désactivée' }, ...patch,
 });
 
@@ -172,7 +174,57 @@ test('readinessLine, the inherit hint and the project model options', () => {
     { value: 'qwen3.5-4b', label: 'Qwen3.5 4B' },
     { value: 'gemma-4-e4b', label: 'Gemma 4 E4B' },
   ]);
-  const kept = projectModelOptions(status({ models, project: { mode: 'on', modelId: 'qwen3.6-27b' } }));
+  const kept = projectModelOptions(status({ models, project: { mode: 'on', modelId: 'qwen3.6-27b', audioModelId: null } }));
   assert.deepEqual(kept[0], { value: '', label: 'Modèle global' });
   assert.deepEqual(kept.at(-1), { value: 'qwen3.6-27b', label: 'Qwen3.6 27B (pas téléchargé)' });
+});
+
+test('FFmpeg: the same line as the program, with its own size shown before the click and its licence link', () => {
+  const ffmpeg = runtime({ downloadBytes: FFMPEG_RUNTIME.size, expectedBuild: FFMPEG_RUNTIME.build });
+  assert.match(runtimeLine(ffmpeg).text, new RegExp(formatBytes(FFMPEG_RUNTIME.size).replace('.', '\\.')));
+  assert.deepEqual(runtimeLine(ffmpeg).actions, ['install']);
+  assert.deepEqual(runtimeLine({ ...ffmpeg, state: 'installed', installedBuild: FFMPEG_RUNTIME.build }).actions, ['remove']);
+  assert.equal(runtimeLine({ ...ffmpeg, install: { installId: 'm1', receivedBytes: 0, totalBytes: 1 } }).actions[0], 'cancel');
+  assert.equal(FFMPEG_URL, 'https://ffmpeg.org/');
+});
+
+test('listeningLine says what is missing, or that sound and video will be transcribed', () => {
+  assert.deepEqual(listeningLine(status()), { ready: false, text: 'Écoute pas prête : aucun modèle d’écoute n’est choisi.' });
+  assert.equal(listeningLine(status({ listening: { ready: true } })).ready, true);
+  assert.match(listeningLine(status({ listening: { ready: true } })).text, /transcrits/);
+});
+
+test('audioModelCards offers only models that listen, with size before the click and « non téléchargé »', () => {
+  const cards = audioModelCards(status());
+  const expected = PERCEPTION_MODELS.filter(model => model.audio);
+  assert.ok(expected.length > 0);
+  assert.deepEqual(cards.map(card => card.id), expected.map(model => model.id));
+  for (const card of cards) {
+    assert.match(card.sizeLine, /^Taille à télécharger : environ .+ — non téléchargé$/);
+    assert.equal(card.chosen, false);
+    assert.equal(card.note, null);
+  }
+  const id = expected[0]!.id;
+  const models = PERCEPTION_MODELS.map((_, index) => view(index, { installed: PERCEPTION_MODELS[index]!.id === id }));
+  const got = audioModelCards(status({ models, globalAudioModel: id })).find(card => card.id === id)!;
+  assert.equal(got.chosen, true);
+  assert.ok(!got.sizeLine.includes('non téléchargé'));
+  assert.equal(got.note, null);
+  // Chosen but gone: said, since the choice alone does not make listening work.
+  const gone = audioModelCards(status({ globalAudioModel: id })).find(card => card.id === id)!;
+  assert.match(gone.note!, /Choisi, mais pas téléchargé/);
+  assert.match(LISTENING_HONESTY, /transcripteur : il se trompe, surtout sur les noms propres/);
+});
+
+test('projectAudioModelOptions: « Modèle global » first, downloaded listening models, a kept missing one flagged', () => {
+  const audio = PERCEPTION_MODELS.filter(model => model.audio);
+  const id = audio[0]!.id;
+  const models = PERCEPTION_MODELS.map((_, index) => view(index, { installed: PERCEPTION_MODELS[index]!.id === id }));
+  const options = projectAudioModelOptions(status({ models, globalAudioModel: id }));
+  assert.deepEqual(options.map(option => option.value), ['', id]);
+  assert.match(options[0]!.label, /^Modèle global \(/);
+  assert.equal(projectAudioModelOptions(status({ models }))[0]!.label, 'Modèle global');
+  const kept = projectAudioModelOptions(status({ project: { mode: 'on', modelId: null, audioModelId: id } }));
+  assert.deepEqual(kept.at(-1), { value: id, label: `${audio[0]!.name} (pas téléchargé)` });
+  assert.ok(!kept.some(option => !PERCEPTION_MODELS.find(model => model.id === option.value)?.audio && option.value !== ''), 'a model that cannot listen is never offered');
 });

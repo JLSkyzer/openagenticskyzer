@@ -19,7 +19,7 @@ import { Worker } from 'node:worker_threads';
 import { DOWNLOAD_SUSPENDED } from '../core/catalogue-service.mts';
 import { FFMPEG_FOLDER, FFMPEG_RUNTIME, PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionMemory, type RuntimeAsset } from '../core/perception-catalogue.mts';
 import { RUNTIME_BUSY, RUNTIME_URL_REFUSED } from '../core/perception-runtime.mts';
-import { NOT_READY_TEXT } from '../core/perception-store.mts';
+import { LISTENING_NOT_READY_TEXT, NOT_READY_TEXT } from '../core/perception-store.mts';
 import { startFakePackServer } from './support/fake-pack-server.mts';
 import { TEST_PROVIDER_MODULE } from './support/test-model-provider.mts';
 import { callWorker, recordAgentEvents } from './support/worker-events.mts';
@@ -265,6 +265,14 @@ test('perception-project-set then perception-status { folder } shows the choice 
   assert.equal(status.enabled, false, 'the global switch is untouched: the project turns perception on for itself');
   assert.deepEqual(status.readiness, { ready: false, reason: 'no-runtime', text: NOT_READY_TEXT['no-runtime'] });
   assert.equal((await callWorker(worker, 'perception-status', {})).project, null, 'no folder: no project');
+  // Hearing: FFmpeg's own view, the global listening model, and why listening is not ready yet (the program comes first).
+  assert.equal(status.media.state, 'absent');
+  assert.equal(status.globalAudioModel, '');
+  assert.deepEqual(status.listening, { ready: false, text: LISTENING_NOT_READY_TEXT['no-runtime'] });
+  // A project's listening model is kept apart from its image model, and « Modèle global » (null) puts it back.
+  assert.deepEqual(await callWorker(worker, 'perception-project-set', { folder, mode: 'on', modelId: 'gemma-4-e4b', audioModelId: 'gemma-4-e4b' }), { mode: 'on', modelId: 'gemma-4-e4b', audioModelId: 'gemma-4-e4b' });
+  assert.equal((await callWorker(worker, 'perception-status', { folder })).project.audioModelId, 'gemma-4-e4b');
+  assert.deepEqual(await callWorker(worker, 'perception-project-set', { folder, mode: 'on', modelId: 'gemma-4-e4b', audioModelId: null }), { mode: 'on', modelId: 'gemma-4-e4b', audioModelId: null });
 
   const seen = events(worker);
   await callWorker(worker, 'perception-runtime-install');

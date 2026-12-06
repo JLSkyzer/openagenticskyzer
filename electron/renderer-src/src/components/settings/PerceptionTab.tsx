@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  cancelMediaRuntime,
   cancelPerceptionDownload,
   cancelPerceptionRuntime,
   downloadPerceptionModel,
+  installMediaRuntime,
   installPerceptionRuntime,
+  uninstallMediaRuntime,
   onEngineEvent,
   onPerceptionEvent,
   perceptionStatus,
@@ -17,6 +20,7 @@ import {
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import {
+  audioModelCards, FFMPEG_URL, listeningLine, LISTENING_HONESTY, projectAudioModelOptions,
   fitNotice, fitReading, inheritHint, isJobEnd, LEVEL_LABELS, LLAMA_CPP_URL, modelActionLabel, modelCard, projectModelOptions, PROJECT_MODE_OPTIONS,
   readinessLine, RECOMMENDED_BADGE, RUNTIME_ACTION_LABELS, RUNTIME_REMOVE_NOTE, runtimeLine, USED_BADGE, withInstallProgress, withJob,
   type FitReading, type ModelAction, type RuntimeAction,
@@ -50,6 +54,10 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
   const [progress, setProgress] = useState<{ installId: string; received: number; total: number } | null>(null);
   const [engineFailed, setEngineFailed] = useState(false);
   const [fitRetries, setFitRetries] = useState(0);
+  const [mediaProgress, setMediaProgress] = useState<{ installId: string; received: number; total: number } | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const mediaInstallId = useRef<string | null>(null);
 
   // Only the answer of the latest read is applied: one for a folder left since, or older than a later one, is dropped.
   const readSeq = useRef(0);
@@ -118,7 +126,25 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
     void read();
   }, [read]);
 
+  // FFmpeg's install: its own id and progress, events 'media-runtime'. An end of an install this view did not start only
+  // reads the status again.
+  const finishMedia = useCallback((message: string | null) => {
+    mediaInstallId.current = null;
+    setMediaProgress(null);
+    if (message !== null) setMediaError(cleanIpcError(message));
+    void read();
+  }, [read]);
+
   useEffect(() => onPerceptionEvent(event => {
+    if (event.event === 'media-runtime') {
+      if (event.installId !== mediaInstallId.current) {
+        if (event.state !== 'progress') void read();
+        return;
+      }
+      if (event.state === 'progress') setMediaProgress({ installId: event.installId, received: event.receivedBytes, total: event.totalBytes });
+      else finishMedia(event.state === 'error' ? event.message : null);
+      return;
+    }
     if (event.event === 'perception-download') {
       setStatus(current => (current === null ? current : withJob(current, event.job)));
       if (isJobEnd(event.job)) void read();
@@ -133,7 +159,7 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
     }
     if (event.state === 'progress') setProgress({ installId: event.installId, received: event.receivedBytes, total: event.totalBytes });
     else finishInstall(event.state === 'error' ? event.message : null);
-  }), [finishInstall, read]);
+  }), [finishInstall, finishMedia, read]);
 
   /** Runs `work` once at a time per key: a second click while it runs does nothing. */
   const guarded = async (key: string, work: () => Promise<void>) => {
@@ -185,6 +211,57 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
       await read();
     }),
   };
+
+  const mediaActions: Record<RuntimeAction, () => Promise<void>> = {
+    install: () => guarded('media', async () => {
+      setMediaError(null);
+      try {
+        const started = await installMediaRuntime();
+        mediaInstallId.current = started.installId;
+        setMediaProgress(current => current ?? { installId: started.installId, received: 0, total: status?.media.downloadBytes ?? 0 });
+      } catch (error_) {
+        setMediaError(cleanIpcError(error_));
+      }
+    }),
+    update: () => mediaActions.install(),
+    cancel: () => guarded('media', async () => {
+      if (mediaInstallId.current === null) return;
+      try { await cancelMediaRuntime(mediaInstallId.current); } catch (error_) { setMediaError(cleanIpcError(error_)); }
+    }),
+    remove: () => guarded('media', async () => {
+      setMediaError(null);
+      try {
+        const media = await uninstallMediaRuntime();
+        setStatus(current => (current === null ? current : { ...current, media }));
+      } catch (error_) {
+        setMediaError(cleanIpcError(error_));
+      }
+      await read();
+    }),
+  };
+
+  // « Utiliser pour l'écoute »: the global listening model, saved at once like the image model.
+  const useForListening = (modelId: string) => guarded('audio', async () => {
+    setAudioError(null);
+    try {
+      await saveGlobalSettings({ perception_audio_model: modelId });
+    } catch (error_) {
+      setAudioError(cleanIpcError(error_));
+    }
+    await read();
+  });
+
+  const chooseProjectAudio = (audioModelId: string | null) => guarded('project', async () => {
+    const folder = folderRef.current;
+    if (folder === null || status?.project == null) return;
+    setProjectError(null);
+    try {
+      await setProjectPerception(folder, status.project.mode, status.project.modelId, audioModelId);
+    } catch (error_) {
+      if (folderRef.current === folder) setProjectError(cleanIpcError(error_));
+    }
+    await read();
+  });
 
   const setModelError = (id: string, message: string | null) => setModelErrors(current => {
     const next = { ...current };
@@ -253,6 +330,10 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
   const runtimeView = withInstallProgress(status.runtime, progress);
   const runtime = runtimeLine(runtimeView);
   const readiness = readinessLine(status);
+  const mediaView = withInstallProgress(status.media, mediaProgress);
+  const media = runtimeLine(mediaView);
+  const listening = listeningLine(status);
+  const audioCards = audioModelCards(status);
   const levels = [...new Set(status.models.map(model => model.level))];
 
   return (
@@ -357,6 +438,80 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
         </div>
       </div>
 
+      <div data-testid="oa-listening">
+        <Section title="Écoute (sons et vidéos)" badge="GLOBAL" />
+        <p className="mb-2 max-w-3xl text-xs text-gray-400">
+          L’écoute permet à l’app de transcrire un son ou la bande-son d’une vidéo que tu joins, et aussi ta voix avec le
+          bouton micro. Il faut FFmpeg (pour lire les fichiers) et un modèle d’écoute téléchargé. Tout reste sur ta machine.
+        </p>
+        <Group>
+          <div data-testid="oa-media-runtime" data-state={mediaView.install ? 'installing' : mediaView.state} className="flex flex-col gap-2 border-b border-gray-900 px-4 py-3">
+            <span className="text-xs font-semibold text-gray-300">Programme FFmpeg {status.media.expectedBuild}</span>
+            <span data-testid="oa-media-runtime-text" className="text-xs text-gray-400">{media.text}</span>
+            {mediaProgress !== null && (
+              <progress
+                data-testid="oa-media-runtime-progress"
+                max={mediaProgress.total > 0 ? mediaProgress.total : 1}
+                value={mediaProgress.total > 0 ? Math.min(mediaProgress.received, mediaProgress.total) : 0}
+                className="h-1.5 w-full"
+              />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {media.actions.map(action => (
+                <button
+                  key={action}
+                  type="button"
+                  data-testid={`oa-media-runtime-${action}-btn`}
+                  disabled={busy.has('media')}
+                  onClick={() => void mediaActions[action]()}
+                  className={action === 'install' || action === 'update' ? primaryClass : buttonClass}
+                >
+                  {RUNTIME_ACTION_LABELS[action]}
+                </button>
+              ))}
+            </div>
+            {mediaError && <span data-testid="oa-media-runtime-error" className="text-xs text-red-400">{mediaError}</span>}
+            <details data-testid="oa-media-licence" className="text-xs text-gray-500">
+              <summary className="cursor-pointer">Licence de FFmpeg (LGPL)</summary>
+              <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded p-2 font-mono text-gray-400" style={{ background: '#0d0d0d' }}>
+                {status.media.licence}
+              </pre>
+              <a href={FFMPEG_URL} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">{FFMPEG_URL}</a>
+            </details>
+          </div>
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <span className="text-xs font-semibold text-gray-300">Modèle qui écoute</span>
+            {audioCards.length === 0 && <span className="text-xs text-gray-600">Aucun modèle du catalogue ne sait écouter.</span>}
+            {audioCards.map(card => (
+              <div key={card.id} data-testid="oa-listening-model" data-model={card.id} data-chosen={card.chosen} data-installed={card.installed} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-gray-200">{card.name}</span>
+                  <span className="text-xs text-gray-500">{card.sizeLine}</span>
+                  {card.chosen && card.installed && <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold" style={{ background: '#14532d', color: '#86efac' }}>{USED_BADGE}</span>}
+                  {!card.chosen && (
+                    <button
+                      type="button"
+                      data-testid="oa-listening-use-btn"
+                      disabled={busy.has('audio')}
+                      onClick={() => void useForListening(card.id)}
+                      className={buttonClass}
+                    >
+                      Utiliser pour l’écoute
+                    </button>
+                  )}
+                </div>
+                {card.note && <span data-testid="oa-listening-note" className="text-xs text-yellow-600">{card.note}</span>}
+              </div>
+            ))}
+            <span className="text-xs text-gray-600">{LISTENING_HONESTY}</span>
+            {audioError && <span data-testid="oa-listening-error" className="text-xs text-red-400">{audioError}</span>}
+            <span data-testid="oa-listening-readiness" data-ready={listening.ready} className={'text-xs ' + (listening.ready ? 'text-green-500' : 'text-yellow-600')}>
+              {listening.text}
+            </span>
+          </div>
+        </Group>
+      </div>
+
       {activeFolder !== null && status.project !== null && (
         <div data-testid="oa-perception-project">
           <Section title="Ce projet" badge="PROJET" />
@@ -382,6 +537,20 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                   </button>
                 ))}
               </div>
+            </Row>
+            <Row label="Modèle d’écoute de ce projet" hint="Un modèle qui écoute, déjà téléchargé, ou le modèle global.">
+              <select
+                data-testid="oa-perception-project-audio-model"
+                value={status.project.audioModelId ?? ''}
+                disabled={busy.has('project')}
+                onChange={event => void chooseProjectAudio(event.target.value === '' ? null : event.target.value)}
+                className="w-auto min-w-0 max-w-full rounded px-2 py-1 text-xs text-gray-200 outline-none"
+                style={selectStyle}
+              >
+                {projectAudioModelOptions(status).map(option => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
             </Row>
             <Row label="Modèle de ce projet" hint="Un modèle déjà téléchargé, ou le modèle global." last>
               <select

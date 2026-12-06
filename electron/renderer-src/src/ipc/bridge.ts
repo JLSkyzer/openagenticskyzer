@@ -508,8 +508,23 @@ export function removePerceptionModel(modelId: string, folder: string | null = n
   return request('perception-model-remove', { modelId, folder });
 }
 
-export function setProjectPerception(folder: string, mode: ProjectPerceptionMode, modelId: string | null): Promise<ProjectPerceptionView> {
-  return request('perception-project-set', { folder, mode, modelId });
+/** `audioModelId` left out: the project's listening model stays as it is; null: « Modèle global ». */
+export function setProjectPerception(folder: string, mode: ProjectPerceptionMode, modelId: string | null, audioModelId?: string | null): Promise<ProjectPerceptionView> {
+  return request('perception-project-set', { folder, mode, modelId, ...(audioModelId !== undefined ? { audioModelId } : {}) });
+}
+
+// FFmpeg (reads sound and video): installed on a click, like the llama.cpp program. Its progress arrives through
+// onPerceptionEvent with event 'media-runtime'.
+export function installMediaRuntime(): Promise<{ installId: string }> {
+  return request('media-runtime-install');
+}
+
+export function cancelMediaRuntime(installId: string): Promise<{ cancelled: boolean }> {
+  return request('media-runtime-cancel', { installId });
+}
+
+export function uninstallMediaRuntime(): Promise<PerceptionRuntimeView> {
+  return request('media-runtime-uninstall');
 }
 
 export function onPerceptionEvent(listener: (event: PerceptionEvent) => void): () => void {

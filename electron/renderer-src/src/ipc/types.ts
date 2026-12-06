@@ -224,6 +224,8 @@ export interface PerceptionModelView {
   licence: string;
   licenceUrl: string;
   tried: boolean;
+  /** Whether this model can also listen to sound (the « Écoute » choice offers only these). */
+  audio: boolean;
   imageTokens: number;
   strengths: string;
   weaknesses: string;
@@ -236,9 +238,15 @@ export interface PerceptionModelView {
   download: DownloadJob | null;
 }
 export type ProjectPerceptionMode = 'inherit' | 'on' | 'off';
-export interface ProjectPerceptionView { mode: ProjectPerceptionMode; modelId: string | null }
+export interface ProjectPerceptionView { mode: ProjectPerceptionMode; modelId: string | null; audioModelId: string | null }
 export interface PerceptionStatusView {
   runtime: PerceptionRuntimeView;
+  /** FFmpeg (reads sound and video): same shape as the llama.cpp program, its own install. */
+  media: PerceptionRuntimeView;
+  /** The global listening model, perception_audio_model: '' when none is chosen. */
+  globalAudioModel: string;
+  /** Whether sound and video would be listened to for the asked folder; `text` says what is missing. */
+  listening: { ready: true } | { ready: false; text: string };
   /** The global switch, perception_enabled. */
   enabled: boolean;
   /** The global model, perception_model: '' when none is chosen. */
@@ -259,6 +267,7 @@ export type PerceptionRuntimeProgress = { installId: string } & (
 );
 export type PerceptionEvent =
   | ({ event: 'perception-runtime' } & PerceptionRuntimeProgress)
+  | ({ event: 'media-runtime' } & PerceptionRuntimeProgress)
   | { event: 'perception-download'; job: DownloadJob };
 
 // The end of a background offload estimate (worker.mjs, op estimate-model).

@@ -183,6 +183,53 @@ export function inheritHint(enabled: boolean): string {
   return `« Hériter » suit le réglage global : la perception est actuellement ${enabled ? 'activée' : 'désactivée'}.`;
 }
 
+// ── Hearing (sound and video): FFmpeg and the model that listens ──────────────────────────────────────────────────
+
+export const FFMPEG_URL = 'https://ffmpeg.org/';
+
+/** Said under the listening choice: a transcriber, not a hearing person. */
+export const LISTENING_HONESTY = 'Le modèle d’écoute est un transcripteur : il se trompe, surtout sur les noms propres et les mots rares. Relis ce qu’il écrit avant de t’y fier.';
+
+/** Whether sound and video would be listened to for the folder the status was read for. */
+export function listeningLine(status: PerceptionStatusView): { ready: boolean; text: string } {
+  if (status.listening.ready) return { ready: true, text: 'Écoute prête : les sons et les vidéos joints à un message seront transcrits avant la réponse.' };
+  return { ready: false, text: `Écoute pas prête : ${status.listening.text}.` };
+}
+
+/**
+ * The models that can listen, for the global choice: size shown before any click, « non téléchargé » when absent.
+ * The one chosen but not downloaded is flagged: the choice alone does not make listening work.
+ */
+export function audioModelCards(status: PerceptionStatusView): Array<{
+  id: string; name: string; sizeLine: string; installed: boolean; chosen: boolean; note: string | null; download: DownloadJob | null;
+}> {
+  return status.models.filter(model => model.audio).map(model => {
+    const chosen = model.id === status.globalAudioModel;
+    return {
+      id: model.id,
+      name: model.name,
+      sizeLine: `Taille à télécharger : environ ${formatBytes(model.memory.downloadBytes)}${model.installed ? '' : ' — non téléchargé'}`,
+      installed: model.installed,
+      chosen,
+      note: chosen && !model.installed ? 'Choisi, mais pas téléchargé : télécharge-le (carte ci-dessus) pour que l’écoute fonctionne.' : null,
+      download: model.download,
+    };
+  });
+}
+
+/** The project's listening-model choices: « Modèle global » first, then the downloaded models that can listen. */
+export function projectAudioModelOptions(status: PerceptionStatusView): Array<{ value: string; label: string }> {
+  const global = status.models.find(model => model.id === status.globalAudioModel && model.audio);
+  const options = [{ value: '', label: global ? `Modèle global (${global.name})` : 'Modèle global' }];
+  const kept = status.project?.audioModelId ?? null;
+  for (const model of status.models) {
+    if (!model.audio) continue;
+    if (model.installed) options.push({ value: model.id, label: model.name });
+    else if (model.id === kept) options.push({ value: model.id, label: `${model.name} (pas téléchargé)` });
+  }
+  return options;
+}
+
 /** The project's model choices: « Modèle global » (null) first, then the downloaded models; a chosen model no longer
  * downloaded stays listed so the select shows what is stored. */
 export function projectModelOptions(status: PerceptionStatusView): Array<{ value: string; label: string }> {

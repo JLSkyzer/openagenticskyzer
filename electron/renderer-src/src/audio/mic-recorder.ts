@@ -11,11 +11,9 @@ export const MIC_ABSENT = 'Aucun micro n’a été trouvé : branche-en un, puis
 export const MIC_FAILED = 'Le micro n’a pas pu démarrer';
 export const MIC_EMPTY = 'Rien n’a été enregistré.';
 
-/** The worklet's code: it hands every block of samples (Float32) to the page, nothing else. */
-export const WORKLET_SOURCE = `class MicTap extends AudioWorkletProcessor {
-  process(inputs) { const channel = inputs[0] && inputs[0][0]; if (channel && channel.length) this.port.postMessage(channel.slice(0)); return true; }
-}
-registerProcessor('mic-tap', MicTap);`;
+/** The worklet's module, a file of the app (renderer-src/public/mic-tap.worklet.js), relative to the page: the policy refuses
+ * a worklet made from a blob: URL. It registers the processor 'mic-tap'. */
+export const WORKLET_URL = './mic-tap.worklet.js';
 
 export interface AudioNodeLike { connect(next: unknown): unknown; disconnect(): void }
 export interface WorkletNodeLike extends AudioNodeLike { port: { onmessage: ((event: { data: Float32Array }) => void) | null } }
@@ -30,9 +28,6 @@ export interface MicDeps {
   getUserMedia(constraints: { audio: Record<string, unknown> }): Promise<{ getTracks(): Array<{ stop(): void }> }>;
   createContext(): AudioContextLike;
   createWorkletNode(context: AudioContextLike): WorkletNodeLike;
-  /** A URL the worklet module loads from. Revoked by `revoke`. */
-  moduleUrl(source: string): string;
-  revoke(url: string): void;
   setTimer(callback: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
 }
@@ -116,7 +111,6 @@ export async function recordMic(deps: MicDeps, options: { maxSeconds?: number; o
   let context: AudioContextLike | null = null;
   let node: WorkletNodeLike | null = null;
   let source: AudioNodeLike | null = null;
-  let url: string | null = null;
   let timer: unknown = null;
   let ended = false;
   let finish: (wav: Uint8Array | null) => void = () => {};
@@ -127,7 +121,6 @@ export async function recordMic(deps: MicDeps, options: { maxSeconds?: number; o
     if (node) { node.port.onmessage = null; try { node.disconnect(); } catch { /* already disconnected */ } }
     try { source?.disconnect(); } catch { /* already disconnected */ }
     for (const track of stream.getTracks()) track.stop();
-    if (url) { deps.revoke(url); url = null; }
     const closing = context; context = null;
     try { await closing?.close(); } catch { /* closed already */ }
   };
@@ -147,8 +140,7 @@ export async function recordMic(deps: MicDeps, options: { maxSeconds?: number; o
   try {
     context = deps.createContext();
     rate = context.sampleRate;
-    url = deps.moduleUrl(WORKLET_SOURCE);
-    await context.audioWorklet.addModule(url);
+    await context.audioWorklet.addModule(WORKLET_URL);
     source = context.createMediaStreamSource(stream);
     node = deps.createWorkletNode(context);
     const maxSamples = maxSeconds * rate;

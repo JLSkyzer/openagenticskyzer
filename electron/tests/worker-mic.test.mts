@@ -69,6 +69,13 @@ test('the microphone gives its text without FFmpeg, and writes nothing in the da
   const worker = startWorker(t, paths.home, paths.record);
   // The worker's own start-up files (LISEZMOI.txt, model-downloads.json…) exist once it answers: the listing is taken then.
   await callWorker(worker, 'global-settings', {});
+  // Its start-up writes are not all done at its first answer (model-downloads.json comes later): wait until the listing is stable.
+  for (let stable = 0, last = ''; stable < 3;) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const now = JSON.stringify(await listing(paths.home));
+    stable = now === last ? stable + 1 : 0;
+    last = now;
+  }
   const before = { home: await listing(paths.home), folder: await listing(paths.folder) };
   const answer = await callWorker(worker, 'transcribe-mic', { folder: paths.folder, wav: sound(3) });
   assert.deepEqual(answer, { text: 'fake reply' });

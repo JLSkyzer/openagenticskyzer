@@ -4,6 +4,7 @@ import { ModelButton } from './model/ModelButton';
 import { ChatChoiceBar } from './model/ChatChoiceBar';
 import { PromptPicker } from './PromptPicker';
 import { AttachmentChips } from './AttachmentChips';
+import { MicButton } from './MicButton';
 import { useRegisterAction } from '../state/ActionRegistry';
 import { useToast } from '../state/ToastProvider';
 import { ACCEPT_ATTRIBUTE, processUpload } from '../state/upload';
@@ -187,6 +188,16 @@ export function InputBar() {
     el.setSelectionRange(text.length, text.length);
   }, []);
 
+  // The microphone's text is appended to what is typed (after a space when the box does not end on one) and never sent.
+  const appendDictation = useCallback((text: string) => {
+    const el = textRef.current;
+    if (!el) return;
+    const before = el.value;
+    el.value = before === '' || /\s$/.test(before) ? `${before}${text}` : `${before} ${text}`;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+
   // "📋 Bibliothèque de prompts" of the command palette opens the same window as the ✦ button.
   useRegisterAction('open-prompts', () => setPickerOpen(true));
 
@@ -274,6 +285,7 @@ export function InputBar() {
         >
           📎
         </button>
+        <MicButton folder={activeFolder} onText={appendDictation} />
         {/* Disabled from the Stop click until the turn has really ended (stopped, or a done that beat it). */}
         <button
           id="oa-send-btn"

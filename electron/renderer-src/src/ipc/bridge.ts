@@ -327,6 +327,12 @@ export function readSentFile(folder: string, path: string): Promise<{ path: stri
   return request('read-sent-file', { folder, path });
 }
 
+// The microphone's recording (a 16 kHz mono 16-bit WAV, audio/mic-recorder.ts) as text: transcribed in memory, nothing is
+// written. `folder` tells which project's listening model to use.
+export function transcribeMic(folder: string, wav: Uint8Array): Promise<{ text: string }> {
+  return request('transcribe-mic', { folder, wav });
+}
+
 export function listBranches(folder: string): Promise<BranchInfo[]> {
   return request('list-branches', { folder });
 }

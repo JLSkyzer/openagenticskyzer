@@ -1,12 +1,12 @@
 // The microphone recorder (perception audio, task 7): a fake getUserMedia and a fake audio context, no real device.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SECONDS, MIC_ABSENT, MIC_DENIED, MIC_EMPTY, SAMPLE_RATE, levelOf, micErrorMessage, recordMic, resample, toPcm16, wavFrom, type MicDeps, type WorkletNodeLike } from '../renderer-src/src/audio/mic-recorder.ts';
+import { MAX_SECONDS, WORKLET_URL, MIC_ABSENT, MIC_DENIED, MIC_EMPTY, SAMPLE_RATE, levelOf, micErrorMessage, recordMic, resample, toPcm16, wavFrom, type MicDeps, type WorkletNodeLike } from '../renderer-src/src/audio/mic-recorder.ts';
 import { pcmFromWav, wavFromPcm } from '../core/audio-chunks.mts';
 
 /** A fake browser: every track, node and URL it hands out is counted, so a leak shows. */
 function fake(options: { rate?: number; denyWith?: { name: string; message?: string }; failModule?: boolean } = {}) {
-  const state = { stopped: 0, tracks: 0, closed: 0, revoked: [] as string[], urls: [] as string[], timers: new Map<number, () => void>(), disconnected: 0, node: null as WorkletNodeLike | null };
+  const state = { stopped: 0, tracks: 0, closed: 0, loaded: [] as string[], timers: new Map<number, () => void>(), disconnected: 0, node: null as WorkletNodeLike | null };
   let nextTimer = 1;
   const deps: MicDeps = {
     async getUserMedia() {
@@ -16,7 +16,7 @@ function fake(options: { rate?: number; denyWith?: { name: string; message?: str
     },
     createContext: () => ({
       sampleRate: options.rate ?? SAMPLE_RATE,
-      audioWorklet: { addModule: async () => { if (options.failModule) throw new Error('module refusé'); } },
+      audioWorklet: { addModule: async (url: string) => { state.loaded.push(url); if (options.failModule) throw new Error('module refusé'); } },
       destination: {},
       createMediaStreamSource: () => ({ connect: () => ({}), disconnect: () => { state.disconnected += 1; } }),
       close: async () => { state.closed += 1; },
@@ -26,8 +26,6 @@ function fake(options: { rate?: number; denyWith?: { name: string; message?: str
       state.node = node;
       return node;
     },
-    moduleUrl: source => { assert.match(source, /registerProcessor\('mic-tap'/); const url = `blob:fake-${state.urls.length}`; state.urls.push(url); return url; },
-    revoke: url => { state.revoked.push(url); },
     setTimer: callback => { const id = nextTimer++; state.timers.set(id, callback); return id; },
     clearTimer: handle => { state.timers.delete(handle as number); },
   };
@@ -37,7 +35,7 @@ function fake(options: { rate?: number; denyWith?: { name: string; message?: str
 }
 
 const tone = (seconds: number, rate = SAMPLE_RATE, level = 0.5) => Float32Array.from({ length: Math.round(seconds * rate) }, (_, i) => (i % 2 === 0 ? level : -level));
-const released = (state: ReturnType<typeof fake>['state']) => state.stopped === state.tracks && state.closed === 1 && state.revoked.length === state.urls.length && state.timers.size === 0;
+const released = (state: ReturnType<typeof fake>['state']) => state.stopped === state.tracks && state.closed === 1 && state.timers.size === 0;
 
 test('stop gives a WAV the worker reads back: 16 kHz mono 16 bits, the samples as recorded', async () => {
   const { deps, state, feed } = fake();
@@ -46,6 +44,7 @@ test('stop gives a WAV the worker reads back: 16 kHz mono 16 bits, the samples a
   const wav = await recorder.stop();
   const pcm = pcmFromWav(Buffer.from(wav));
   assert.equal(pcm.length, Math.round(1.5 * SAMPLE_RATE) * 2);
+  assert.deepEqual(state.loaded, [WORKLET_URL], 'the worklet is the app\'s own file, never a blob: URL');
   assert.equal(pcm.readInt16LE(0), Math.round(0.5 * 0x7fff));
   assert.equal(pcm.readInt16LE(2), Math.round(-0.5 * 0x8000));
   assert.ok(released(state), JSON.stringify({ ...state, timers: state.timers.size, node: null }));
@@ -98,7 +97,7 @@ test('cancel releases the tracks and gives nothing', async () => {
   feed(tone(1));
   recorder.cancel();
   await new Promise(resolve => setImmediate(resolve));
-  assert.ok(released(state), 'tracks stopped, context closed, URL revoked, timer cleared');
+  assert.ok(released(state), 'tracks stopped, context closed, timer cleared');
   assert.equal(await recorder.limit, null);
   await assert.rejects(recorder.stop(), new RegExp(MIC_EMPTY));
   feed(tone(1)); // a late block after the cancel changes nothing (onmessage is gone): must not throw

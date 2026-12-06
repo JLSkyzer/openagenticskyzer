@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useChat } from '../state/ChatProvider';
 import { lastAssistantIndex } from '../state/editing';
 import { assistantDisplay } from '../state/turn-status';
@@ -27,9 +27,17 @@ export function ChatView() {
     if (el) el.scrollTop = el.scrollHeight;
     atBottom.current = true;
   };
+  // Shown when the user has scrolled up: one click brings the view back to the bottom and resumes following the reply.
+  const [away, setAway] = useState(false);
   const onScroll = () => {
     const el = scrollRef.current;
-    if (el) atBottom.current = isAtBottom(el);
+    if (el) { atBottom.current = isAtBottom(el); setAway(!atBottom.current); }
+  };
+  const jumpToBottom = () => {
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    atBottom.current = true;
+    setAway(false);
   };
 
   // The reply growing, and the status line (a phase that shows it again, Stop during a permission prompt): followed
@@ -70,6 +78,18 @@ export function ChatView() {
         >
           {state.notice}
         </div>
+      )}
+      {hasContent && away && (
+        <button
+          type="button"
+          data-testid="oa-scroll-bottom"
+          onClick={jumpToBottom}
+          title="Revenir en bas de la discussion"
+          aria-label="Revenir en bas de la discussion"
+          className="absolute bottom-3 right-6 z-10 flex h-9 items-center gap-1 rounded-full border border-purple-500 bg-gray-900 px-3 text-xs text-purple-200 shadow-lg hover:bg-gray-800"
+        >
+          ↓ {state.agentRunning ? 'Suivre' : 'Bas'}
+        </button>
       )}
       {!hasContent ? (
         <div style={{ flex: 1, minHeight: 0 }}>

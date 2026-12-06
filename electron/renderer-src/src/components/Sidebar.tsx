@@ -15,6 +15,8 @@ interface SidebarProps {
   // re-fetch it separately: a second async round trip can resolve after a send has
   // already started and wipe it out.
   onActivated(folder: string, history: ChatMessage[]): void;
+  // The active folder was forgotten from the history with its ✕: the parent closes the conversation like Zone Danger does.
+  onActiveClosed?(): void;
   // Bumped by the parent when the history list changed behind the sidebar's back (e.g. a
   // folder removed from the settings' danger zone) so it re-reads it.
   refreshToken?: number;
@@ -30,7 +32,7 @@ function formatDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString();
 }
 
-export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: SidebarProps) {
+export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToken = 0 }: SidebarProps) {
   const [folders, setFolders] = useState<FolderListItem[]>([]);
   const [opening, setOpening] = useState(false);
   // The folder each git status was read for travels with it (shown as data-folder on the widget).
@@ -301,18 +303,18 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
                 </div>
               )}
             </button>
-            {!isActive && (
-              <button
-                type="button"
-                data-testid="oa-folder-forget"
-                aria-label={`Retirer ${entry.name} de l’historique`}
-                title="Retirer de l’historique (les fichiers du dossier ne sont pas touchés)"
-                onClick={() => { removeFolder(entry.path).then(setFolders).catch(openFailed); }}
-                className="absolute right-2 top-2 hidden rounded px-1.5 text-xs text-gray-500 hover:bg-red-950 hover:text-red-300 group-hover:block"
-              >
-                ✕
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="oa-folder-forget"
+              aria-label={`${isActive ? 'Fermer' : 'Retirer'} ${entry.name} de l’historique`}
+              title={isActive ? 'Fermer ce dossier et le retirer de l’historique (les fichiers ne sont pas touchés)' : 'Retirer de l’historique (les fichiers du dossier ne sont pas touchés)'}
+              onClick={() => {
+                removeFolder(entry.path).then(list => { setFolders(list); if (isActive) onActiveClosed?.(); }).catch(openFailed);
+              }}
+              className="absolute right-2 top-2 hidden rounded px-1.5 text-xs text-gray-500 hover:bg-red-950 hover:text-red-300 group-hover:block"
+            >
+              ✕
+            </button>
             </div>
           );
         })}

@@ -71,6 +71,7 @@ export default function App() {
         <Sidebar
           activeFolder={activeFolder}
           refreshToken={sidebarRefresh}
+          onActiveClosed={folderRemoved}
           onActivated={(folder, history) => {
             setActiveFolder(folder);
             setInitialMessages(history);

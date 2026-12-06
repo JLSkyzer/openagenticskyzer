@@ -2,6 +2,7 @@ import { appendFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs
 import { join, isAbsolute, basename } from 'node:path';
 import { metadataDirectory } from './json-store.mts';
 import { SettingsService } from './settings.mts';
+import { FolderAccess } from './folder-access.mts';
 
 /**
  * Creates an empty OPENAGENT.md in `dir` when there is none, so that people know the file exists (the global one, in the
@@ -65,6 +66,11 @@ export async function buildInstructions(options: { folder: string; home: string;
     if (!content) continue;
     blocks.push(`[INSTRUCTIONS PROJET — ${name}]\n${content.slice(0, 8000)}\n[FIN INSTRUCTIONS PROJET]`);
     break;
+  }
+  const extraFolders = await new FolderAccess(options.home).get(folder).catch(() => []);
+  if (extraFolders.length) {
+    const list = extraFolders.map(dir => `- ${dir}`).join('\n');
+    blocks.push(`[DOSSIERS AUTORISÉS EN PLUS DU PROJET]\nL’utilisateur t’a donné accès à ces dossiers (lecture et écriture avec les outils de fichiers, par chemin absolu) :\n${list}\n[FIN DOSSIERS AUTORISÉS]`);
   }
   const settings = await new SettingsService(options.home).project(folder);
   if (settings.custom_prompt.trim()) blocks.push(`[CONTEXTE PERSONNALISÉ]\n${settings.custom_prompt.slice(0, 8000)}\n[FIN CONTEXTE PERSONNALISÉ]`);

@@ -55,6 +55,7 @@ import './tool-contracts.test.mts';
 import './background-process.test.mts';
 import './ask-questions-tool.test.mts';
 import './question-view.test.mts';
+import './folder-access.test.mts';
 import './local-engine.test.mts';
 import './engine-gate.test.mts';
 import './engine-lease.test.mts';

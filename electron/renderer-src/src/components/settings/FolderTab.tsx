@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getChatChoice, getModelStatus, listGguf, projectModelGet, projectModelSet, setChatChoice, type ChatChoice, type GgufEntry } from '../../ipc/bridge';
+import { getFolderAccess, pickDataDir, setFolderAccess, getChatChoice, getModelStatus, listGguf, projectModelGet, projectModelSet, setChatChoice, type ChatChoice, type GgufEntry } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
@@ -70,6 +70,8 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
       <ProjectModelGroup folder={folder} />
 
       <ProjectCloudGroup folder={folder} />
+
+      <ProjectAccessGroup folder={folder} />
 
       <div className="flex items-center gap-3">
         <button
@@ -162,6 +164,51 @@ function ProjectModelGroup({ folder }: { folder: string }) {
       )}
       {status && <span data-testid="oa-project-model-status" className="mt-1 block text-xs text-green-500">{status}</span>}
       {error && <span data-testid="oa-project-model-error" className="mt-1 block text-xs text-red-400">{error}</span>}
+    </div>
+  );
+}
+
+// « Dossiers autorisés en plus »: folders outside the project that the agent may read and write for THIS project (a
+// knowledge base, a shared library). Saved at once in the user's data, never in the project. Writing there still asks.
+function ProjectAccessGroup({ folder }: { folder: string }) {
+  const [folders, setFolders] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getFolderAccess(folder).then(list => { if (alive) setFolders(list); }).catch(reason => { if (alive) setError(cleanIpcError(reason)); });
+    return () => { alive = false; };
+  }, [folder]);
+  const save = async (next: string[]) => {
+    setError(null);
+    try { setFolders(await setFolderAccess(folder, next)); }
+    catch (reason) { setError(cleanIpcError(reason)); }
+  };
+  const add = async () => {
+    const picked = await pickDataDir().catch(() => null);
+    if (picked && folders) await save([...folders, picked]);
+  };
+  return (
+    <div>
+      <Group>
+        <Row
+          label="Dossiers autorisés en plus"
+          hint="Dossiers hors du projet que l’agent peut lire et modifier pour CE projet (une base de connaissances, par exemple). Ses écritures demandent toujours ton accord. Les .env et .git y restent protégés."
+          last
+        >
+          <div data-testid="oa-project-access" className="flex flex-col items-start gap-1">
+            {(folders ?? []).map(dir => (
+              <div key={dir} className="flex items-center gap-2 text-xs text-gray-300">
+                <span className="font-mono">{dir}</span>
+                <button type="button" aria-label="Retirer ce dossier" title="Retirer" onClick={() => void save((folders ?? []).filter(item => item !== dir))} className="text-gray-500 hover:text-red-400">✕</button>
+              </div>
+            ))}
+            <button type="button" disabled={folders === null} onClick={() => void add()} className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-50">
+              + Ajouter un dossier…
+            </button>
+          </div>
+        </Row>
+      </Group>
+      {error && <span className="mt-1 block text-xs text-red-400">{error}</span>}
     </div>
   );
 }

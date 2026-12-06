@@ -24,7 +24,7 @@ export interface ProjectPathGuard {
  * gives the real one. It returns the path on disk, so a caller works with — and shows — the real names. Key material
  * (isSensitiveFile) is NOT checked here: list_dir and the searches still name it, each content tool refuses it itself.
  */
-export function projectPathGuard(root: string, ignoredPatterns: string): ProjectPathGuard {
+export function projectPathGuard(root: string, ignoredPatterns: string, extraRoots: readonly string[] = []): ProjectPathGuard {
   const blocked = protectedPathMatcher(ignoredPatterns);
   const typedPath = (value: string) => resolve(root, value.replace(/[\\/]/g, sep));
   const outside = (rel: string, allowRoot: boolean) =>
@@ -39,10 +39,20 @@ export function projectPathGuard(root: string, ignoredPatterns: string): Project
       missing.unshift(basename(cursor));
     }
   };
-  const safePath = async (value: string, allowRoot = false) => {
+  const extras = extraRoots.map(extra => ({ extra, guard: undefined as ProjectPathGuard | undefined }));
+  const safePath = async (value: string, allowRoot = false): Promise<string> => {
     if (!value || value.includes('\0')) throw new Error('Chemin invalide');
     const file = typedPath(value);
     const rel = relative(root, file);
+    // A folder the user granted to this project: the same checks with that folder as the root (its own .env and .git stay
+    // protected, no link on the way, nothing above it). The project's ignored patterns do not apply there.
+    if (outside(rel, true)) {
+      for (const entry of extras) {
+        const inside = relative(entry.extra, file);
+        if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside) || inside.includes(':')) continue;
+        return (entry.guard ??= projectPathGuard(entry.extra, '')).safePath(value, allowRoot);
+      }
+    }
     if (outside(rel, allowRoot)) throw new Error('Chemin hors projet ou racine protégée');
     if (blocked(rel)) throw new Error('Fichier ignoré ou protégé');
     let cursor = root;

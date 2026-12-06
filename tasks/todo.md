@@ -3902,3 +3902,10 @@ Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-0
 - Indexation : plafonds (60 morceaux par fichier, 8 000 entrées), sauvegarde toutes les 30 s et à l'arrêt, thread dédié (moitié des cœurs), option « Indexation sur la carte graphique » (DirectML, Réglages › Matériel).
 **RESTE** : lot audio (tâches 3 à 9), lot vidéo, P-010 puis P-011, build complet « au cas où » (seul le renderer est construit ; jamais `release-win.cjs` sans `--dry-run`), pack CUDA (décision), aide « comment créer une clé API » dans Réglages (à vérifier), quatre tests de fenêtre qui visent d'anciens boutons du catalogue dans le chat.
 **Décision de l'utilisateur (2026-12-06) : pas de version Mac ni Linux, Windows seulement.**
+
+### Bilan du lot audio, tâches 3 à 9 (2026-12-07)
+**FAIT, commité et poussé** : découpage aux silences et WAV (3) ; catalogue, réglages, source de rapport (4) ; session d'écoute (5) ; outil `listen_to_audio`, pièces jointes son/vidéo, rapport automatique avant la réponse (6) ; micro 🎙️ avec permissions limitées au micro, op `transcribe-mic`, choix du périphérique dans Réglages › Perception (7) ; Réglages › Perception : FFmpeg, modèle d'écoute global et par projet (8) ; suite complète puis corrections (9).
+**Essai réel** (Gemma 4 E4B, vidéo de 371 s, 19 tranches, ~32 s) : trois défauts corrigés (prompt recopié, répétitions, message « sans audio »). **Micro : validé par l'utilisateur** (« marche parfaitement »).
+**Corrigé après essai de l'utilisateur** : l'installation de FFmpeg échouait (« altéré ou incomplet ») car la limite de 225 fichiers comptait aussi les dossiers de l'archive (239 entrées) ; correction commitée, **clic « Installer » non revérifié dans l'app**.
+**Non vérifié** : le clic « Installer FFmpeg » après correction ; aucun test de fenêtre pour MicButton ni la carte FFmpeg ; un fichier tronqué n'est pas signalé comme incomplet ; la tranche `[04:15]` de la vidéo reste mal transcrite (modèle) ; suite complète non relancée après les dernières corrections.
+**Reste** : lot vidéo (extraction d'images), P-010 puis P-011, build « au cas où », pack CUDA (décision), quatre tests de fenêtre.

@@ -23,6 +23,7 @@ import { offeredTools, runAgent, TOOL_NAME_PATTERN } from './core/agent.mts';
 import { basePrompt } from './core/system-prompt.mts';
 import { appendCompactionSummary } from './core/memory-tools.mts';
 import { builtInTools } from './core/builtin-tools.mts';
+import { readSentFile, sentFileTools } from './core/sent-files.mts';
 import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
 import { askQuestionsTool } from './core/ask-questions-tool.mts';
 import { FolderAccess } from './core/folder-access.mts';
@@ -410,7 +411,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -653,7 +654,7 @@ async function nonPluginTools(folder, effective, projectTrust) {
   for (const error of mcpErrors) console.error(`[mcp] ${error}`);
   const builtIn = await builtInTools(folder, dataHome, effective.ignored_patterns);
   // Beside the built-in set (pinned by tool-contracts): the tools that run a long program and read its output.
-  const background = await backgroundShellTools(folder);
+  const background = [...await backgroundShellTools(folder), ...sentFileTools(folder, dataHome, effective.ignored_patterns)];
   return [...builtIn, ...background, ...mcpToolsBeside(mcpDiscovered, [...builtIn, ...background])];
 }
 
@@ -2312,6 +2313,11 @@ async function handle(message) {
     if (op === 'read-project-memory') result = await readProjectMemory(payload.folder);
     if (op === 'export-conversation') result = await exportConversation(payload.folder, payload.branchId || 'main', payload.format);
     if (op === 'list-branches') result = await conversations.list(payload.folder);
+    if (op === 'read-sent-file') {
+      // The same refusals as send_file / read_file (core/sent-files.mts), judged against the project's own settings.
+      const effective = await settings.effective(payload.folder, { approvedRelaxations: (await trust.evaluate(payload.folder)).approvedRelaxations });
+      result = await readSentFile(payload.folder, dataHome, effective.ignored_patterns, payload.path);
+    }
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {
       refuseUnreadHistory(payload.folder);

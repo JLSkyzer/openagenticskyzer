@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { sentFilesFor } from '../state/sent-files';
+import { SentFiles } from './SentFiles';
 import { useChat } from '../state/ChatProvider';
 import { lastAssistantIndex } from '../state/editing';
 import { assistantDisplay } from '../state/turn-status';
@@ -143,17 +145,20 @@ export function ChatView() {
               const display = assistantDisplay(message);
               if (display === 'none') return null;
               if (display === 'timing') return message.timing ? <ReplyTiming key={index} timing={message.timing} alone /> : null;
+              const sent = sentFilesFor(state.messages, index);
               return (
-                <AssistantBubble
-                  key={index}
-                  content={message.content}
-                  reasoning={typeof message.reasoning === 'string' ? message.reasoning : ''}
-                  reasoningMs={message.reasoningMs}
-                  reasoningChosen={state.reasoningChoices[index]}
-                  onReasoningChoose={open => chooseReasoning(index, open)}
-                  timing={message.timing}
-                  onRegenerate={index === lastAssistant && !state.agentRunning && !state.compacting ? () => void regenerate() : undefined}
-                />
+                <Fragment key={index}>
+                  <AssistantBubble
+                    content={message.content}
+                    reasoning={typeof message.reasoning === 'string' ? message.reasoning : ''}
+                    reasoningMs={message.reasoningMs}
+                    reasoningChosen={state.reasoningChoices[index]}
+                    onReasoningChoose={open => chooseReasoning(index, open)}
+                    timing={message.timing}
+                    onRegenerate={index === lastAssistant && !state.agentRunning && !state.compacting ? () => void regenerate() : undefined}
+                  />
+                  {activeFolder && <SentFiles folder={activeFolder} files={sent} />}
+                </Fragment>
               );
             }
             if (message.role === 'tool') {

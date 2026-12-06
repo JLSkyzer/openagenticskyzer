@@ -24,6 +24,9 @@ export interface ChatMessage {
   // A tool result's tool name and category (agent.mts), saved so a reopened conversation shows the same card. Never
   // sent: request-context.mts sends a tool result as role, tool_call_id and content only.
   name?: string; category?: string;
+  // The file a `send_file` result attached to the reply (core/sent-files.mts::SentFile): shown under the final answer,
+  // never sent to a model.
+  sent?: unknown;
   // A reply's reasoning (core/reasoning-split.mts), how long it took, and the turn's figures: saved for the screen,
   // never sent to a model (request-context.mts keeps them out of every request).
   reasoning?: string; reasoningMs?: number; timing?: TurnTiming;

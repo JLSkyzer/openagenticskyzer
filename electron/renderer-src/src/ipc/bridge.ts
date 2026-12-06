@@ -321,6 +321,12 @@ export function getMessages(folder: string, branchId = 'main'): Promise<ChatMess
   return request('messages', { folder, branchId });
 }
 
+// A file the model attached to its reply (send_file): read from the project with the same refusals as read_file, as a
+// data URI the page shows or plays (core/sent-files.mts).
+export function readSentFile(folder: string, path: string): Promise<{ path: string; name: string; kind: 'image' | 'video' | 'audio' | 'file'; mime: string; size: number; dataUrl: string }> {
+  return request('read-sent-file', { folder, path });
+}
+
 export function listBranches(folder: string): Promise<BranchInfo[]> {
   return request('list-branches', { folder });
 }

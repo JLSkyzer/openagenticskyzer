@@ -6,7 +6,7 @@ import { createLoopWatch, LOOP_REFUSED } from './loop-watch.mts';
 
 /** A tool result with details kept beside its text: `content` is what the model reads, `saved.perception` goes on
  * the saved `tool` message (core/perception-report.mts) and is never sent. */
-export interface ToolOutput { content: string; saved?: { perception: unknown } }
+export interface ToolOutput { content: string; saved?: { perception?: unknown; sent?: unknown } }
 export interface AgentTool {
   name: string; description: string; parameters: Record<string, unknown>;
   category: 'read' | 'write' | 'shell' | 'network' | 'extension';
@@ -165,6 +165,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
       const tool = registry.get(call.function.name);
       let output: string;
       let perception: unknown;
+      let sent: unknown;
       let warning: string | undefined;
       try {
         // A call cut by the output limit has incomplete arguments: never executed, whatever the permissions.
@@ -192,7 +193,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         // A ToolOutput, or the result text itself; anything else a plugin or MCP tool returns becomes text or a tool
         // error (audit A6: an undefined failed the whole turn).
         if (typeof returned === 'object' && returned !== null && typeof (returned as ToolOutput).content === 'string') {
-          output = (returned as ToolOutput).content; perception = (returned as ToolOutput).saved?.perception;
+          output = (returned as ToolOutput).content; perception = (returned as ToolOutput).saved?.perception; sent = (returned as ToolOutput).saved?.sent;
         } else output = resultText(returned);
       } catch (e: any) {
         signal.throwIfAborted();
@@ -204,7 +205,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
       // An unknown tool gets no category, never a guessed one. Of what a tool saves beside its text, only `perception`
       // is kept. requestPlan never sends any of these fields.
       const result: ChatMessage = { role: 'tool', tool_call_id: call.id, name: call.function.name, ...(tool ? { category: tool.category } : {}), content: output,
-        ...(perception === undefined ? {} : { perception }) };
+        ...(perception === undefined ? {} : { perception }), ...(sent === undefined ? {} : { sent }) };
       messages.push(result); emit?.({ type: 'message', message: result });
     }
   }

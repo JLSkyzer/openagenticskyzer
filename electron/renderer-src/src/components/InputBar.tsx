@@ -301,7 +301,11 @@ export function InputBar() {
           ))}
         </div>
       )}
-      <AttachmentChips attachments={attachments} onRemove={index => setAttachments(current => current.filter((_, i) => i !== index))} />
+      <AttachmentChips
+        attachments={attachments}
+        onRemove={index => setAttachments(current => current.filter((_, i) => i !== index))}
+        onReplace={(index, attachment) => setAttachments(current => current.map((item, i) => (i === index ? attachment : item)))}
+      />
       {readingFiles > 0 && (
         <span data-testid="oa-attach-reading" role="status" className="text-[11px] text-yellow-500">
           ⏳ Lecture {readingFiles > 1 ? `de ${readingFiles} fichiers joints` : 'du fichier joint'} en cours… L’envoi attend qu’elle soit finie.

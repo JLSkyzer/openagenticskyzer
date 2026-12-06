@@ -1,12 +1,27 @@
+import { useState } from 'react';
 import { attachmentIcon } from '../state/upload';
+import { ImageEditor } from './ImageEditor';
 import type { Attachment } from '../ipc/bridge';
 
 // input_bar.py::_attachments_display: what is about to be sent, above the hint line. An image is a 72×72 thumbnail
 // with a round ✕; anything else is a 90×72 card with an icon by extension and the (truncated) name.
-export function AttachmentChips({ attachments, onRemove }: { attachments: readonly Attachment[]; onRemove(index: number): void }) {
+export function AttachmentChips({ attachments, onRemove, onReplace }: { attachments: readonly Attachment[]; onRemove(index: number): void; onReplace?(index: number, attachment: Attachment): void }) {
+  const [editing, setEditing] = useState<number | null>(null);
   if (attachments.length === 0) return null;
+  const edited = editing === null ? undefined : attachments[editing];
   return (
     <div data-testid="oa-attachments" className="flex flex-wrap gap-2 px-1 pb-1">
+      {edited && editing !== null && onReplace && (
+        <ImageEditor
+          src={edited.content}
+          name={edited.name}
+          onClose={() => setEditing(null)}
+          onApply={dataUrl => {
+            onReplace(editing, { ...edited, name: edited.name.replace(/\.[^.]+$/, '') + '.png', content: dataUrl });
+            setEditing(null);
+          }}
+        />
+      )}
       {attachments.map((attachment, index) => {
         const remove = (
           <button
@@ -30,7 +45,14 @@ export function AttachmentChips({ attachments, onRemove }: { attachments: readon
               className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-lg"
               style={{ border: '1px solid #3a3a3a' }}
             >
-              <img src={attachment.content} alt={attachment.name} title={attachment.name} className="block h-[72px] w-[72px] object-cover" />
+              <img
+                data-testid="oa-attachment-image"
+                src={attachment.content}
+                alt={attachment.name}
+                title={onReplace ? `${attachment.name} — cliquer pour agrandir et annoter` : attachment.name}
+                onClick={onReplace ? () => setEditing(index) : undefined}
+                className={`block h-[72px] w-[72px] object-cover${onReplace ? ' cursor-pointer' : ''}`}
+              />
               {remove}
             </div>
           );

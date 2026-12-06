@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { Markdown } from '../markdown/Markdown';
+import { ImageLightbox } from './ImageLightbox';
 import type { Attachment, TurnTiming } from '../ipc/bridge';
 import { attachmentIcon } from '../state/upload';
 import { timingLine } from '../state/turn-status';
@@ -15,8 +17,10 @@ import { ReasoningBlock } from './ReasoningBlock';
 export function UserBubble({ content, attachments, reports, onFork, onEdit }: { content: string; attachments?: readonly Attachment[]; reports?: readonly PerceptionReport[]; onFork?: () => void; onEdit?: () => void }) {
   const images = attachments?.filter(attachment => attachment.content_type === 'image') ?? [];
   const files = attachments?.filter(attachment => attachment.content_type !== 'image') ?? [];
+  const [zoomed, setZoomed] = useState<Attachment | null>(null);
   return (
     <div className="group flex flex-col items-end gap-1 px-4 py-1">
+      {zoomed && <ImageLightbox src={zoomed.content} name={zoomed.name} onClose={() => setZoomed(null)} />}
       {/* chat.py: the images sent with a message are shown above it (220×160 at most). Other files are named —
           the original showed nothing for them, so a reloaded conversation gave no hint of what the model had read. */}
       {images.length > 0 && (
@@ -27,8 +31,9 @@ export function UserBubble({ content, attachments, reports, onFork, onEdit }: { 
               data-testid="oa-message-image"
               src={image.content}
               alt={image.name}
-              title={image.name}
-              className="block rounded-lg object-cover"
+              title={`${image.name} — cliquer pour agrandir`}
+              onClick={() => setZoomed(image)}
+              className="block cursor-zoom-in rounded-lg object-cover"
               style={{ maxWidth: 220, maxHeight: 160 }}
             />
           ))}

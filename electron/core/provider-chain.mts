@@ -5,7 +5,8 @@
 import type { CompletionOptions, ModelProvider } from './model-types.mts';
 import { QuotaExhaustedError } from './openai-compatible-provider.mts';
 
-export interface ChainEntry { id: string; name: string; provider: ModelProvider }
+/** windowHint: the entry's context size when it is known without calling it (a local model must not be loaded just to size a request). */
+export interface ChainEntry { id: string; name: string; provider: ModelProvider; windowHint?: number }
 
 export function providerChain(entries: readonly ChainEntry[], onFallback?: (from: ChainEntry, to: ChainEntry) => void): ModelProvider {
   if (!entries.length) throw new Error('Aucun modèle disponible dans l’ordre choisi.');
@@ -14,7 +15,7 @@ export function providerChain(entries: readonly ChainEntry[], onFallback?: (from
       const caps = entries.map(e => e.provider.outputCap()).filter((c): c is number => typeof c === 'number');
       return caps.length ? Math.min(...caps) : undefined;
     },
-    contextWindow: async options => Math.min(...(await Promise.all(entries.map(e => e.provider.contextWindow(options))))),
+    contextWindow: async options => Math.min(...(await Promise.all(entries.map(e => e.windowHint ?? e.provider.contextWindow(options))))),
     async complete(options: CompletionOptions) {
       let streamed = false;
       const wrapped: CompletionOptions = {

@@ -882,9 +882,27 @@ async function turnProvider(payload) {
         entries.push({ id, name: `${CLOUD_PROVIDERS[id].name} ${modelId}`, provider: cloudProvider({ provider: id, apiKey: keys[id], model: modelId }) });
       }
     }
+    // The chosen local model closes the chain (unless switched off): read like a local send, never loaded to size a request.
+    let local = null;
+    if (global.cloud_local_fallback !== false) {
+      try {
+        const model = await activeModel(settings, ggufLibrary, payload.folder);
+        if (model) {
+          const request = await contextRequestOf(settings);
+          const generation = { thoughtTokens: global.max_thought_tokens ?? null };
+          const contextSize = await plannedContextSize(model.path, request).catch(() => null);
+          local = { model, contextSize, engine: contextSize === null ? null : { path: model.path, contextSize }, provider: localProvider(model.path, request, generation) };
+        }
+      } catch { local = null; }
+    }
+    if (local) {
+      entries.push({ id: 'local', name: 'modèle local', provider: local.provider, ...(local.contextSize === null ? {} : { windowHint: local.contextSize }) });
+      estimateJobs.cancelAll();
+    }
     if (!entries.length) throw new Error(NO_CLOUD_KEY);
+    if (entries.length === 1 && local) return { provider: local.provider, model: local.model, engine: local.engine };
     const provider = providerChain(entries, (from, to) => parentPort.postMessage({ type: 'event', event: 'cloud-fallback', from: from.name, to: to.name, folder: payload.folder ?? null }));
-    return { provider, model: null, engine: null, cloud: { id: 'cloud', name: entries.map(e => e.name).join(' › '), missing: false, contextWindow: 128_000, loaded: false } };
+    return { provider, model: local?.model ?? null, engine: local?.engine ?? null, cloud: { id: 'cloud', name: entries.map(e => e.name).join(' › '), missing: false, contextWindow: local?.contextSize ?? 128_000, loaded: false } };
   }
   // The project's model (else the global one) is read here, at the send: a turn keeps the model it started with.
   const model = await activeModel(settings, ggufLibrary, payload.folder);

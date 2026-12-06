@@ -41,3 +41,12 @@ test('an abort is not a reason to switch, and the caps are the smallest of the c
   assert.equal(chain.outputCap(), 2000);
   assert.equal(await chain.contextWindow(), 20000);
 });
+
+test('a window hint sizes the chain without calling the entry (a local model is never loaded just to size a request)', async () => {
+  let called = false;
+  const local: ChainEntry = { id: 'local', name: 'local', windowHint: 8192, provider: { outputCap: () => undefined, contextWindow: async () => { called = true; return 1; }, complete: ok('local') } as any };
+  const chain = providerChain([entry('a', ok('a'), 5000), local]);
+  assert.equal(await chain.contextWindow(), 8192);
+  assert.equal(called, false);
+  assert.equal(chain.outputCap(), 5000);
+});

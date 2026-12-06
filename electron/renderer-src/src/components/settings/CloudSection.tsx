@@ -69,7 +69,7 @@ export function CloudSection({ draft }: { draft: SettingsDraft }) {
     <div>
       <Section title="Modèles en ligne (OpenRouter, Google AI Studio)" badge="GLOBAL" />
       <Group>
-        <Row label="Ordre d’essai" hint="Choisis « Modèles en ligne » dans « Qui répond » (Claude, ci-dessus). Quand un fournisseur refuse faute de quota gratuit, le message passe au suivant. Le modèle local choisi viendra en dernier (bientôt) ; tes messages partent chez le fournisseur en ligne en cours.">
+        <Row label="Ordre d’essai" hint="Choisis « Modèles en ligne » dans « Qui répond » (Claude, ci-dessus). Quand un fournisseur refuse faute de quota gratuit, le message passe au suivant. Le modèle local choisi vient en dernier (case ci-dessous) ; tes messages partent chez le fournisseur en ligne en cours.">
           <ol className="flex flex-col gap-1">
             {shown.map((id, index) => (
               <li key={id} className="flex items-center gap-1 text-xs text-gray-300">
@@ -79,6 +79,9 @@ export function CloudSection({ draft }: { draft: SettingsDraft }) {
               </li>
             ))}
           </ol>
+        </Row>
+        <Row label="Modèle local en dernier recours" hint="Quand tous les fournisseurs en ligne sont à court de quota, le modèle local choisi répond. Les requêtes sont alors dimensionnées pour son contexte (plus court), même quand un fournisseur en ligne répond.">
+          <input type="checkbox" data-setting="cloud_local_fallback" checked={draft.get<boolean>('cloud_local_fallback', true)} onChange={e => draft.set('cloud_local_fallback', e.target.checked)} />
         </Row>
         <KeyRow provider="google" model={draft.get<string>('google_model', 'gemini-2.5-flash')} draft={draft} />
         <KeyRow provider="openrouter" model={draft.get<string>('openrouter_model', 'openrouter/free')} draft={draft} last />

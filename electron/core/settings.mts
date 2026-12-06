@@ -38,6 +38,9 @@ export const globalDefaults = {
   // is spent passes the turn to the next (core/provider-chain.mts). Models are ids typed by the user; keys are never settings.
   cloud_order: ['anthropic', 'google', 'openrouter'] as string[],
   openrouter_model: 'openrouter/free', google_model: 'gemini-2.5-flash',
+  // The chosen local model closes the order: it answers when every online provider is out of quota. Requests are then
+  // sized for its context, so that the hand-over always fits.
+  cloud_local_fallback: true,
 };
 export const projectDefaults = {
   agent_mode: 'inherit', ignored_patterns: 'node_modules/, .env, dist/',
@@ -69,7 +72,7 @@ const globalRules: Record<string, Rule> = {
   onboarding_done: bool,
   active_local_model: text(200),
   chat_provider: choice('local', 'anthropic', 'cloud'),
-  cloud_order: v => validOrder(v),
+  cloud_order: v => validOrder(v), cloud_local_fallback: bool,
   openrouter_model: v => typeof v === 'string' && /^[A-Za-z0-9._:\/-]{1,200}$/.test(v),
   google_model: v => typeof v === 'string' && /^[A-Za-z0-9._:\/-]{1,200}$/.test(v),
   anthropic_model: v => typeof v === 'string' && /^claude-[a-z0-9.-]{1,80}$/.test(v),

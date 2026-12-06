@@ -34,6 +34,7 @@ import { TurnClock } from './core/turn-clock.mts';
 import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_MODEL, LOCAL_MODEL_MISSING, OTHER_PROJECT_MODEL_RUNNING } from './core/active-model.mts';
 import { closeDanglingCalls } from './core/request-context.mts';
 import { anthropicProvider, listAnthropicModels, NO_ANTHROPIC_KEY } from './core/anthropic-provider.mts';
+import { ChatChoices, chatChoiceFor, validChoice } from './core/chat-choices.mts';
 import { buildHtml, buildJson, buildMarkdown, exportFilename, renderEntries } from './core/export.mts';
 import { cleanupOldFolders } from './core/cleanup.mts';
 import { ensureDataFolders, writeReadme } from './core/data-folders.mts';
@@ -177,6 +178,7 @@ const conversations = new Conversations();
 const folders = new FoldersService(dataHome);
 const ggufLibrary = new GgufLibrary(dataHome);
 const projectModels = new ProjectModels(dataHome);
+const chatChoices = new ChatChoices(dataHome);
 const promptLibrary = new PromptLibrary(dataHome);
 const mcpConfig = new McpConfigStore(dataHome);
 // The worker's one estimate cache and job queue (hardware and offload): handed explicitly to whatever reads them.
@@ -278,6 +280,7 @@ const HOME_WRITE_OPS = new Set([
   'save-project-settings',            // the project's config is in the project, its approval in trusted-projects.json
   'gguf-add', 'gguf-remove',          // the model library
   'project-model-set',                // project-models.json
+  'chat-choice-set',                  // chat-choices.json
   'trust-project',                    // trusted-projects.json
   'mcp-add', 'mcp-add-remote', 'mcp-remove', // the global MCP servers
   'knowledge-add', 'knowledge-remove',      // knowledge/
@@ -372,7 +375,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -843,12 +846,12 @@ const anthropicEndpoint = () => (testSeam && process.env.OPENAGENT_ANTHROPIC_END
  * active. The engine itself is loaded on the first request (windowFor), not here.
  */
 async function turnProvider(payload) {
-  // « Claude » chosen in the settings: no local model is read or loaded. The key came from main (anthropic-key.cjs).
-  const chosen = await settings.global();
-  if (chosen.chat_provider === 'anthropic') {
+  // Claude chosen for this project (else in the settings): no local model is read or loaded. The key came from main.
+  const chosen = await chatChoiceFor(settings, chatChoices, payload.folder);
+  if (chosen.provider === 'anthropic') {
     if (!payload.anthropicKey) throw new Error(NO_ANTHROPIC_KEY);
-    const provider = anthropicProvider({ apiKey: payload.anthropicKey, model: chosen.anthropic_model, effort: chosen.anthropic_effort, ...anthropicEndpoint() });
-    return { provider, model: null, engine: null, cloud: claudeStatus(chosen.anthropic_model) };
+    const provider = anthropicProvider({ apiKey: payload.anthropicKey, model: chosen.model, effort: chosen.effort, ...anthropicEndpoint() });
+    return { provider, model: null, engine: null, cloud: claudeStatus(chosen.model) };
   }
   // The project's model (else the global one) is read here, at the send: a turn keeps the model it started with.
   const model = await activeModel(settings, ggufLibrary, payload.folder);
@@ -1717,12 +1720,14 @@ async function handle(message) {
       const modelId = payload.modelId || null;
       if (modelId !== null && !(await ggufLibrary.list()).some(entry => entry.id === modelId)) throw new Error(LOCAL_MODEL_MISSING);
       await projectModels.set(payload.folder, modelId);
+      // Picking a local model for a project means this project answers locally.
+      if (modelId) await chatChoices.set(payload.folder, { provider: 'local' });
       result = await projectModels.get(payload.folder);
     }
     // With a folder, the model a send there would run on (its project's model, else the default one).
     if (op === 'model-status') {
-      const chosen = await settings.global();
-      result = chosen.chat_provider === 'anthropic' ? claudeStatus(chosen.anthropic_model)
+      const chosen = await chatChoiceFor(settings, chatChoices, payload?.folder ?? null);
+      result = chosen.provider === 'anthropic' ? claudeStatus(chosen.model)
         : { ...await modelStatus(settings, ggufLibrary, estimateCache, payload?.folder ?? null), ...(replacement ? { replacing: true } : {}) };
     }
     // payload.refresh is accepted and ignored for now: every call re-reads free memory. While the engine is still
@@ -2051,7 +2056,19 @@ async function handle(message) {
     if (op === 'project-settings') result = await settings.project(payload.folder);
     // Replies go through publicGlobal(): the HuggingFace token is written to disk but must
     // never travel back to the renderer (only hf_token_configured does).
-    if (op === 'save-global-settings') { await settings.saveGlobal(payload.patch); result = await settings.publicGlobal(); }
+    // Who answers in `folder` (without one: the global choice).
+    if (op === 'chat-choice-get') result = await chatChoiceFor(settings, chatChoices, payload.folder);
+    if (op === 'chat-choice-set') {
+      const choice = validChoice(payload.choice);
+      if (payload.folder) await chatChoices.set(payload.folder, choice);
+      else await settings.saveGlobal({ chat_provider: choice.provider, ...(choice.provider === 'anthropic' ? { anthropic_model: choice.model, anthropic_effort: choice.effort } : {}) });
+      result = await chatChoiceFor(settings, chatChoices, payload.folder);
+    }
+    if (op === 'save-global-settings') {
+      // Picking a default local model (without saying who answers) means the local model answers.
+      const patch = payload.patch?.active_local_model && payload.patch.chat_provider === undefined ? { ...payload.patch, chat_provider: 'local' } : payload.patch;
+      await settings.saveGlobal(patch); result = await settings.publicGlobal();
+    }
     if (op === 'save-project-settings') {
       result = await settings.saveProject(payload.folder, payload.patch);
       await approveSavedFields(payload.folder, payload.patch);

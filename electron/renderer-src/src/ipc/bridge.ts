@@ -206,6 +206,17 @@ export function listAnthropicModels(): Promise<{ id: string; name: string }[]> {
   return request('anthropic-models');
 }
 
+// Who answers in a folder (without one: the global choice). Kept by the worker in the user's data.
+export type ChatChoice = { provider: 'local' } | { provider: 'anthropic'; model: string; effort: string };
+
+export function getChatChoice(folder: string | null): Promise<ChatChoice> {
+  return request('chat-choice-get', { folder });
+}
+
+export function setChatChoice(folder: string | null, choice: ChatChoice): Promise<ChatChoice> {
+  return announcing(request<ChatChoice>('chat-choice-set', { folder, choice }));
+}
+
 export function pickDataDir(): Promise<string | null> {
   return request('pick-data-dir');
 }

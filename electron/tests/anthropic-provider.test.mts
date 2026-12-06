@@ -131,6 +131,38 @@ test('a real worker with « Claude » chosen answers a send through the API, wit
   assert.doesNotMatch(JSON.stringify(events), /cle-de-test/);
 });
 
+test('each project keeps who answers it, with Claude’s model and effort; the others follow the global choice', { timeout: 120_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'oa-choice-'));
+  removeAtEnd(t, root);
+  const [home, first, second] = ['home', 'un', 'deux'].map(name => join(root, name));
+  await Promise.all([home, first, second].map(dir => mkdir(dir)));
+  const api = await fakeApi([{ type: 'text', text: 'Salut.' }], 'end_turn');
+  t.after(() => api.close());
+  const worker = terminateAtEnd(t, new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), {
+    env: { ...process.env, OPENAGENT_HOME: home, OPENAGENT_ANTHROPIC_ENDPOINT: api.url },
+    workerData: { testProviderModule: TEST_PROVIDER_MODULE },
+  }));
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5', effort: 'high' };
+  assert.deepEqual(await callWorker(worker, 'chat-choice-set', { folder: first, choice: sonnet }), sonnet);
+  assert.deepEqual(await callWorker(worker, 'chat-choice-get', { folder: second }), { provider: 'local' });
+  assert.equal((await callWorker(worker, 'model-status', { folder: first }) as any).name, 'Claude sonnet-5-5');
+  const rec = recordAgentEvents(worker);
+  const { runId } = await callWorker(worker, 'send', { folder: first, branchId: 'main', text: 'x', anthropicKey: 'k' }) as any;
+  assert.equal((await rec.until(runId, { timeoutMs: 60_000 })).at(-1)?.kind, 'done');
+  rec.stop();
+  assert.equal(api.seen[0].body.model, 'claude-sonnet-5-5');
+  assert.deepEqual(api.seen[0].body.output_config, { effort: 'high' });
+  // Claude by default, one project kept local: nothing of it leaves.
+  await callWorker(worker, 'chat-choice-set', { folder: null, choice: sonnet });
+  await callWorker(worker, 'chat-choice-set', { folder: second, choice: { provider: 'local' } });
+  await assert.rejects(callWorker(worker, 'send', { folder: second, branchId: 'main', text: 'x', anthropicKey: 'k' }), /modèle/i);
+  assert.equal(api.seen.length, 1);
+  await assert.rejects(callWorker(worker, 'chat-choice-set', { folder: first, choice: { provider: 'ailleurs' } }), /Choix de modèle invalide/);
+  await writeFile(join(home, 'chat-choices.json'), '[]');
+  await assert.rejects(callWorker(worker, 'send', { folder: second, branchId: 'main', text: 'x', anthropicKey: 'k' }), /illisible/);
+  assert.equal(await readFile(join(home, 'chat-choices.json'), 'utf8'), '[]');
+});
+
 test('the key is stored encrypted, added only to the ops that call Claude, and the page cannot supply one', async () => {
   const home = await mkdtemp(join(tmpdir(), 'oa-key-'));
   const safe = { isEncryptionAvailable: () => true, encryptString: (v: string) => Buffer.from(v).reverse(), decryptString: (b: Buffer) => Buffer.from(b).reverse().toString() };

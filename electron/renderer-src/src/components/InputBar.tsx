@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { useChat } from '../state/ChatProvider';
 import { ModelButton } from './model/ModelButton';
+import { ChatChoiceBar } from './model/ChatChoiceBar';
 import { PromptPicker } from './PromptPicker';
 import { AttachmentChips } from './AttachmentChips';
 import { useRegisterAction } from '../state/ActionRegistry';
@@ -264,9 +265,12 @@ export function InputBar() {
           ⏳ Lecture {readingFiles > 1 ? `de ${readingFiles} fichiers joints` : 'du fichier joint'} en cours… L’envoi attend qu’elle soit finie.
         </span>
       )}
-      <span className="text-[11px]" style={{ color: 'var(--text-muted, #6b7280)' }}>
-        Entrée → envoyer · Shift+Entrée → nouvelle ligne · Ctrl+K → commandes
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px]" style={{ color: 'var(--text-muted, #6b7280)' }}>
+          Entrée → envoyer · Shift+Entrée → nouvelle ligne · Ctrl+K → commandes
+        </span>
+        <ChatChoiceBar activeFolder={activeFolder} />
+      </div>
       {pickerOpen && <PromptPicker activeFolder={activeFolder} onApply={applyPrompt} onClose={closePicker} />}
     </div>
   );

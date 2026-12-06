@@ -3834,3 +3834,25 @@ Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localB
 **Choix faits sans l'utilisateur** (et coût d'une erreur). Un `project-models.json` valide mais qui n'est pas un objet est désormais « illisible » au lieu d'être écrasé (quelques lignes). Dernier correctif (renommage réessayé) validé par son test et la suite, sans relecture séparée.
 
 **Limites.** Voir `tasks/plus-tard.txt`, point 4.
+
+## Après tout ce qui était prévu — idées des notes de préparation (ajouté le 2026-12-06)
+
+**Quand.** Seulement après le programme déjà prévu : suite de la perception (audio puis vidéo), audit des outils, décision sur le pack CUDA, restes des lots du week-end et de l'ajout de Claude, points de `tasks/plus-tard.txt`.
+
+**Source.** Notes d'une sous-session (P-001 à P-012, 2026-12-04 et 05) dans `tasks/preparation/`, locales et hors du dépôt (public). Statut « brouillon » ; les décisions « retenue / écartée » qu'elles rapportent sont celles de l'utilisateur. Leurs constats datent d'avant les lots du week-end et n'ont pas été revérifiés : **recouper chaque idée avec le code avant de la planifier** (certaines peuvent être déjà faites). La règle « aucun fournisseur externe » citée par P-011 et P-012 a depuis une exception demandée le 2026-12-06 : Claude avec la clé API de l'utilisateur.
+
+Chaque ligne est un lot à concevoir (conception, plan, validation), dans cet ordre proposé. Les numéros sont ceux des idées.
+
+- [ ] A. Petites corrections peu coûteuses : 2 (libérer le modèle même si l'arrêt échoue), 42 (clés de réglages obsolètes), 41 (date de la dernière purge, vérifier qu'elle tourne), 33 (rotation des journaux), 29 (note périmée). — P-002, P-005, P-010
+- [ ] B. Robustesse : 3, 9 (relance du moteur, « prêt » après une génération de test), 16, 10, 25 (gardes et processus), 17 (replis silencieux), 39, 38 (sauvegardes de configuration, journal des mises à jour), 40 (classement des données). — P-004, P-010
+- [ ] C. Sécurité, avant d'ouvrir l'agent à de nouveaux outils : 1, 11, 13, 14, 15, 23, 27. Détail dans la note locale P-003.
+- [ ] D. Moteur LLM : 4 (décharger à l'inactivité), 5 et 24 (contrôle de l'en-tête GGUF), 6 (cache du prompt système), 7 et 28 (mémoire GPU mesurée ou nommée « estimée »), 8 (fichiers avec SHA-256 seulement). — P-002
+- [ ] E. Suivi, tests, architecture : 18 (reprise après crash, application packagée), 26 (rapport de tests : réussi, échoué, ignoré, non lancé), 20, 29, 21 (découper le worker). — P-005, P-006
+- [ ] F. Mémoire et contexte partagé : 48 (`OPENAGENT.md` global + projet), 51 (import en lecture seule des conversations Claude Code), 53 (mémoire commune dans les deux sens), 47 (conflits repérés par empreinte, jamais « le plus récent gagne »), 32 (mémoire qui survit au déplacement d'un projet), 55 (copie avant purge, règle de purge à vérifier d'abord). — P-010, P-011
+- [ ] G. Compatibilité avec les extensions de Claude : 45 (skills `SKILL.md`), 46 (synchronisation sélective au lancement), 56 (onglet « Synchronisation », un interrupteur par catégorie), 49 et 50 (hooks importés désactivés, serveurs MCP confirmés un par un ; avec le lot C). — P-011
+- [ ] H. Fonctionnalités : 36 et 37 (compétences et leur journal), 35 (crochets d'événements, après C), 43 (annulation des modifications de fichiers, plafonnée), 34 (tableau de performance local), 44 (cache des statuts MCP). — P-010
+- [ ] I. Moteurs d'inférence (modèles locaux toujours en `.gguf`) : 59 (banc intégré, prompt et génération séparés), puis 57 (évaluer ik_llama.cpp sur mesure), puis 58 (page de choix du moteur). — P-012
+
+**Écartées par l'utilisateur** : 12 (taille maximale par fichier), 19 (signature de l'installeur ; à revoir avant toute diffusion publique), 30, 31, 52, 54, 60. **L'idée 22** (vision) est le projet 3, déjà suivi plus haut.
+
+**Questions à trancher le moment venu** : `~/.openagent` reste-t-il le dossier de données actif ? Commencer le contexte partagé par la mémoire commune ou par l'import des conversations ? Skills lus depuis `~/.claude` ou copiés ?

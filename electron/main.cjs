@@ -64,7 +64,39 @@ function chooseLoadTarget({ isPackaged, devFlag }) {
   return { mode: 'file', target: path.join(__dirname, 'renderer-dist', 'index.html') };
 }
 
+/**
+ * Permissions of a session. By default Electron grants every request (camera, location, notifications…): here only the
+ * microphone — audio alone, never the camera — is granted, and only to the app's own page (`appOrigin`: the built page's
+ * folder URL, or the dev server's origin). Anything else, and any other page, is refused.
+ */
+function installPermissionHandlers(sess, appOrigin) {
+  const home = new URL(appOrigin);
+  const fromApp = url => {
+    try {
+      const asked = new URL(url);
+      // The built page is a local file (its origin is opaque): any file: page is the app's, as navigation is blocked.
+      return home.protocol === 'file:' ? asked.protocol === 'file:' : asked.origin === home.origin;
+    } catch { return false; }
+  };
+  const audioOnly = types => Array.isArray(types) && types.length === 1 && types[0] === 'audio';
+  sess.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    callback(permission === 'media' && audioOnly(details && details.mediaTypes) && fromApp(details && details.requestingUrl));
+  });
+  sess.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) => {
+    if (permission !== 'media') return false;
+    const type = details && details.mediaType;
+    return type === 'audio' && fromApp(requestingOrigin);
+  });
+}
+
+function appOriginFor(isPackaged, devFlag) {
+  const target = chooseLoadTarget({ isPackaged, devFlag });
+  if (target.mode === 'url') return target.target;
+  return require('node:url').pathToFileURL(path.dirname(target.target)).href;
+}
+
 function installCsp() {
+  installPermissionHandlers(session.defaultSession, appOriginFor(app.isPackaged, process.env.OPENAGENT_RENDERER_DEV));
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     // An artifact document keeps the policy its own protocol handler set: overwriting it with the app's would
     // silently kill the inline script of an HTML preview (and is the one place a looser rule is intended).
@@ -705,4 +737,4 @@ if (launchedAsEntry()) {
   }
 }
 
-module.exports = { restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, afterWorkerDeath, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };
+module.exports = { installPermissionHandlers, restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, afterWorkerDeath, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };

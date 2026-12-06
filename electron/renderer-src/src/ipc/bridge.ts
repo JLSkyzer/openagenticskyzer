@@ -584,3 +584,8 @@ export type {
 export function cloudKey(provider: 'openrouter' | 'google', action: 'status' | 'set' | 'clear', key?: string): Promise<{ configured: boolean }> {
   return request(`cloud-key-${action}`, key === undefined ? { provider } : { provider, key });
 }
+
+// A provider's free quota was spent: the turn went on with the next one of the order.
+export function onCloudFallback(listener: (event: { from: string; to: string }) => void): () => void {
+  return window.openagent.onCloudFallbackEvent(event => listener({ from: event.from, to: event.to }));
+}

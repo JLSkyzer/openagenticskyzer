@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { anthropicKey, getChatChoice, listAnthropicModels, onSettingsChanged, setChatChoice, type ChatChoice } from '../../ipc/bridge';
+import { anthropicKey, getChatChoice, listAnthropicModels, onCloudFallback, onSettingsChanged, setChatChoice, type ChatChoice } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { useToast } from '../../state/ToastProvider';
 
@@ -19,6 +19,7 @@ export function ChatChoiceBar({ activeFolder }: { activeFolder: string | null })
   const [models, setModels] = useState(FALLBACK);
   const [version, setVersion] = useState(0);
   useEffect(() => onSettingsChanged(() => setVersion(v => v + 1)), []);
+  useEffect(() => onCloudFallback(event => notify(`Quota gratuit épuisé chez ${event.from} : la réponse continue avec ${event.to}.`, 'positive')), [notify]);
 
   useEffect(() => {
     let alive = true;

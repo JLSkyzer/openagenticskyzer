@@ -52,6 +52,14 @@ contextBridge.exposeInMainWorld('openagent', {
     ipcRenderer.on('backend-message', listener);
     return () => ipcRenderer.removeListener('backend-message', listener);
   },
+  // A cloud provider's free quota was spent and the turn went on with the next one (core/provider-chain.mts).
+  onCloudFallbackEvent: (callback) => {
+    const listener = (_event, message) => {
+      if (message?.type === 'event' && message.event === 'cloud-fallback') callback(message);
+    };
+    ipcRenderer.on('backend-message', listener);
+    return () => ipcRenderer.removeListener('backend-message', listener);
+  },
   // A catalogue model download's progress and end (worker.mjs, op catalogue-install).
   onCatalogueDownloadEvent: (callback) => {
     const listener = (_event, message) => {

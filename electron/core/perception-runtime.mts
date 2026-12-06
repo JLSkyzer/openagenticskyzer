@@ -11,14 +11,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, rename, rm, unlink, writeFile, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { checkTestBaseUrl, freeBytes, renameWithRetry } from './cuda-pack.mts';
-import { LLAMA_CPP_LICENSE, PERCEPTION_RUNTIME, type RuntimeAsset } from './perception-catalogue.mts';
+import { FFMPEG_FOLDER, FFMPEG_LICENSE_NOTICE, FFMPEG_RUNTIME, LLAMA_CPP_LICENSE, PERCEPTION_RUNTIME, type RuntimeAsset } from './perception-catalogue.mts';
 import { formatBytes } from './units.mts';
 import { extractZip, ZIP_CORRUPT } from './zip-reader.mts';
 
 export type RuntimeState = 'absent' | 'installed' | 'outdated';
 export interface RuntimeStatus { state: RuntimeState; installedBuild: string | null; expectedBuild: string; downloadBytes: number; licence: string }
+/** The two programs this class installs: where it lives on disk, which file starts it, which licence text goes beside it. */
+export interface ProgramSpec { dir: string; exe: string; licenseFile: string; licenseText: string; asset: RuntimeAsset }
+export const LLAMA_PROGRAM: ProgramSpec = { dir: 'runtime', exe: 'llama-server.exe', licenseFile: 'LICENSE-llama.cpp.txt', licenseText: LLAMA_CPP_LICENSE, asset: PERCEPTION_RUNTIME };
+export const FFMPEG_PROGRAM: ProgramSpec = { dir: 'media', exe: FFMPEG_FOLDER + '/bin/ffmpeg.exe', licenseFile: 'LICENSE-ffmpeg.txt', licenseText: FFMPEG_LICENSE_NOTICE, asset: FFMPEG_RUNTIME };
 export interface ServerLaunch { command: string; args: string[]; cwd: string }
 
 export const RUNTIME_BUSY = 'Une installation du programme de perception est déjà en cours.';
@@ -35,9 +39,7 @@ const runtimeHttp = (status: number) => `Téléchargement du programme de percep
 
 const IDLE_TIMEOUT_MS = 60_000;
 const MAX_REDIRECTS = 5;
-const SERVER_EXE = 'llama-server.exe';
 const MARKER = 'runtime.json';
-const LICENSE_FILE = 'LICENSE-llama.cpp.txt';
 const FILE_NAME = /^[A-Za-z0-9_+-][A-Za-z0-9._+-]{0,199}$/;
 
 interface RuntimeMarker { build: string; sha256: string; installedAt: string }
@@ -78,6 +80,7 @@ async function sha256Of(path: string): Promise<string> {
 export class PerceptionRuntime {
   private readonly dataHome: string;
   private readonly asset: RuntimeAsset;
+  private readonly program: ProgramSpec;
   private readonly sourceUrl: string;
   private readonly seam: boolean;
   private readonly free: (dir: string) => Promise<number>;
@@ -89,9 +92,10 @@ export class PerceptionRuntime {
    */
   private task: 'install' | 'uninstall' | 'cleanup' | null = null;
 
-  constructor(options: { dataHome: string; asset?: RuntimeAsset; baseUrl?: string; freeBytes?: (dir: string) => Promise<number>; idleTimeoutMs?: number }) {
+  constructor(options: { dataHome: string; program?: ProgramSpec; asset?: RuntimeAsset; baseUrl?: string; freeBytes?: (dir: string) => Promise<number>; idleTimeoutMs?: number }) {
     this.dataHome = options.dataHome;
-    this.asset = options.asset ?? PERCEPTION_RUNTIME;
+    this.program = options.program ?? LLAMA_PROGRAM;
+    this.asset = options.asset ?? this.program.asset;
     checkAsset(this.asset);
     if (options.baseUrl !== undefined) {
       // The test seam: loopback http only, refused at once otherwise.
@@ -109,7 +113,7 @@ export class PerceptionRuntime {
   get installing(): boolean { return this.task === 'install'; }
 
   private get perceptionDir(): string { return join(this.dataHome, 'perception'); }
-  private get base(): string { return join(this.perceptionDir, 'runtime'); }
+  private get base(): string { return join(this.perceptionDir, this.program.dir); }
   private get current(): string { return join(this.base, 'current'); }
   private get downloadDir(): string { return join(this.base, 'download'); }
   private get partPath(): string { return join(this.downloadDir, `${this.asset.fileName}.part`); }
@@ -151,12 +155,12 @@ export class PerceptionRuntime {
     try { marker = JSON.parse(await readFile(join(this.current, MARKER), 'utf8')) as Partial<RuntimeMarker> | null; } catch { return null; }
     if (!marker || typeof marker.build !== 'string') return null;
     let server = false;
-    try { server = (await lstat(join(this.current, SERVER_EXE))).isFile(); } catch { server = false; }
+    try { server = (await lstat(join(this.current, this.program.exe))).isFile(); } catch { server = false; }
     return { marker: marker as RuntimeMarker, server };
   }
 
   async status(): Promise<RuntimeStatus> {
-    const base = { expectedBuild: this.asset.build, downloadBytes: this.asset.size, licence: LLAMA_CPP_LICENSE };
+    const base = { expectedBuild: this.asset.build, downloadBytes: this.asset.size, licence: this.program.licenseText };
     const found = await this.installed();
     if (found && found.marker.build !== this.asset.build) return { state: 'outdated', installedBuild: found.marker.build, ...base };
     if (found && found.server) return { state: 'installed', installedBuild: found.marker.build, ...base };
@@ -164,9 +168,15 @@ export class PerceptionRuntime {
   }
 
   /** How to start the server: only when the expected build is installed. Nothing is run here. */
+  /** ffprobe.exe beside ffmpeg.exe, only when the program is installed. */
+  async probePath(): Promise<string | null> {
+    if ((await this.status()).state !== 'installed') return null;
+    return join(dirname(join(this.current, this.program.exe)), 'ffprobe.exe');
+  }
+
   async launch(): Promise<ServerLaunch | null> {
     if ((await this.status()).state !== 'installed') return null;
-    return { command: join(this.current, SERVER_EXE), args: [], cwd: this.current };
+    return { command: join(this.current, this.program.exe), args: [], cwd: dirname(join(this.current, this.program.exe)) };
   }
 
   async install(options: { signal?: AbortSignal; onProgress?(received: number, total: number): void } = {}): Promise<RuntimeStatus> {
@@ -213,11 +223,11 @@ export class PerceptionRuntime {
         if (error instanceof Error && error.message === ZIP_CORRUPT) throw new Error(RUNTIME_CORRUPT);
         throw error;
       }
-      if (result.files !== this.asset.files || result.bytes !== this.asset.extractedBytes || !result.names.includes(SERVER_EXE)) throw new Error(RUNTIME_CORRUPT);
-      if (!(await lstat(join(staging, SERVER_EXE))).isFile()) throw new Error(RUNTIME_CORRUPT);
+      if (result.files !== this.asset.files || result.bytes !== this.asset.extractedBytes || !result.names.includes(this.program.exe)) throw new Error(RUNTIME_CORRUPT);
+      if (!(await lstat(join(staging, this.program.exe))).isFile()) throw new Error(RUNTIME_CORRUPT);
       // 'wx': an archive that brings its own licence file or marker (any case) cannot stand in for ours.
       try {
-        await writeFile(join(staging, LICENSE_FILE), LLAMA_CPP_LICENSE, { flag: 'wx' });
+        await writeFile(join(staging, this.program.licenseFile), this.program.licenseText, { flag: 'wx' });
         const marker: RuntimeMarker = { build: this.asset.build, sha256: this.asset.sha256, installedAt: new Date().toISOString() };
         await writeFile(join(staging, MARKER), JSON.stringify(marker, null, 2) + '\n', { flag: 'wx' });
       } catch (error) {

@@ -8,9 +8,9 @@ import { constants } from 'node:fs';
 import { mkdir, mkdtemp, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LLAMA_CPP_LICENSE, PERCEPTION_RUNTIME, type RuntimeAsset } from '../core/perception-catalogue.mts';
+import { FFMPEG_LICENSE_NOTICE, FFMPEG_RUNTIME, LLAMA_CPP_LICENSE, PERCEPTION_RUNTIME, type RuntimeAsset } from '../core/perception-catalogue.mts';
 import {
-  PerceptionRuntime, RUNTIME_BUSY, RUNTIME_CORRUPT, RUNTIME_DISK, RUNTIME_MARGIN_BYTES, RUNTIME_URL_REFUSED, allowedRuntimeUrl,
+  FFMPEG_PROGRAM, PerceptionRuntime, type ProgramSpec, RUNTIME_BUSY, RUNTIME_CORRUPT, RUNTIME_DISK, RUNTIME_MARGIN_BYTES, RUNTIME_URL_REFUSED, allowedRuntimeUrl,
 } from '../core/perception-runtime.mts';
 import { startFakePackServer } from './support/fake-pack-server.mts';
 import { buildZip } from './support/zip-fixture.mts';
@@ -359,4 +359,36 @@ test('cancel (abort) leaves the .part for a later resume and no staging folder',
   assert.equal((await later.install()).state, 'installed');
   assert.equal(resume.headers[0].range, `bytes=${kept}-`);
   assert.deepEqual(await runtimeEntries(f.home), ['current']);
+});
+
+test('the ffmpeg program installs in perception/media from a nested archive: launch and probe point at its bin folder, the licence notice sits beside it', async t => {
+  const folder = 'ffmpeg-test-win64-lgpl-shared';
+  const entries = [
+    { name: `${folder}/bin/ffmpeg.exe`, data: randomBytes(60_000) },
+    { name: `${folder}/bin/ffprobe.exe`, data: randomBytes(20_000) },
+    { name: `${folder}/LICENSE.txt`, data: Buffer.from('LGPL (synthetic).\n'), method: 8 as const },
+  ];
+  const f = await fixture(t, entries);
+  const program: ProgramSpec = { ...FFMPEG_PROGRAM, exe: `${folder}/bin/ffmpeg.exe`, asset: f.asset };
+  const server = await serve(t, f.serveDir);
+  const runtime = new PerceptionRuntime({ dataHome: f.home, program, baseUrl: server.url });
+  assert.equal((await runtime.status()).state, 'absent');
+  assert.equal(await runtime.launch(), null);
+  assert.equal(await runtime.probePath(), null);
+  assert.equal((await runtime.install()).state, 'installed');
+  const current = join(f.home, 'perception', 'media', 'current');
+  assert.deepEqual(await runtime.launch(), { command: join(current, folder, 'bin', 'ffmpeg.exe'), args: [], cwd: join(current, folder, 'bin') });
+  assert.equal(await runtime.probePath(), join(current, folder, 'bin', 'ffprobe.exe'));
+  assert.equal(await readFile(join(current, 'LICENSE-ffmpeg.txt'), 'utf8'), FFMPEG_LICENSE_NOTICE);
+  // The llama.cpp runtime folder was never touched.
+  assert.deepEqual(await runtimeEntries(f.home), []);
+  await runtime.uninstall();
+  assert.equal((await runtime.status()).state, 'absent');
+});
+
+test('the pinned FFmpeg asset is a github.com LGPL archive with a full SHA-256', () => {
+  assert.equal(allowedRuntimeUrl(FFMPEG_RUNTIME.url), true);
+  assert.match(FFMPEG_RUNTIME.sha256, /^[0-9a-f]{64}$/);
+  assert.match(FFMPEG_RUNTIME.fileName, /lgpl-shared/);
+  assert.ok(!/gpl-shared/.test(FFMPEG_RUNTIME.fileName.replace('lgpl', '')));
 });

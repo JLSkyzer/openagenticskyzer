@@ -20,6 +20,24 @@ export const PERCEPTION_RUNTIME: RuntimeAsset = {
 };
 
 /** The archive ships no llama.cpp licence: this is the LICENSE file at the pinned commit, byte for byte. */
+/** FFmpeg n9.1 (build 10-g918444b930), Windows x64, LGPL, shared libraries — BtbN/FFmpeg-Builds, autobuild of 2026-12-05. Size and SHA-256 measured on the downloaded file and equal to the digest GitHub reports. */
+export const FFMPEG_RUNTIME: RuntimeAsset = {
+  build: 'n9.1-10-g918444b930',
+  commit: '918444b930',
+  url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-05-12-43/ffmpeg-n9.1-10-g918444b930-win64-lgpl-shared-9.1.zip',
+  fileName: 'ffmpeg-n9.1-10-g918444b930-win64-lgpl-shared-9.1.zip',
+  size: 82_802_849,
+  sha256: '5589201421b99dd1f8b5c0fd5050a1bf7837c123fcb0b22e0e687c8e6a34875c',
+  files: 225,
+  extractedBytes: 202_024_951,
+};
+/** Where the programs sit inside the FFmpeg archive. */
+export const FFMPEG_FOLDER = 'ffmpeg-n9.1-10-g918444b930-win64-lgpl-shared-9.1';
+export const FFMPEG_LICENSE_NOTICE = `FFmpeg est distribué sous licence LGPL (version 2.1 ou ultérieure), en bibliothèques partagées, sans composant GPL.
+Cette copie est la version n9.1-10-g918444b930, construite par le projet BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds).
+Le texte complet de la licence est dans le fichier LICENSE.txt de l’archive installée ; le code source est sur https://ffmpeg.org/ et dans les scripts de construction de ce projet.
+`;
+
 export const LLAMA_CPP_LICENSE = `MIT License
 
 Copyright (c) 2023-2026 The ggml authors

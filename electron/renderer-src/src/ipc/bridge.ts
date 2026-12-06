@@ -80,11 +80,13 @@ export function answerQuestions(runId: string, requestId: string, answers: Array
 }
 
 // Folders outside the project that its agent may read and write (kept in the user's data, never in the project).
-export function getFolderAccess(folder: string): Promise<string[]> {
+export interface FolderAccessView { folders: string[]; bypass: boolean; exceptions: string[]; defaults: string[] }
+export function getFolderAccess(folder: string): Promise<FolderAccessView> {
   return request('folder-access-get', { folder });
 }
-export function setFolderAccess(folder: string, folders: string[]): Promise<string[]> {
-  return request('folder-access-set', { folder, folders });
+// Only the parts given change.
+export function setFolderAccess(folder: string, patch: { folders?: string[]; bypass?: boolean; exceptions?: string[] }): Promise<FolderAccessView> {
+  return request('folder-access-set', { folder, ...patch });
 }
 
 // The turns and compactions still running in `folder` (worker.mjs::folderRuns): what the chat re-attaches to when the

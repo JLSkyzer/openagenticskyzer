@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getFolderAccess, pickDataDir, setFolderAccess, getChatChoice, getModelStatus, listGguf, projectModelGet, projectModelSet, setChatChoice, type ChatChoice, type GgufEntry } from '../../ipc/bridge';
+import { getFolderAccess, pickDataDir, setFolderAccess, type FolderAccessView, getChatChoice, getModelStatus, listGguf, projectModelGet, projectModelSet, setChatChoice, type ChatChoice, type GgufEntry } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
@@ -171,42 +171,58 @@ function ProjectModelGroup({ folder }: { folder: string }) {
 // « Dossiers autorisés en plus »: folders outside the project that the agent may read and write for THIS project (a
 // knowledge base, a shared library). Saved at once in the user's data, never in the project. Writing there still asks.
 function ProjectAccessGroup({ folder }: { folder: string }) {
-  const [folders, setFolders] = useState<string[] | null>(null);
+  const [access, setAccess] = useState<FolderAccessView | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    getFolderAccess(folder).then(list => { if (alive) setFolders(list); }).catch(reason => { if (alive) setError(cleanIpcError(reason)); });
+    getFolderAccess(folder).then(value => { if (alive) setAccess(value); }).catch(reason => { if (alive) setError(cleanIpcError(reason)); });
     return () => { alive = false; };
   }, [folder]);
-  const save = async (next: string[]) => {
+  const save = async (patch: { folders?: string[]; bypass?: boolean; exceptions?: string[] }) => {
     setError(null);
-    try { setFolders(await setFolderAccess(folder, next)); }
+    try { setAccess(await setFolderAccess(folder, patch)); }
     catch (reason) { setError(cleanIpcError(reason)); }
   };
-  const add = async () => {
+  const pick = async (key: 'folders' | 'exceptions') => {
     const picked = await pickDataDir().catch(() => null);
-    if (picked && folders) await save([...folders, picked]);
+    if (picked && access) await save({ [key]: [...access[key], picked] });
   };
+  const list = (key: 'folders' | 'exceptions') => (access?.[key] ?? []).map(dir => (
+    <div key={dir} className="flex items-center gap-2 text-xs text-gray-300">
+      <span className="font-mono">{dir}</span>
+      <button type="button" aria-label="Retirer ce dossier" title="Retirer" onClick={() => void save({ [key]: access![key].filter(item => item !== dir) })} className="text-gray-500 hover:text-red-400">✕</button>
+    </div>
+  ));
+  const addButton = 'rounded-lg border border-gray-700 bg-gray-900 px-3 py-1 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-50';
   return (
     <div>
       <Group>
         <Row
           label="Dossiers autorisés en plus"
           hint="Dossiers hors du projet que l’agent peut lire et modifier pour CE projet (une base de connaissances, par exemple). Ses écritures demandent toujours ton accord. Les .env et .git y restent protégés."
-          last
+          last={!access?.bypass}
         >
           <div data-testid="oa-project-access" className="flex flex-col items-start gap-1">
-            {(folders ?? []).map(dir => (
-              <div key={dir} className="flex items-center gap-2 text-xs text-gray-300">
-                <span className="font-mono">{dir}</span>
-                <button type="button" aria-label="Retirer ce dossier" title="Retirer" onClick={() => void save((folders ?? []).filter(item => item !== dir))} className="text-gray-500 hover:text-red-400">✕</button>
-              </div>
-            ))}
-            <button type="button" disabled={folders === null} onClick={() => void add()} className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-50">
-              + Ajouter un dossier…
-            </button>
+            {list('folders')}
+            <button type="button" disabled={access === null} onClick={() => void pick('folders')} className={addButton}>+ Ajouter un dossier…</button>
           </div>
         </Row>
+        <Row
+          label="Accès étendu à tout le disque"
+          hint="Mode bypass : l’agent peut lire et modifier n’importe où, sauf les dossiers d’exception ci-dessous. Ses écritures demandent toujours ton accord, mais il peut lire presque tout : n’active ça que pour un projet de confiance."
+          last={!access?.bypass}
+        >
+          <input data-testid="oa-project-bypass" type="checkbox" checked={access?.bypass ?? false} disabled={access === null} onChange={event => void save({ bypass: event.target.checked })} />
+        </Row>
+        {access?.bypass && (
+          <Row label="Dossiers d’exception" hint="Jamais accessibles en mode étendu. Les dossiers du système, des programmes, de tes clés et des données de l’app sont toujours exclus." last>
+            <div data-testid="oa-project-exceptions" className="flex flex-col items-start gap-1">
+              {access.defaults.map(dir => <div key={dir} className="font-mono text-xs text-gray-600">{dir} <span className="font-sans">(toujours exclu)</span></div>)}
+              {list('exceptions')}
+              <button type="button" onClick={() => void pick('exceptions')} className={addButton}>+ Ajouter une exception…</button>
+            </div>
+          </Row>
+        )}
       </Group>
       {error && <span className="mt-1 block text-xs text-red-400">{error}</span>}
     </div>

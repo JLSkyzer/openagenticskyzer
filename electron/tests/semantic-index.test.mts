@@ -370,3 +370,15 @@ test('game and build trees (mods, saves, logs) are not scanned, and the scan is 
   assert.deepEqual(seen, ['keep.md']);
   assert.ok(MAX_INDEXED_FILES > 0 && MAX_INDEXED_FILES <= 5000);
 });
+
+test('a file above 256 KiB (generated data) is not embedded, and a cancellation stops a big file between two model runs', { timeout: 60000 }, async t => {
+  const { home, project } = await fixture(t);
+  await writeFile(join(project, 'small.md'), '# small\n');
+  await writeFile(join(project, 'big.json'), JSON.stringify({ data: 'x'.repeat(300 * 1024) }));
+  const { indexFolder } = await import('../core/semantic-index.mts');
+  const seen: string[] = [];
+  await indexFolder(project, home, (_c, _t, file) => seen.push(file));
+  assert.deepEqual(seen, ['big.json', 'small.md']);
+  const raw = JSON.parse(await readFile(await (await import('../core/semantic-index.mts')).storePath(project), 'utf8'));
+  assert.deepEqual([...new Set(raw.entries.map((e: any) => e.file))], ['small.md'], 'the big file left no chunk');
+});

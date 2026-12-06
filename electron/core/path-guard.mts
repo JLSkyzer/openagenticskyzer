@@ -1,10 +1,17 @@
 import { lstat, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { protectedPathMatcher } from './file-filter.mts';
 
 // The path check of every tool that takes a path from the model (2026-10-17): moved here from workspaceTools() unchanged,
 // so the git read tools (core/git-tools.mts) refuse exactly what the file tools refuse. core/file-filter.mts stays the
 // pure name matcher (no disk access, shared with the semantic index); this module is the part that looks at the disk.
+
+/** True when `path` is `folder` or inside it (names compared without regard to case on Windows). */
+function within(folder: string, path: string): boolean {
+  const fold = (value: string) => (process.platform === 'win32' ? value.toLowerCase() : value);
+  const rel = relative(fold(folder), fold(path));
+  return rel === '' || !(rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel));
+}
 
 export interface ProjectPathGuard {
   /** core/file-filter.mts's protectedPathMatcher for the project: .env*, .git, .openagent and the ignored patterns. */
@@ -24,7 +31,7 @@ export interface ProjectPathGuard {
  * gives the real one. It returns the path on disk, so a caller works with — and shows — the real names. Key material
  * (isSensitiveFile) is NOT checked here: list_dir and the searches still name it, each content tool refuses it itself.
  */
-export function projectPathGuard(root: string, ignoredPatterns: string, extraRoots: readonly string[] = []): ProjectPathGuard {
+export function projectPathGuard(root: string, ignoredPatterns: string, extraRoots: readonly string[] = [], bypass: { exceptions: readonly string[] } | null = null): ProjectPathGuard {
   const blocked = protectedPathMatcher(ignoredPatterns);
   const typedPath = (value: string) => resolve(root, value.replace(/[\\/]/g, sep));
   const outside = (rel: string, allowRoot: boolean) =>
@@ -39,6 +46,7 @@ export function projectPathGuard(root: string, ignoredPatterns: string, extraRoo
       missing.unshift(basename(cursor));
     }
   };
+  const driveGuards = new Map<string, ProjectPathGuard>();
   const extras = extraRoots.map(extra => ({ extra, guard: undefined as ProjectPathGuard | undefined }));
   const safePath = async (value: string, allowRoot = false): Promise<string> => {
     if (!value || value.includes('\0')) throw new Error('Chemin invalide');
@@ -52,6 +60,18 @@ export function projectPathGuard(root: string, ignoredPatterns: string, extraRoo
         if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside) || inside.includes(':')) continue;
         return (entry.guard ??= projectPathGuard(entry.extra, '')).safePath(value, allowRoot);
       }
+    }
+    // The wide access the user turned on for this project: anywhere on the disk except the exception folders (the system,
+    // the installed programs, the user's credentials, the app's data), judged on the typed name AND on the name on disk.
+    if (bypass && outside(rel, true)) {
+      const excluded = (path: string) => bypass.exceptions.some(exception => within(exception, path));
+      if (excluded(file)) throw new Error('Dossier exclu de l’accès étendu');
+      const driveRoot = parse(file).root;
+      let guard = driveGuards.get(driveRoot.toLowerCase());
+      if (!guard) driveGuards.set(driveRoot.toLowerCase(), guard = projectPathGuard(driveRoot, ''));
+      const onDisk = await guard.safePath(value, allowRoot);
+      if (excluded(onDisk)) throw new Error('Dossier exclu de l’accès étendu');
+      return onDisk;
     }
     if (outside(rel, allowRoot)) throw new Error('Chemin hors projet ou racine protégée');
     if (blocked(rel)) throw new Error('Fichier ignoré ou protégé');

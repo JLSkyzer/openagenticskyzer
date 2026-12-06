@@ -17,9 +17,9 @@ import { slimToolDefinitions } from './tool-texts-slim.mts';
  * default (shipped on). */
 export async function builtInTools(folder: string, dataHome: string, ignoredPatterns: string, slim: boolean = perfLevers().slimToolDefinitions): Promise<AgentTool[]> {
   // The folders outside the project the user granted this one (Réglages › Dossier), for the file tools.
-  const extraRoots = await new FolderAccess(dataHome).get(folder).catch(() => []);
+  const access = await new FolderAccess(dataHome).effective(folder).catch(() => ({ folders: [] as string[], bypass: null }));
   const tools = [
-    ...await workspaceTools(folder, ignoredPatterns, extraRoots),
+    ...await workspaceTools(folder, ignoredPatterns, access.folders, access.bypass),
     ...await memoryTools(folder, dataHome),
     ...await gitTools(folder, ignoredPatterns),
     ...projectTools(folder),

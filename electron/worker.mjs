@@ -2237,8 +2237,8 @@ async function handle(message) {
       }
       result = { ok: true };
     }
-    if (op === 'folder-access-get') result = await new FolderAccess(dataHome).get(payload.folder);
-    if (op === 'folder-access-set') result = await new FolderAccess(dataHome).set(payload.folder, payload.folders);
+    if (op === 'folder-access-get') result = await new FolderAccess(dataHome).read(payload.folder);
+    if (op === 'folder-access-set') result = await new FolderAccess(dataHome).update(payload.folder, { folders: payload.folders, bypass: payload.bypass, exceptions: payload.exceptions });
     if (op === 'question-answer') {
       const pending = pendingQuestions.get(payload.requestId);
       if (pending) {

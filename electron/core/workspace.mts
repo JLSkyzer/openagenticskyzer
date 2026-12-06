@@ -10,14 +10,14 @@ import { boundedDiff, unifiedDiff } from './unified-diff.mts';
 import { defineTool, type ParamRule } from './tool-kit.mts';
 
 /** Only the agent's permission gate should call these capability implementations. */
-export async function workspaceTools(folder: string, ignoredPatterns: string, extraRoots: readonly string[] = []): Promise<AgentTool[]> {
+export async function workspaceTools(folder: string, ignoredPatterns: string, extraRoots: readonly string[] = [], bypass: { exceptions: readonly string[] } | null = null): Promise<AgentTool[]> {
   if (!isAbsolute(folder)) throw new Error('Dossier projet absolu requis');
   const root = await realpath(folder);
   if (!(await lstat(root)).isDirectory()) throw new Error('Dossier projet invalide');
   // The one guard of every workspace tool, shared with the git read tools (core/path-guard.mts): blocked is .env*, .git,
   // .openagent and the project's ignored_patterns (core/file-filter.mts, shared with the semantic index); safePath checks
   // the typed name and the name on disk and returns the path on disk, so a search walks — and shows — the real names.
-  const { blocked, typedPath, safePath } = projectPathGuard(root, ignoredPatterns, extraRoots);
+  const { blocked, typedPath, safePath } = projectPathGuard(root, ignoredPatterns, extraRoots, bypass);
   /** Opens a text file for read_file, view_file, grep_file and edit_file: key material by name (core/file-filter.mts)
    * is refused here, so none of them ever returns or rewrites its content. list_dir still names it. safePath() has
    * already checked the typed and the on-disk path against the protected and ignored ones; key material is checked on

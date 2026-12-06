@@ -15,7 +15,10 @@ const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules', '__pycache__', 'di
 export const MAX_INDEXED_FILES = 3000;
 export const INDEX_CANCELLED = 'Indexation interrompue.';
 const INDEXED_EXTENSIONS = new Set(['.py', '.js', '.ts', '.tsx', '.jsx', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.yml', '.toml', '.sql']);
-const MAX_FILE_BYTES = 2 * 1024 * 1024;
+/** Source files stay far below this; a bigger one is generated or data (a 1.9 MB minecraftinstance.json made the worker unresponsive for minutes). */
+const MAX_FILE_BYTES = 256 * 1024;
+/** Chunks embedded per run of the model: the index checks for a cancellation and lets the worker answer between two runs. */
+const EMBED_SLICE = 32;
 
 export interface IndexEntry {
   id: string;
@@ -186,7 +189,12 @@ export async function indexFolder(
     embeddedFiles++;
     const chunks = chunkText(content);
     if (!chunks.length) continue;
-    const vectors = await embed(chunks);
+    const vectors: number[][] = [];
+    for (let from = 0; from < chunks.length; from += EMBED_SLICE) {
+      if (signal?.aborted) throw new Error(INDEX_CANCELLED);
+      vectors.push(...await embed(chunks.slice(from, from + EMBED_SLICE)));
+      await new Promise<void>(resume => setImmediate(resume));
+    }
     chunks.forEach((text, chunkIndex) => {
       entries.push({ id: `${relFile}:${chunkIndex}`, file: relFile, chunk: chunkIndex, text, vector: vectors[chunkIndex] });
     });

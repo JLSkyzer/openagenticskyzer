@@ -67,7 +67,12 @@ export async function buildInstructions(options: { folder: string; home: string;
     blocks.push(`[INSTRUCTIONS PROJET — ${name}]\n${content.slice(0, 8000)}\n[FIN INSTRUCTIONS PROJET]`);
     break;
   }
-  const extraFolders = await new FolderAccess(options.home).get(folder).catch(() => []);
+  const access = await new FolderAccess(options.home).effective(folder).catch(() => ({ folders: [] as string[], bypass: null as { exceptions: string[] } | null }));
+  const extraFolders = access.folders;
+  if (access.bypass) {
+    const excluded = access.bypass.exceptions.map(dir => `- ${dir}`).join('\n');
+    blocks.push(`[ACCÈS ÉTENDU AU DISQUE]\nL’utilisateur t’a donné accès à tout le disque, par chemin absolu, avec les outils de fichiers, sauf à ces dossiers (refusés) :\n${excluded}\nLes écritures demandent toujours son accord. Reste dans ce que la tâche demande.\n[FIN ACCÈS ÉTENDU]`);
+  }
   if (extraFolders.length) {
     const list = extraFolders.map(dir => `- ${dir}`).join('\n');
     blocks.push(`[DOSSIERS AUTORISÉS EN PLUS DU PROJET]\nL’utilisateur t’a donné accès à ces dossiers (lecture et écriture avec les outils de fichiers, par chemin absolu) :\n${list}\n[FIN DOSSIERS AUTORISÉS]`);

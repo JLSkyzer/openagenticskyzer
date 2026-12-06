@@ -407,6 +407,7 @@ export interface OpenAgentBridge {
   onEstimateEvent(callback: (event: EstimateEvent) => void): () => void;
   onCudaPackEvent(callback: (event: CudaPackEvent) => void): () => void;
   onCloudFallbackEvent(callback: (event: { from: string; to: string }) => void): () => void;
+  onCloudTestEvent(callback: (event: Record<string, unknown>) => void): () => void;
   onCatalogueDownloadEvent(callback: (event: CatalogueDownloadEvent) => void): () => void;
   onPerceptionEvent(callback: (event: { type: 'event' } & PerceptionEvent) => void): () => void;
   onEngineEvent(callback: (event: EngineEvent) => void): () => void;

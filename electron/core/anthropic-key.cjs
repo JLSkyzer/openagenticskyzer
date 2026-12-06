@@ -22,7 +22,7 @@ function readKey(home, safeStorage) {
 function clearKey(home) { fs.rmSync(keyFile(home), { force: true }); }
 
 /** The ops that call Claude: main adds the key to their payload, replacing anything the page put there. */
-const KEYED_OPS = new Set(['send', 'compact', 'anthropic-models']);
+const KEYED_OPS = new Set(['send', 'compact', 'anthropic-models', 'cloud-test']);
 function withKey(request, home, safeStorage) {
   if (!KEYED_OPS.has(request.op)) return request;
   const payload = { ...request.payload };

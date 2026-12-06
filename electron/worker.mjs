@@ -34,7 +34,7 @@ import { TurnClock } from './core/turn-clock.mts';
 import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_MODEL, LOCAL_MODEL_MISSING, OTHER_PROJECT_MODEL_RUNNING } from './core/active-model.mts';
 import { closeDanglingCalls } from './core/request-context.mts';
 import { anthropicProvider, listAnthropicModels, NO_ANTHROPIC_KEY } from './core/anthropic-provider.mts';
-import { ChatChoices, chatChoiceFor, validChoice } from './core/chat-choices.mts';
+import { ChatChoices, chatChoiceFor, validChoice, validOrder } from './core/chat-choices.mts';
 import { CLOUD_PROVIDERS, cloudProvider } from './core/openai-compatible-provider.mts';
 import { providerChain } from './core/provider-chain.mts';
 
@@ -388,7 +388,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -925,6 +925,60 @@ async function turnProvider(payload) {
   }
   if (testSeam && payload.testModel) return { provider: testSeam.createTestProvider(payload.testModel), model: null, engine: null };
   throw new Error(NO_LOCAL_MODEL);
+}
+
+// The one « Tester les modèles » run of this worker, if any: { id, controller }.
+let cloudTest = null;
+const PING = 'ping, réponds : pong';
+/** Tests each model of the order with a ping (online ones first, the local one last), posting one event per step. */
+async function runCloudTest(job, payload) {
+  const post = patch => parentPort.postMessage({ type: 'event', event: 'cloud-test', testId: job.id, ...patch });
+  try {
+    const global = await settings.global();
+    const chosen = await chatChoiceFor(settings, chatChoices, payload.folder);
+    const order = chosen.provider === 'cloud' ? chosen.order : validOrder(global.cloud_order) ? global.cloud_order : ['anthropic', 'google', 'openrouter'];
+    const keys = payload.cloudKeys ?? {};
+    const steps = [];
+    for (const id of order) {
+      if (id === 'anthropic') {
+        steps.push({ id, name: `Claude ${global.anthropic_model.replace(/^claude-/, '')}`, key: payload.anthropicKey,
+          make: () => anthropicProvider({ apiKey: payload.anthropicKey, model: global.anthropic_model, effort: 'low', ...anthropicEndpoint() }) });
+      } else {
+        const modelId = id === 'google' ? global.google_model : global.openrouter_model;
+        steps.push({ id, name: `${CLOUD_PROVIDERS[id].name} ${modelId}`, key: keys[id], make: () => cloudProvider({ provider: id, apiKey: keys[id], model: modelId }) });
+      }
+    }
+    let localModel = null;
+    try { localModel = await activeModel(settings, ggufLibrary, payload.folder); } catch { localModel = null; }
+    if (localModel) {
+      steps.push({ id: 'local', name: `Modèle local ${localModel.name ?? ''}`.trim(), key: 'local', local: true,
+        make: async () => localProvider(localModel.path, await contextRequestOf(settings), { thoughtTokens: global.max_thought_tokens ?? null }) });
+    }
+    post({ state: 'start', total: steps.length });
+    for (const step of steps) {
+      if (job.controller.signal.aborted) break;
+      if (!step.key) { post({ state: 'result', id: step.id, name: step.name, ok: false, skipped: true, message: 'Aucune clé enregistrée.' }); continue; }
+      post({ state: 'running', id: step.id, name: step.name, ...(step.local ? { note: 'chargement du modèle…' } : {}) });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error('délai dépassé')), step.local ? 300_000 : 60_000);
+      job.controller.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      const started = Date.now();
+      try {
+        const provider = await step.make();
+        const answer = await provider.complete({ messages: [{ role: 'user', content: PING }], signal: controller.signal, maxTokens: 256 });
+        const text = String(answer.content ?? '').trim().slice(0, 120);
+        post({ state: 'result', id: step.id, name: step.name, ok: text.length > 0, pong: /pong/i.test(text), ms: Date.now() - started, reply: text });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Erreur interne';
+        post({ state: 'result', id: step.id, name: step.name, ok: false, quota: error?.quota === true, ms: Date.now() - started, message });
+      } finally { clearTimeout(timer); }
+    }
+    post({ state: 'done' });
+  } catch (error) {
+    post({ state: 'error', message: error instanceof Error ? error.message : 'Erreur interne' });
+  } finally {
+    if (cloudTest === job) cloudTest = null;
+  }
 }
 
 /**
@@ -1849,6 +1903,15 @@ async function handle(message) {
       result = await perceptionRuntimeView();
     }
     // FFmpeg (Réglages › Perception › Écoute): same life as the program above, events 'media-runtime'.
+    // « Tester les modèles »: a one-line ping to each model of the order, one after the other, results as 'cloud-test' events.
+    if (op === 'cloud-test') {
+      if (active.size > 0 || pendingSends > 0) throw new Error('Un message est en cours : attends sa fin avant de tester les modèles.');
+      if (cloudTest) throw new Error('Un test des modèles est déjà en cours.');
+      cloudTest = { id: randomUUID(), controller: new AbortController() };
+      reply(id, true, { testId: cloudTest.id });
+      track(runCloudTest(cloudTest, payload), 'test des modèles');
+      return;
+    }
     if (op === 'media-runtime-install') {
       if ((active.size > 0 || pendingSends > 0) && (await mediaRuntime.status()).state === 'installed') throw new Error(PERCEPTION_REINSTALL_BUSY);
       const job = reserveMediaInstall();
@@ -2271,6 +2334,7 @@ async function shutdownSteps() {
   cudaInstall?.controller.abort();
   perceptionInstall?.controller.abort();
   mediaInstall?.controller.abort();
+  cloudTest?.controller.abort();
   stopEmbeddings();
   const settled = quiet();
   const notice = setTimeout(() => console.info(`[quit] fermeture : attente de la fin du travail en cours (appel natif, sauvegarde) : ${report().join(', ') || '…'}`), QUIET_NOTICE_MS);

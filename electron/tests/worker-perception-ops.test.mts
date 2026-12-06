@@ -442,3 +442,17 @@ test('FFmpeg installs, reports and uninstalls through the media-runtime ops, apa
   assert.equal(removed.state, 'absent');
   assert.equal(existsSync(join(home, 'perception', 'media', 'current')), false);
 });
+
+test('cloud-test pings each model of the order: without keys every online one is skipped with a clear message, then the test ends', { timeout: 60_000 }, async t => {
+  const { home } = await roots(t);
+  const worker = startWorker(t, home);
+  const seen: any[] = [];
+  worker.on('message', (m: any) => { if (m?.type === 'event' && m.event === 'cloud-test') seen.push(m); });
+  const { testId } = await callWorker(worker, 'cloud-test', {});
+  await until('the test ends', () => seen.some(e => e.state === 'done' || e.state === 'error'));
+  assert.ok(seen.every(e => e.testId === testId));
+  assert.equal(seen.at(-1).state, 'done', JSON.stringify(seen.at(-1)));
+  const results = seen.filter(e => e.state === 'result');
+  assert.deepEqual(results.map(e => e.id), ['anthropic', 'google', 'openrouter']);
+  assert.ok(results.every(e => e.skipped === true && e.ok === false && /Aucune clé/.test(e.message)));
+});

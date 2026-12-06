@@ -589,3 +589,12 @@ export function cloudKey(provider: 'openrouter' | 'google', action: 'status' | '
 export function onCloudFallback(listener: (event: { from: string; to: string }) => void): () => void {
   return window.openagent.onCloudFallbackEvent(event => listener({ from: event.from, to: event.to }));
 }
+
+export interface CloudTestEvent { testId: string; state: 'start' | 'running' | 'result' | 'done' | 'error'; id?: string; name?: string; ok?: boolean; pong?: boolean; skipped?: boolean; quota?: boolean; ms?: number; reply?: string; message?: string; note?: string; total?: number }
+// Starts a ping of every model of the order; the results arrive through onCloudTest.
+export function startCloudTest(folder: string | null): Promise<{ testId: string }> {
+  return request('cloud-test', { folder });
+}
+export function onCloudTest(listener: (event: CloudTestEvent) => void): () => void {
+  return window.openagent.onCloudTestEvent(event => listener(event as unknown as CloudTestEvent));
+}

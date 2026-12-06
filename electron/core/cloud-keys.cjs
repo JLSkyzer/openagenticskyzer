@@ -30,7 +30,7 @@ function clearKey(home, provider) { fs.rmSync(keyFile(home, checkProvider(provid
 function hasKey(home, provider) { return fs.existsSync(keyFile(home, checkProvider(provider))); }
 
 /** The ops that call a cloud model: main adds the keys to their payload, replacing anything the page put there. */
-const KEYED_OPS = new Set(['send', 'compact']);
+const KEYED_OPS = new Set(['send', 'compact', 'cloud-test']);
 function withCloudKeys(request, home, safeStorage) {
   if (!KEYED_OPS.has(request.op)) return request;
   const payload = { ...request.payload };

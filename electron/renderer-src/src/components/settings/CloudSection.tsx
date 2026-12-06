@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CloudTest } from './CloudTest';
 import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section } from './parts';
 import { cloudKey } from '../../ipc/bridge';
@@ -84,7 +85,8 @@ export function CloudSection({ draft }: { draft: SettingsDraft }) {
           <input type="checkbox" data-setting="cloud_local_fallback" checked={draft.get<boolean>('cloud_local_fallback', true)} onChange={e => draft.set('cloud_local_fallback', e.target.checked)} />
         </Row>
         <KeyRow provider="google" model={draft.get<string>('google_model', 'gemini-2.5-flash')} draft={draft} />
-        <KeyRow provider="openrouter" model={draft.get<string>('openrouter_model', 'openrouter/free')} draft={draft} last />
+        <KeyRow provider="openrouter" model={draft.get<string>('openrouter_model', 'openrouter/free')} draft={draft} />
+        <CloudTest folder={null} />
       </Group>
     </div>
   );

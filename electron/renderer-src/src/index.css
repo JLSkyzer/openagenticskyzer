@@ -17,6 +17,9 @@ body,
   width: 100%;
   margin: 0;
   padding: 0;
+  /* The app fills the window and its own panels scroll: the page itself never does (a long tool output used to push the
+     whole layout up, the input bar ending in the middle of the window). */
+  overflow: hidden;
 }
 
 /* Scrollbars follow the theme (inherited by every scrolling box): without this, Chromium draws its light default

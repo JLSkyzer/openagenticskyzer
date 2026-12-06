@@ -265,6 +265,20 @@ test('a perception event sets reports on the user message at its index', () => {
   assert.equal(chatReducer(elsewhere, agent('r1', 'perception', { index: 0, reports: [REPORT] })), elsewhere);
 });
 
+test('the engine\'s notices of a turn are kept past its end, once each, until the next send or another view', () => {
+  const said = agent('r1', 'notice', { text: 'La conversation n’a pas pu être enregistrée.', seq: 1 });
+  const shown = chatReducer(started(), said);
+  assert.deepEqual(shown.turnNotices, ['La conversation n’a pas pu être enregistrée.']);
+  assert.equal(chatReducer(shown, said), shown);
+  assert.deepEqual(chatReducer(started(), agent('autre', 'notice', { text: 'x' })).turnNotices, []);
+  const done = chatReducer(shown, agent('r1', 'done'));
+  assert.deepEqual(done.turnNotices, shown.turnNotices);
+  assert.deepEqual(chatReducer(done, { type: 'send-started', runId: 'r2', text: 'x' }).turnNotices, []);
+  assert.deepEqual(chatReducer(done, { type: 'folder-loaded', messages: [] }).turnNotices, []);
+  assert.deepEqual(chatReducer(done, { type: 'branch-switched', id: 'b', messages: [] }).turnNotices, []);
+  assert.deepEqual(chatReducer(done, { type: 'messages-truncated', keep: 0 }).turnNotices, []);
+});
+
 test('perception-unavailable shows the notice with its action', () => {
   const unavailable = agent('r1', 'perception-unavailable', { reason: 'off', text: 'la perception est désactivée' });
   const shown = chatReducer(started(), unavailable);

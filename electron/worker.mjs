@@ -54,7 +54,7 @@ import { ProjectTrustService } from './core/project-trust.mts';
 import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
 import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
 import { PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
-import { PerceptionStore, perceptionReadiness, perceptionFilePaths, NOT_READY_TEXT } from './core/perception-store.mts';
+import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, perceptionFilePaths, NOT_READY_TEXT } from './core/perception-store.mts';
 import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
 import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
 import { killRecordedServer, killRecordedServers, serverRecordFile } from './core/perception-orphans.cjs';
@@ -945,8 +945,10 @@ function convertImage(image, signal) {
     signal?.addEventListener('abort', onAbort, { once: true });
     pendingConversions.set(id, answer => {
       if (answer.ok === true && typeof answer.base64 === 'string') { settle(null, Buffer.from(answer.base64, 'base64')); return; }
-      console.warn(`[perception] ${IMAGE_CONVERT_FAILED} : ${typeof answer.error === 'string' ? answer.error.slice(0, 300) : 'refusée'}`);
-      settle(new Error(IMAGE_CONVERT_FAILED));
+      // Main's own reason (image-convert.cjs: too long, too many, the app closing) goes into the image's report.
+      const reason = typeof answer.error === 'string' ? answer.error.slice(0, 300).trim() : '';
+      console.warn(`[perception] ${IMAGE_CONVERT_FAILED} : ${reason || 'refusée'}`);
+      settle(new Error(reason || IMAGE_CONVERT_FAILED));
     });
     parentPort.postMessage({ type: 'image-convert', id, base64: image.bytes.toString('base64') });
   });
@@ -954,22 +956,16 @@ function convertImage(image, signal) {
 
 /** Whether a turn in `folder` may use perception (core/perception-store.mts::perceptionReadiness), from the global
  * switch and model (`config`), the project's choice, the program and the installed models. A state that cannot be
- * read — the global settings included (`config` null) — leaves perception out of the turn, said in the app log only:
- * the message goes as before, and no notice claims perception is off when that is not known. */
+ * read — the global settings included (`config` null) — is the reason 'unreadable': the user is told the images go
+ * unseen, never that perception is off when that is not known; the error itself goes to the app log. */
 async function turnPerception(folder, config) {
-  if (!config) {
-    console.warn('[perception] réglages globaux illisibles : perception laissée de côté pour ce tour');
-    return null;
-  }
-  try {
+  return perceptionReadinessOf(async () => {
+    if (!config) throw new Error('réglages globaux illisibles');
     const [runtime, installed, project] = await Promise.all([perceptionRuntime.status(), perceptionStore.installed(), perceptionStore.project(folder)]);
-    return perceptionReadiness({
+    return {
       enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', project, runtime: runtime.state, installed,
-    });
-  } catch (error) {
-    console.warn(`[perception] état de la perception illisible : ${error instanceof Error ? error.message : error}`);
-    return null;
-  }
+    };
+  }, error => console.warn(`[perception] état de la perception illisible : ${error instanceof Error ? error.message : error}`));
 }
 
 /** The images of a conversation's user messages, oldest first: what `voir` may name. */

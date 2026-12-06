@@ -3835,6 +3835,14 @@ Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localB
 
 **Limites.** Voir `tasks/plus-tard.txt`, point 4.
 
+## Bilan — messages du moteur enfin affichés (2026-12-06)
+
+**Branché** (restes des lots du week-end) : avis d'un tour (`notice` : contexte persistant non chargé, conversation non enregistrée), gardés après la fin du tour ; arrêt du moteur (`backend-stopped`), bandeau jusqu'à « Fermer » ; jeton Hugging Face refusé, au-dessus de la liste et des versions du catalogue ; état de perception illisible dit à l'utilisateur au lieu d'un silence ; raison d'une conversion WebP refusée gardée dans le rapport de l'image.
+
+**Vérifications.** `renderer:build` puis suite complète 1750/1750 sous le verrou (02:29 → 02:43) ; `tsc` cœur à sa base (4 erreurs), renderer 0. **Non vérifié** : aucun de ces bandeaux vu dans une vraie fenêtre ; `onBackendStoppedEvent` non ajouté au test de fenêtre du preload.
+
+**Restent** : lots B, C et D du week-end sans relecture ; mineurs de la relecture du lot A ; règle du 401 Hugging Face (jeton refusé ou dépôt introuvable) à revérifier dans le code.
+
 ## Après tout ce qui était prévu — idées des notes de préparation (ajouté le 2026-12-06)
 
 **Quand.** Seulement après le programme déjà prévu : suite de la perception (audio puis vidéo), audit des outils, décision sur le pack CUDA, restes des lots du week-end et de l'ajout de Claude, points de `tasks/plus-tard.txt`.

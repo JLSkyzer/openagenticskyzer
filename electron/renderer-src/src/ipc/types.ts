@@ -166,7 +166,7 @@ export type Recommendation =
   | { kind: 'try'; item: RecommendationInput }
   | { kind: 'none'; reason: 'no-fit' | 'offline' | 'rate-limited' | 'gated-only' };
 /** `toolChecksCut`: some tool checks were cut by the listing's time budget; looked at again (catalogue-view relookPlan). */
-export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | 'rate-limited' | null; toolChecksCut: boolean }
+export interface CatalogueView { recommendation: Recommendation; items: RecommendationInput[]; error: 'offline' | 'rate-limited' | null; toolChecksCut: boolean; tokenRefused?: true }
 export interface CatalogueVariant extends ModelVariant { fit: ModelFit; hashed: boolean }
 export type DownloadState = 'queued' | 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
 export interface DownloadJob {
@@ -291,7 +291,7 @@ export interface ProjectSettings {
 export type TurnPhaseName = 'preparing' | 'loading' | 'reading' | 'thinking' | 'writing' | 'tool' | 'stopping'
   | 'perception-preparing' | 'perception-loading' | 'perception-analyzing' | 'chat-reloading';
 // Mirrors core/perception-store.mts::NotReadyReason: why perception could not see a message's images.
-export type PerceptionNotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing';
+export type PerceptionNotReadyReason = 'off' | 'no-runtime' | 'outdated-runtime' | 'no-model' | 'model-missing' | 'unreadable';
 // Mirrors core/model-types.mts::LoadRetry: a second load of the turn, with fewer layers or on the processor.
 export type LoadAttempt = 'fewer-layers' | 'cpu';
 // A turn's figures, joined to its done / stopped (mirrors core/model-types.mts::TurnTiming).
@@ -337,6 +337,8 @@ export type AgentEvent = { seq?: number } & (
   | { type: 'event'; event: 'agent'; runId: string; kind: 'phase'; phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt; index?: number; count?: number }
   // The perception reports of the user message at `index` in the conversation on screen (in the order of its images).
   | { type: 'event'; event: 'agent'; runId: string; kind: 'perception'; index: number; reports: PerceptionReport[] }
+  // Something the user must know about this turn (a context file not loaded, a conversation not saved).
+  | { type: 'event'; event: 'agent'; runId: string; kind: 'notice'; text: string }
   // The message has images and perception is not ready: they go to the chat model unseen; `text` says why.
   | { type: 'event'; event: 'agent'; runId: string; kind: 'perception-unavailable'; reason: PerceptionNotReadyReason; text: string }
   // `timing` is optional: older tests post them bare.
@@ -407,6 +409,7 @@ export interface OpenAgentBridge {
   onCatalogueDownloadEvent(callback: (event: CatalogueDownloadEvent) => void): () => void;
   onPerceptionEvent(callback: (event: { type: 'event' } & PerceptionEvent) => void): () => void;
   onEngineEvent(callback: (event: EngineEvent) => void): () => void;
+  onBackendStoppedEvent(callback: (event: { type: 'event'; event: 'backend-stopped'; restarting: boolean; message: string }) => void): () => void;
   onUpdateStatus(callback: (status: UpdateStatus) => void): () => void;
 }
 

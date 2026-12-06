@@ -208,7 +208,9 @@ export function installErrorText(message: string): string {
 }
 
 export const VARIANTS_TRUNCATED_TEXT = 'Liste incomplète : seules les premières pages de ce dépôt ont été lues.';
-export const GATED_TEXT = 'Accès restreint : l’auteur de ce modèle doit d’abord t’autoriser sur Hugging Face, donc il n’est pas proposé en un clic. Choisis-en un autre.';
+// Mirrors core/catalogue-service.mts::HF_TOKEN_REFUSED_NOTICE (a test compares them).
+export const TOKEN_REFUSED_TEXT = 'Hugging Face refuse ton jeton d’accès (révoqué, expiré ou mal copié) : le catalogue public est lu sans lui, les modèles restreints restent fermés. Corrige-le ou retire-le dans Réglages › Général › HuggingFace.';
+export const GATED_TEXT ='Accès restreint : l’auteur de ce modèle doit d’abord t’autoriser sur Hugging Face, donc il n’est pas proposé en un clic. Choisis-en un autre.';
 export const NO_HASH_TEXT = 'Pas d’empreinte publiée : ce fichier ne pourrait pas être vérifié, donc il n’est pas installable en un clic.';
 export const TOO_LATE_TO_CANCEL = 'Trop tard pour annuler : le fichier est déjà en cours de vérification et d’installation.';
 

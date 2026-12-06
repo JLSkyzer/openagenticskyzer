@@ -452,3 +452,32 @@ for (const [kind, answered] of [['PNG', PNG_B64], ['JPEG', JPEG_B64]]) test(`a W
   assert.equal(user.perception[0].source.name, 'photo.webp');
   await noServerLeft(paths.record, paths.servers);
 });
+
+test('a refused WebP conversion keeps main’s own reason in the image’s report', { timeout: 90_000 }, async t => {
+  const paths = await roots(t);
+  const chat = await chatModel(t);
+  const worker = startWorker(t, paths.home, paths.record);
+  const reason = 'conversion de l’image WebP impossible : délai dépassé';
+  worker.on('message', (message: any) => {
+    if (message?.type === 'image-convert') worker.postMessage({ type: 'image-converted', id: message.id, ok: false, error: reason });
+  });
+  const webp = { name: 'photo.webp', content_type: 'image', content: `data:image/webp;base64,${WEBP.toString('base64')}`, size_kb: 1 };
+  const events = await turn(worker, { folder: paths.folder, text: 'décris', attachments: [webp], testModel: chat.testModel });
+  assert.equal(events.at(-1).kind, 'done');
+  const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
+  assert.equal(user.perception[0].status, 'failed');
+  assert.equal(user.perception[0].text, reason);
+  await noServerLeft(paths.record, paths.servers);
+});
+
+test('a perception state that cannot be read is said to the user: the images go unseen, reason unreadable', { timeout: 90_000 }, async t => {
+  const paths = await roots(t);
+  await writeFile(join(paths.home, 'project-perception.json'), 'pas du json');
+  const chat = await chatModel(t);
+  const worker = startWorker(t, paths.home, paths.record);
+  const events = await turn(worker, { folder: paths.folder, text: 'décris', attachments: [image('p.png')], testModel: chat.testModel });
+  assert.equal(events.at(-1).kind, 'done');
+  assert.deepEqual(events.filter(event => event.kind === 'perception-unavailable').map(({ reason, text }) => ({ reason, text })),
+    [{ reason: 'unreadable', text: NOT_READY_TEXT.unreadable }]);
+  assert.deepEqual(await fakeRecord(paths.record), [], 'no perception server');
+});

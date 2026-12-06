@@ -424,7 +424,7 @@ export function catalogueList(query?: string, sort?: CatalogueSort): Promise<Cat
   return request('catalogue-list', { query, sort });
 }
 
-export function catalogueVariants(repo: string): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true }> {
+export function catalogueVariants(repo: string): Promise<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true; tokenRefused?: true }> {
   return request('catalogue-variants', { repo });
 }
 
@@ -482,6 +482,11 @@ export function setProjectPerception(folder: string, mode: ProjectPerceptionMode
 
 export function onPerceptionEvent(listener: (event: PerceptionEvent) => void): () => void {
   return window.openagent.onPerceptionEvent(({ type: _type, ...rest }) => listener(rest as PerceptionEvent));
+}
+
+/** The engine's thread died on its own: `message` says whether it is starting again. */
+export function onBackendStopped(listener: (stopped: { restarting: boolean; message: string }) => void): () => void {
+  return window.openagent.onBackendStoppedEvent(({ restarting, message }) => listener({ restarting, message }));
 }
 
 // Opens the settings dialog on a tab from anywhere in the page (App.tsx listens), e.g. « Ouvrir Perception ».

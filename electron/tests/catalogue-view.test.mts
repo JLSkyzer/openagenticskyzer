@@ -245,6 +245,16 @@ test('the versions of a repository read only in part are said incomplete', async
   assert.match(section, /answer\.truncated &&[\s\S]{0,200}VARIANTS_TRUNCATED_TEXT/);
 });
 
+test('a token Hugging Face refuses is said above the listing and above the versions, in the engine\'s words', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const view = await import('../renderer-src/src/components/model/catalogue-view.ts');
+  const { HF_TOKEN_REFUSED_NOTICE } = await import('../core/catalogue-service.mts');
+  assert.equal(view.TOKEN_REFUSED_TEXT, HF_TOKEN_REFUSED_NOTICE);
+  const section = await readFile(new URL('../renderer-src/src/components/model/CatalogueSection.tsx', import.meta.url), 'utf8');
+  assert.match(section, /answer\.tokenRefused &&[\s\S]{0,200}TOKEN_REFUSED_TEXT/);
+  assert.match(section, /view\?\.tokenRefused &&[\s\S]{0,200}TOKEN_REFUSED_TEXT/);
+});
+
 test('final review N2-N3: a version\'s note is true before the install, with or without a current model', () => {
   assert.doesNotMatch(variantInstall('unknown').note!, /ton modèle actuel/);
   assert.match(variantInstall('no').note!, /Il sera installé sans être activé\./);

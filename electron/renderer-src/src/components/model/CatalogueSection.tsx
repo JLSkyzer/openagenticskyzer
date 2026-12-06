@@ -16,7 +16,7 @@ import { cleanIpcError } from '../../ipc/errors';
 import { formatBytes } from '../../../../core/units.mts';
 import {
   closeDropsJob, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, jobDoneText, NO_HASH_TEXT,
-  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, retryInstall, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, variantInstall, VARIANTS_TRUNCATED_TEXT,
+  progressOf, recommendationText, RELOOK_DELAY_MS, relookPlan, retryInstall, slowNote, SORT_OPTIONS, sortItems, starParts, TOO_LATE_TO_CANCEL, toolsCutText, TOKEN_REFUSED_TEXT, variantInstall, VARIANTS_TRUNCATED_TEXT,
   type CatalogueSortChoice,
 } from './catalogue-view';
 
@@ -131,7 +131,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
   busyKey: string | null;
 }) {
   const action = variantInstall(tools);
-  const [answer, setAnswer] = useState<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true } | null>(null);
+  const [answer, setAnswer] = useState<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true; tokenRefused?: true } | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -142,7 +142,12 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
   }, [repo]);
   if (error) return <div data-testid="oa-catalogue-variants-error" className="text-xs text-red-400">{error}</div>;
   if (!answer) return <div className="text-xs text-gray-600">Lecture des versions…</div>;
-  const incomplete = answer.truncated && <span data-testid="oa-catalogue-variants-truncated" className="text-xs text-yellow-600">{VARIANTS_TRUNCATED_TEXT}</span>;
+  const incomplete = (
+    <>
+      {answer.truncated && <span data-testid="oa-catalogue-variants-truncated" className="text-xs text-yellow-600">{VARIANTS_TRUNCATED_TEXT}</span>}
+      {answer.tokenRefused && <span data-testid="oa-catalogue-variants-token-refused" className="text-xs text-yellow-600">{TOKEN_REFUSED_TEXT}</span>}
+    </>
+  );
   if (answer.variants.length === 0) {
     return (
       <div className="flex flex-col gap-1">
@@ -386,6 +391,10 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
               <span className="text-xs text-red-400">{listError}</span>
               <button type="button" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={buttonClass}>Réessayer</button>
             </div>
+          )}
+
+          {view?.tokenRefused && !loading && (
+            <div data-testid="oa-catalogue-token-refused" className="mb-3 text-xs text-yellow-600">{TOKEN_REFUSED_TEXT}</div>
           )}
 
           {toolsCutText(relook) && (

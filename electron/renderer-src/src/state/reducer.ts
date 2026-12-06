@@ -43,6 +43,9 @@ export interface ChatState {
   // The last message's images went to the chat model unseen (`perception-unavailable`): shown with « Ouvrir
   // Perception » until the next send, or until another conversation or a cut view takes its place.
   perceptionNotice: PerceptionNotice | null;
+  // What the engine said about the last turn (`notice`: a context file not loaded, a conversation not saved): kept
+  // after the turn ends, until the same moments as perceptionNotice.
+  turnNotices: string[];
   // A summary of the conversation is being made in the background: `compactionId` is the id its
   // closing event will carry. It rewrites the branch on screen, so branch operations wait for it.
   compacting: boolean;
@@ -95,6 +98,7 @@ export const initialChatState: ChatState = {
   currentBranchId: 'main',
   notice: null,
   perceptionNotice: null,
+  turnNotices: [],
   compacting: false,
   compactionId: null,
   completedTurns: 0,
@@ -218,6 +222,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         error: null,
         notice: `Branche '${action.label}' créée.`,
         perceptionNotice: null,
+        turnNotices: [],
       };
 
     case 'branch-switched':
@@ -238,6 +243,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         error: null,
         notice: null,
         perceptionNotice: null,
+        turnNotices: [],
       };
 
     case 'branch-failed':
@@ -261,7 +267,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'messages-truncated':
       if (state.agentRunning || state.compacting) return state;
       // The preview closes: the reply it came from may be cut away.
-      return { ...state, messages: state.messages.slice(0, action.keep), truncatedTo: action.keep, artifact: null, reasoningChoices: {}, error: null, notice: null, perceptionNotice: null };
+      return { ...state, messages: state.messages.slice(0, action.keep), truncatedTo: action.keep, artifact: null, reasoningChoices: {}, error: null, notice: null, perceptionNotice: null, turnNotices: [] };
 
     case 'send-started': {
       // `keep` (🔄 regenerate) cuts the view before the message is added — in the same step, so a send
@@ -284,6 +290,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         liveToolStarts: {},
         error: null,
         perceptionNotice: null,
+        turnNotices: [],
         phase: { phase: 'preparing' },
         turnStartedAt: action.startedAt ?? null,
         stopping: false,
@@ -338,6 +345,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       // Before the `seq` check: a run's snapshot (re-attach) does not hold this notice, so the event kept for it is
       // applied even when the snapshot is later. Applying it twice changes nothing.
       if (event.kind === 'perception-unavailable') return { ...state, perceptionNotice: unseenNotice(event.text) };
+      if (event.kind === 'notice') return state.turnNotices.includes(event.text) ? state : { ...state, turnNotices: [...state.turnNotices, event.text] };
       // Already held by the snapshot this run was re-attached from (or applied): skipped, so nothing is shown twice.
       if (typeof event.seq === 'number') {
         if (event.seq <= state.runSeq) return state;

@@ -929,7 +929,7 @@ async function estimateModel(payload) {
 const IMAGE_CONVERT_MS = 20_000;
 const IMAGE_CONVERT_FAILED = 'conversion de l’image impossible';
 const pendingConversions = new Map();
-function convertImage(image, signal) {
+function convertImage(image, signal, zone) {
   return new Promise((resolveImage, reject) => {
     if (signal?.aborted) { reject(signal.reason); return; }
     const id = randomUUID();
@@ -950,7 +950,7 @@ function convertImage(image, signal) {
       console.warn(`[perception] ${IMAGE_CONVERT_FAILED} : ${reason || 'refusée'}`);
       settle(new Error(reason || IMAGE_CONVERT_FAILED));
     });
-    parentPort.postMessage({ type: 'image-convert', id, base64: image.bytes.toString('base64') });
+    parentPort.postMessage({ type: 'image-convert', id, base64: image.bytes.toString('base64'), ...(zone === undefined ? {} : { zone }) });
   });
 }
 

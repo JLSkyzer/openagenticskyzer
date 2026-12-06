@@ -14,7 +14,7 @@ import { EngineGate, holdEngineFreed, type Release } from '../core/engine-gate.m
 import type { ChatMessage } from '../core/model-types.mts';
 import { perceptionMemory, perceptionModel } from '../core/perception-catalogue.mts';
 import { START_TOLERANCE_MS, describeProcess, serverRecordFile } from '../core/perception-orphans.cjs';
-import type { PerceptionReport } from '../core/perception-report.mts';
+import { readReport, type PerceptionReport } from '../core/perception-report.mts';
 import { ANSWER_FAILED, ANSWER_TOO_LONG, PerceptionServer, SERVER_EXITED, stopAllPerceptionServers, type StartOptions } from '../core/perception-server.mts';
 import {
   CONTEXT_CHARS, EMPTY_ANSWER, IMAGE_CONVERT_FAILED, IMAGE_UNREADABLE, MESSAGE_CHARS, PERCEPTION_INSTRUCTION, PerceptionSession, REPORT_MAX_TOKENS,
@@ -692,6 +692,40 @@ test('voir returns saved.perception with the report', async t => {
   const unreadable = await tool.execute({ question: 'q', image: 'faux.png' }, h.controller.signal) as { content: string; saved: { perception: PerceptionReport } };
   assert.equal(unreadable.saved.perception.status, 'failed');
   assert.ok(unreadable.content.startsWith('[Image « faux.png » : tu ne l’as PAS vue (image illisible'), unreadable.content);
+});
+
+test('voir on a zone: the image is cut first, the report names the zone; the whole of a large image suggests asking for one', async t => {
+  const h = await harness(t, { vars: { FAKE_LLAMA_REPLY: 'un bouton' }, vramFree: ENOUGH });
+  t.after(() => h.session().close());
+  const zones: (string | undefined)[] = [];
+  h.deps.convert = async (image, _signal, zone) => { zones.push(zone); return imageFromBytes(image.name, PNG); };
+  const large = Buffer.from(PNG);
+  large.writeUInt32BE(2560, 16);
+  const tool = voirTool({ session: h.session, folder: await project(h), ignoredPatterns: '', attachedImages: () => [imageFromBytes('ecran.png', large), imageFromBytes('petit.png', PNG)], context: () => '' });
+  const look = async (image: string, zone?: string) => {
+    const args: Record<string, unknown> = { question: 'q', image, ...(zone === undefined ? {} : { zone }) };
+    tool.validate(args);
+    return tool.execute(args, h.controller.signal) as Promise<{ content: string; saved: { perception: PerceptionReport } }>;
+  };
+  const whole = await look('ecran.png', 'entiere');
+  assert.equal(whole.saved.perception.large, true);
+  assert.match(whole.content, /redemande avec l’outil voir et une zone/);
+  const part = await look('ecran.png', 'haut-gauche');
+  assert.deepEqual(zones, ['haut-gauche']);
+  assert.equal(part.saved.perception.zone, 'haut-gauche');
+  assert.equal(part.saved.perception.large, undefined);
+  assert.match(part.content, /image « ecran\.png » \(zone haut-gauche\)/);
+  assert.deepEqual(readReport(part.saved.perception), part.saved.perception);
+  assert.deepEqual(readReport(whole.saved.perception), whole.saved.perception);
+  assert.equal((await look('petit.png')).saved.perception.large, undefined);
+  assert.throws(() => tool.validate({ question: 'q', image: 'petit.png', zone: 'ailleurs' }), /valeur non autorisée/);
+  // A cut that fails is a failed report: the whole image is never sent in its place.
+  const sent = (await h.requests()).length;
+  h.deps.convert = async () => { throw new Error('conversion de l’image impossible : délai dépassé'); };
+  const failed = await look('ecran.png', 'centre');
+  assert.equal(failed.saved.perception.status, 'failed');
+  assert.equal(failed.saved.perception.zone, 'centre');
+  assert.equal((await h.requests()).length, sent);
 });
 
 test('the exclusive reservation never leaks: a held lease would block the next shared request', async t => {

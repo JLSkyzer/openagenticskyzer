@@ -135,7 +135,7 @@ function pageGlobals({ width = 4, height = 3, png = PNG, jpeg = JPEG, seen = [] 
   class FakeBlob { parts: any[]; size: number; constructor(parts: any[]) { this.parts = parts; this.size = parts.reduce((n, p) => n + p.length, 0); } }
   const context = {
     globalCompositeOperation: 'source-over', fillStyle: '#000000',
-    drawImage() { steps.push('draw'); },
+    drawImage(...args: unknown[]) { steps.push(args.length > 3 ? `draw ${args.slice(1).join(',')}` : 'draw'); },
     fillRect(x: number, y: number, w: number, h: number) { steps.push(`fill ${this.globalCompositeOperation} ${this.fillStyle} ${x},${y},${w},${h}`); },
   };
   return {
@@ -190,6 +190,50 @@ test('the page script decodes exactly the given bytes in about:blank, and the wi
   assert.deepEqual(closed, ['bitmap']);
   assert.equal(subject.windows.length, 1);
   assert.deepEqual(subject.windows[0].calls, ['load:about:blank', 'destroy']);
+});
+
+/** A PNG signature and an IHDR announcing these sides: all that is read before the window decodes. */
+function sizedPng(width: number, height: number): Buffer {
+  const head = Buffer.alloc(24);
+  PNG.copy(head, 0, 0, 8);
+  head.writeUInt32BE(13, 8);
+  head.write('IHDR', 12, 'latin1');
+  head.writeUInt32BE(width, 16);
+  head.writeUInt32BE(height, 20);
+  return head;
+}
+
+test('a zone is cut out of a PNG at its own scale; a JPEG is read too; the request carries the zone', async () => {
+  const steps: string[] = [];
+  const subject = converter(async code => runInNewContext(code, pageGlobals({ width: 1000, height: 800, steps })));
+  assert.deepEqual(await subject.convert(sizedPng(1000, 800), 'bas-droite'), PNG);
+  assert.deepEqual(steps, ['draw 450,360,550,440,0,0,550,440', 'image/png']);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 3, 0, 4, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2]);
+  assert.deepEqual(await subject.convert(jpeg, 'centre'), PNG);
+  const replies: any[] = [];
+  const asked: unknown[] = [];
+  await handleImageConvert({ ...request(sizedPng(10, 10)), zone: 'haut' }, async (_bytes: Buffer, zone?: string) => { asked.push(zone); return PNG; }, (reply: unknown) => replies.push(reply));
+  assert.deepEqual(asked, ['haut']);
+  assert.equal(replies[0].ok, true);
+});
+
+test('a zone is refused, with no window, for an unknown name, a GIF, an unreadable or an oversized header', async () => {
+  const subject = converter(never);
+  await assert.rejects(subject.convert(sizedPng(10, 10), 'ailleurs'), { message: 'zone inconnue' });
+  await assert.rejects(subject.convert(sizedPng(10, 10), '__proto__'), { message: 'zone inconnue' });
+  await assert.rejects(subject.convert(Buffer.from('GIF89a000000'), 'haut'), /découpage impossible/);
+  await assert.rejects(subject.convert(PNG, 'haut'), /découpage impossible/);
+  await assert.rejects(subject.convert(sizedPng(IMAGE_CONVERT_MAX_SIDE + 1, 10), 'haut'), /image trop grande/);
+  assert.equal(subject.windows.length, 0);
+  const replies: any[] = [];
+  await handleImageConvert({ ...request(sizedPng(10, 10)), zone: 'haut' }, async () => { throw new Error('x'); }, (reply: unknown) => replies.push(reply));
+  assert.equal(replies[0].error, 'conversion de l’image impossible : l’outil de conversion a échoué (l’image n’est pas forcément en cause)');
+});
+
+test('the zones main cuts are those voir offers', async () => {
+  const { IMAGE_ZONES } = require('../image-convert.cjs');
+  const { VOIR_ZONES } = await import('../core/perception.mts');
+  assert.deepEqual(['entiere', ...Object.keys(IMAGE_ZONES)].sort(), [...VOIR_ZONES].sort());
 });
 
 test('a WebP the decoder cannot read blames the image; a window that fails blames the tool', async () => {

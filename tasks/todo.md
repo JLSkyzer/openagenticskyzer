@@ -3845,6 +3845,12 @@ Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localB
 
 **Restent** : lots B, C et D du week-end sans relecture ; mineurs de la relecture du lot A ; règle du 401 Hugging Face (jeton refusé ou dépôt introuvable) à revérifier dans le code.
 
+## Lot — `voir` sur une zone d'image (2026-12-06)
+
+Conception : `docs/superpowers/specs/2026-12-06-voir-zone-design.md` (approche A approuvée). Paramètre `zone` de `voir`, découpage dans la fenêtre isolée de conversion, zone nommée dans le rapport, indice pour les grandes images PNG.
+
+**Non vérifié** : aucun essai avec un vrai modèle (le bouton dupliqué reste à rejouer, après avoir prévenu l'utilisateur) ; découpage jamais fait par un vrai Chromium (fausse fenêtre dans les tests) ; la zone n'est pas affichée dans les rapports de l'interface.
+
 ## Après tout ce qui était prévu — idées des notes de préparation (ajouté le 2026-12-06)
 
 **Quand.** Seulement après le programme déjà prévu : suite de la perception (audio puis vidéo), audit des outils, décision sur le pack CUDA, restes des lots du week-end et de l'ajout de Claude, points de `tasks/plus-tard.txt`.

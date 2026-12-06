@@ -14,11 +14,11 @@ Le modèle de perception réduit l'image avant de la lire : sur une capture d'é
 
 ## Comportement
 
-- Paramètre `zone` de `voir` : `entiere` (défaut, aussi quand il est absent ou vide), `haut-gauche`, `haut-droite`, `bas-gauche`, `bas-droite`, `centre`, `haut`, `bas`, `gauche`, `droite`.
+- Paramètre `zone` de `voir` : `entiere` (défaut, aussi quand il est absent), `haut-gauche`, `haut-droite`, `bas-gauche`, `bas-droite`, `centre`, `haut`, `bas`, `gauche`, `droite`.
 - Quarts et moitiés prennent 55 % du côté coupé, pour qu'un élément sur la frontière reste entier ; `centre` prend la moitié centrale de chaque côté.
-- Le découpage se fait dans la fenêtre cachée et isolée qui convertit déjà le WebP (`image-convert.cjs`), pour PNG, JPEG, WebP et GIF (première image). Les dimensions annoncées par l'en-tête sont vérifiées avant tout décodage (8192 px par côté au plus). Le résultat est un PNG, ou un JPEG s'il dépasse 10 Mio. Pas d'agrandissement.
+- Le découpage se fait dans la fenêtre cachée et isolée qui convertit déjà le WebP (`image-convert.cjs`), pour PNG, JPEG et WebP (un GIF est refusé : les dimensions de ses images ne tiennent pas dans son seul en-tête). Les dimensions annoncées par l'en-tête sont vérifiées avant tout décodage (8192 px par côté au plus). Le résultat est un PNG, ou un JPEG s'il dépasse 10 Mio. Pas d'agrandissement.
 - Le rapport enregistré porte la zone ; son bloc transmis au modèle de discussion la nomme.
-- Pour une grande image regardée entière (plus de 1600 px sur un côté), le bloc transmis ajoute qu'on peut redemander une zone avec `voir`.
+- Pour une grande image PNG (ou WebP convertie en PNG) regardée entière (plus de 1600 px sur un côté), le bloc transmis ajoute qu'on peut redemander une zone avec `voir`.
 - Un découpage qui échoue donne un rapport « échec » avec sa raison ; jamais l'image entière à la place, sans le dire.
 
 ## Hors périmètre

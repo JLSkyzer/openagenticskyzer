@@ -39,6 +39,17 @@ const TIMED_OUT = 'conversion de l’image WebP impossible : délai dépassé';
 const BUSY = 'conversion de l’image WebP impossible : trop de conversions en cours';
 const CLOSING = 'conversion de l’image WebP impossible : l’app se ferme';
 
+// The zones `voir` may ask for (core/perception.mts::VOIR_ZONES), as [x, y, width, height] fractions of the image.
+// Quarters and halves take 55 % of the side they cut, so that something on the middle line stays whole in one of them.
+const IMAGE_ZONES = {
+  'haut-gauche': [0, 0, 0.55, 0.55], 'haut-droite': [0.45, 0, 0.55, 0.55],
+  'bas-gauche': [0, 0.45, 0.55, 0.55], 'bas-droite': [0.45, 0.45, 0.55, 0.55],
+  centre: [0.25, 0.25, 0.5, 0.5],
+  haut: [0, 0, 1, 0.55], bas: [0, 0.45, 1, 0.55], gauche: [0, 0, 0.55, 1], droite: [0.45, 0, 0.55, 1],
+};
+const UNKNOWN_ZONE = 'zone inconnue';
+const NOT_CROPPABLE = 'découpage impossible : image PNG, JPEG ou WebP attendue';
+
 /** A refusal written here, in French: its message may be shown. Any other error is answered with FAILED. */
 class ConvertError extends Error {}
 
@@ -86,6 +97,42 @@ function checkWebp(bytes) {
   if (sides.some(side => side > IMAGE_CONVERT_MAX_SIDE)) throw new ConvertError(TOO_LARGE);
 }
 
+/** The sides a PNG's header or a JPEG's frame headers announce; empty when none can be read. */
+function announcedSides(bytes) {
+  if (bytes.length >= 24 && bytes.subarray(0, 8).equals(PNG_SIGNATURE) && bytes.toString('latin1', 12, 16) === 'IHDR') {
+    return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  }
+  const sides = [];
+  if (!bytes.subarray(0, 3).equals(JPEG_SIGNATURE)) return sides;
+  for (let at = 2; at + 4 <= bytes.length && bytes[at] === 0xff;) {
+    const marker = bytes[at + 1];
+    if (marker === 0xff) { at += 1; continue; } // fill byte
+    if (marker === 0xda) return sides; // the scan begins: every frame header comes before it
+    const size = bytes.readUInt16BE(at + 2);
+    if (size < 2 || at + 2 + size > bytes.length) return [];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (size < 7) return [];
+      sides.push(bytes.readUInt16BE(at + 7), bytes.readUInt16BE(at + 5));
+    }
+    at += 2 + size;
+  }
+  return [];
+}
+
+/** Throws unless `bytes` is an image this window may decode: a WebP to convert, or, to cut a zone out of it, a PNG,
+ * a JPEG or a WebP — small enough in bytes and in announced pixels. */
+function checkImage(bytes, zone) {
+  if (zone === undefined || isWebp(bytes)) { checkWebp(bytes); }
+  else {
+    if (!Buffer.isBuffer(bytes)) throw new ConvertError(NOT_CROPPABLE);
+    if (bytes.length > IMAGE_CONVERT_MAX_BYTES) throw new ConvertError(TOO_HEAVY.replace(' WebP', ''));
+    const sides = announcedSides(bytes);
+    if (sides.length === 0 || sides.includes(0)) throw new ConvertError(NOT_CROPPABLE);
+    if (sides.some(side => side > IMAGE_CONVERT_MAX_SIDE)) throw new ConvertError(TOO_LARGE);
+  }
+  if (zone !== undefined && !Object.hasOwn(IMAGE_ZONES, zone)) throw new ConvertError(UNKNOWN_ZONE);
+}
+
 /**
  * The encoding to answer with: the PNG while it fits in `maxBytes`, else the JPEG while it fits, else null. `encode(type,
  * quality)` gives an object with a `size`. Runs IN THE CONVERSION WINDOW too: it can use nothing of this file.
@@ -98,7 +145,7 @@ async function chooseEncoding(encode, maxBytes, jpegQuality) {
 }
 
 /** Runs IN THE CONVERSION WINDOW (its source is sent there): it can use nothing of this file. */
-async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose) {
+async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose, zone) {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -107,15 +154,21 @@ async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose) {
   catch { return { refused: 'decode' }; } // the decoder refused the content: the image's fault, not the tool's
   try {
     if (bitmap.width > maxSide || bitmap.height > maxSide) return { refused: 'side' };
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    // With a zone, only its rectangle of the picture is drawn, at the picture's own scale.
+    const x = zone ? Math.floor(zone[0] * bitmap.width) : 0;
+    const y = zone ? Math.floor(zone[1] * bitmap.height) : 0;
+    const width = zone ? Math.max(1, Math.min(bitmap.width - x, Math.round(zone[2] * bitmap.width))) : bitmap.width;
+    const height = zone ? Math.max(1, Math.min(bitmap.height - y, Math.round(zone[3] * bitmap.height))) : bitmap.height;
+    const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext('2d');
-    context.drawImage(bitmap, 0, 0);
+    if (zone) context.drawImage(bitmap, x, y, width, height, 0, 0, width, height);
+    else context.drawImage(bitmap, 0, 0);
     const encoded = await choose((type, quality) => {
       if (type !== 'image/jpeg') return canvas.convertToBlob({ type });
       // JPEG has no transparency: white is painted under the pixels, or what was transparent would turn black.
       context.globalCompositeOperation = 'destination-over';
       context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, bitmap.width, bitmap.height);
+      context.fillRect(0, 0, width, height);
       return canvas.convertToBlob({ type, quality });
     }, maxBytes, jpegQuality);
     if (!encoded) return { refused: 'bytes' };
@@ -133,8 +186,10 @@ async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose) {
 
 /** The script run in the window. The only data in it is the base64 this process encodes itself from the bytes, so
  * its alphabet is A-Z a-z 0-9 + / = by construction, written as a JSON string literal: it cannot be read as code. */
-function pageScript(bytes) {
-  return `(${decodeInPage})(${JSON.stringify(bytes.toString('base64'))}, ${IMAGE_CONVERT_MAX_SIDE}, ${IMAGE_CONVERT_MAX_BYTES}, ${IMAGE_CONVERT_JPEG_QUALITY}, ${chooseEncoding})`;
+function pageScript(bytes, zone) {
+  // The rectangle is this file's own table's: the zone's name never reaches the script.
+  const rectangle = zone === undefined ? 'null' : JSON.stringify(IMAGE_ZONES[zone]);
+  return `(${decodeInPage})(${JSON.stringify(bytes.toString('base64'))}, ${IMAGE_CONVERT_MAX_SIDE}, ${IMAGE_CONVERT_MAX_BYTES}, ${IMAGE_CONVERT_JPEG_QUALITY}, ${chooseEncoding}, ${rectangle})`;
 }
 
 /** The PNG or JPEG the page answered, checked: the renderer that decoded hostile bytes is not trusted. */
@@ -209,7 +264,7 @@ function createWebpConverter({ openWindow = () => openConversionWindow(), timeou
       window.webContents.once('render-process-gone', () => settle(job, new ConvertError(FAILED)));
       await window.loadURL('about:blank');
       if (job.done) return;
-      settle(job, null, readResult(await window.webContents.executeJavaScript(pageScript(job.bytes))));
+      settle(job, null, readResult(await window.webContents.executeJavaScript(pageScript(job.bytes, job.zone))));
     } catch (error) {
       // A refusal written here keeps its words; anything else is the tool failing: logged, and said as FAILED.
       if (!(error instanceof ConvertError)) console.error(`[perception] ${FAILED} : ${String(error instanceof Error ? error.message : error).slice(0, 300)}`);
@@ -217,11 +272,11 @@ function createWebpConverter({ openWindow = () => openConversionWindow(), timeou
     }
   }
 
-  /** WebP bytes → PNG or JPEG bytes. */
-  async function convert(bytes) {
-    checkWebp(bytes);
+  /** WebP bytes → PNG or JPEG bytes; with `zone` (IMAGE_ZONES), that part of a PNG, JPEG or WebP. */
+  async function convert(bytes, zone) {
+    checkImage(bytes, zone);
     return new Promise((resolve, reject) => {
-      const job = { bytes, resolve, reject, window: null, done: false, timer: null, deadline: Date.now() + timeoutMs };
+      const job = { bytes, zone, resolve, reject, window: null, done: false, timer: null, deadline: Date.now() + timeoutMs };
       if (active.size >= maxActive && waiting.length >= maxWaiting) { reject(new ConvertError(BUSY)); return; }
       job.timer = setTimeout(() => settle(job, new ConvertError(TIMED_OUT), undefined, true), timeoutMs);
       if (active.size < maxActive) void run(job); else waiting.push(job);
@@ -240,36 +295,40 @@ const converter = createWebpConverter();
 
 /** WebP bytes → PNG bytes (JPEG when the PNG is over 10 Mio), in a hidden sandboxed window (createImageBitmap +
  * OffscreenCanvas). 15 s, 8192 px per side at most. Rejects what is not a WebP without any window. */
-const convertWebpToPng = bytes => converter.convert(bytes);
+const convertWebpToPng = (bytes, zone) => converter.convert(bytes, zone);
 const closeImageConversions = () => converter.closeAll();
 
 /** The bytes of a request, refused from the length of their base64 before anything is decoded. */
-function requestBytes(base64) {
-  if (typeof base64 !== 'string') throw new ConvertError(NOT_WEBP);
+function requestBytes(base64, zone) {
+  const refused = zone === undefined ? NOT_WEBP : NOT_CROPPABLE;
+  if (typeof base64 !== 'string') throw new ConvertError(refused);
   if (base64.length > MAX_BASE64) throw new ConvertError(TOO_HEAVY);
-  if (!BASE64.test(base64)) throw new ConvertError(NOT_WEBP);
+  if (!BASE64.test(base64)) throw new ConvertError(refused);
   const bytes = Buffer.from(base64, 'base64');
   if (bytes.length > IMAGE_CONVERT_MAX_BYTES) throw new ConvertError(TOO_HEAVY);
-  if (!isWebp(bytes)) throw new ConvertError(NOT_WEBP);
+  if (zone === undefined && !isWebp(bytes)) throw new ConvertError(NOT_WEBP);
   return bytes;
 }
 
-/** Answers one worker request { type: 'image-convert', id, base64 } with { type: 'image-converted', id, ok,
+/** Answers one worker request { type: 'image-convert', id, base64, zone? } with { type: 'image-converted', id, ok,
  * base64 | error }. Never rejects. */
 async function handleImageConvert(message, convert, reply) {
   const id = message?.id;
+  const zone = message?.zone;
   let answer;
   try {
-    const image = await convert(requestBytes(message?.base64));
+    const image = await convert(requestBytes(message?.base64, zone), zone);
     answer = { type: 'image-converted', id, ok: true, base64: image.toString('base64') };
   } catch (error) {
     if (!(error instanceof ConvertError)) console.error(`[perception] ${FAILED} : ${String(error instanceof Error ? error.message : error).slice(0, 300)}`);
-    answer = { type: 'image-converted', id, ok: false, error: error instanceof ConvertError ? error.message : FAILED };
+    const said = error instanceof ConvertError ? error.message : FAILED;
+    // Cutting a zone out of a PNG or a JPEG converts no WebP: the reason does not claim one.
+    answer = { type: 'image-converted', id, ok: false, error: zone === undefined ? said : said.replaceAll(' WebP', '') };
   }
   try { reply(answer); } catch (error) { console.error(`[perception] réponse de conversion non transmise : ${error instanceof Error ? error.message : error}`); }
 }
 
 module.exports = {
   handleImageConvert, convertWebpToPng, closeImageConversions, createWebpConverter, openConversionWindow, chooseEncoding, ConvertError,
-  IMAGE_CONVERT_MAX_SIDE, IMAGE_CONVERT_MAX_BYTES, IMAGE_CONVERT_MS,
+  IMAGE_CONVERT_MAX_SIDE, IMAGE_CONVERT_MAX_BYTES, IMAGE_CONVERT_MS, IMAGE_ZONES,
 };

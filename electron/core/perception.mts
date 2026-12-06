@@ -42,6 +42,14 @@ export const TOGETHER_MARGIN_BYTES = 536_870_912;
 export const EMPTY_ANSWER = 'réponse vide du modèle de perception';
 export const TRUNCATED_REPORT = '[rapport tronqué]';
 export const SESSION_CLOSED = 'La session de perception est terminée.';
+/** What `voir` may look at: the whole image, or a part cut out of it (image-convert.cjs::IMAGE_ZONES). */
+export const VOIR_ZONES = ['entiere', 'haut-gauche', 'haut-droite', 'bas-gauche', 'bas-droite', 'centre', 'haut', 'bas', 'gauche', 'droite'];
+export const ZONE_FAILED = 'le découpage de l’image a échoué : la zone n’a pas été regardée';
+export const ZONE_ON_GIF = 'zone impossible sur un GIF : redemande l’image entière';
+/** A side past this makes an image « large »: its report suggests asking for a zone. Judgement, not measured. */
+export const LARGE_IMAGE_SIDE = 1600;
+const largeImage = ({ mime, bytes }: PerceptionImage) =>
+  mime === 'image/png' && bytes.length >= 24 && Math.max(bytes.readUInt32BE(16), bytes.readUInt32BE(20)) > LARGE_IMAGE_SIDE;
 
 export const PERCEPTION_INSTRUCTION = `Tu es le module de perception d’un assistant. Tu reçois une image, une question et un court extrait de la conversation. Réponds en français, en 12 lignes au plus :
 1. ce qui est visible, sans rien supposer ;
@@ -187,8 +195,9 @@ export interface SessionDeps {
   chatLoaded(): boolean;
   memory(): Promise<{ vramFree: number | null; ramFree: number }>;
   holdFreedEngine(signal: AbortSignal): Promise<Release>;
-  /** WebP → PNG, or JPEG when the PNG would be over MAX_IMAGE_BYTES (image-convert.cjs) */
-  convert(image: PerceptionImage, signal: AbortSignal): Promise<PerceptionImage>;
+  /** WebP → PNG, or JPEG when the PNG would be over MAX_IMAGE_BYTES (image-convert.cjs); with `zone`, that part of a
+   * PNG, JPEG or WebP. */
+  convert(image: PerceptionImage, signal: AbortSignal, zone?: string): Promise<PerceptionImage>;
   /** `extra.index` counts from 1 among the images actually sent, `extra.count` is their number. */
   phase(name: 'perception-preparing' | 'perception-loading' | 'perception-analyzing', extra?: { index: number; count: number }): void;
   log(event: { step: 'auto' | 'voir'; regime: Regime; images: number; loadMs: number | null; durationMs: number; ok: boolean; message?: string; text?: string }): void;
@@ -284,7 +293,7 @@ export class PerceptionSession {
 
   /** One image for the `voir` tool: the server of this cycle if it runs, else one started now. Never throws for a
    * failure of the image, the start or the answer (a `failed` report); a stop closes the session and rejects. */
-  async ask(image: PerceptionImage, question: string, context: string, source?: ReportSource): Promise<PerceptionReport> {
+  async ask(image: PerceptionImage, question: string, context: string, source?: ReportSource, zone?: string): Promise<PerceptionReport> {
     const from: ReportSource = source ?? { kind: 'attachment', name: image.name, sha256: image.sha256 };
     const began = this.#deps.now();
     try {
@@ -292,7 +301,7 @@ export class PerceptionSession {
       this.#deps.phase('perception-preparing');
       let loadMs: number | null = null;
       let report!: PerceptionReport;
-      const prepared = await this.#prepare(image);
+      const prepared = await this.#prepare(image, zone);
       if ('failure' in prepared) report = this.#failed(from, question, prepared.failure, 0);
       else {
         const ready = prepared.image;
@@ -309,9 +318,10 @@ export class PerceptionSession {
         }
         if (server) {
           this.#deps.phase('perception-analyzing', { index: 1, count: 1 });
-          report = await this.#analyze(server, ready, question, context, from);
+          report = await this.#analyze(server, ready, question, context, from, zone === undefined);
         }
       }
+      if (zone !== undefined) report = { ...report, zone };
       this.#deps.log({
         step: 'voir', regime: this.#lastRegime ?? 'together', images: 1, loadMs, durationMs: this.#deps.now() - began,
         ok: report.status === 'ok', ...(report.status === 'failed' ? { message: report.text } : {}),
@@ -354,25 +364,29 @@ export class PerceptionSession {
    * again: its type is what its bytes say, and that is the type sent). The user's file is blamed (IMAGE_UNREADABLE) only
    * when it fails the checks itself; a conversion that fails says its own reason (it tells the file's fault from the
    * tool's), or IMAGE_CONVERT_FAILED when it gives none or answers something unusable. */
-  async #prepare(image: PerceptionImage): Promise<{ image: PerceptionImage } | { failure: string }> {
+  async #prepare(image: PerceptionImage, zone?: string): Promise<{ image: PerceptionImage } | { failure: string }> {
     if (!imageReadable(image)) return { failure: IMAGE_UNREADABLE };
-    if (image.mime !== 'image/webp') return { image };
+    if (zone === undefined && image.mime !== 'image/webp') return { image };
+    if (zone !== undefined && image.mime === 'image/gif') return { failure: ZONE_ON_GIF };
+    const nothing = zone === undefined ? IMAGE_CONVERT_FAILED : ZONE_FAILED;
     let converted: PerceptionImage;
     try {
-      converted = await untilAborted(this.#deps.convert(image, this.#signal), this.#signal);
+      converted = await untilAborted(this.#deps.convert(image, this.#signal, zone), this.#signal);
     } catch (error) {
       if (this.#signal.aborted) throw error;
       const reason = error instanceof Error ? error.message.trim() : '';
-      return { failure: reason || IMAGE_CONVERT_FAILED };
+      return { failure: reason || nothing };
     }
     return converted && (converted.mime === 'image/png' || converted.mime === 'image/jpeg') && imageReadable(converted)
-      ? { image: converted } : { failure: IMAGE_CONVERT_FAILED };
+      ? { image: converted } : { failure: nothing };
   }
 
-  async #analyze(server: PerceptionServer, image: PerceptionImage, question: string, context: string, source: ReportSource): Promise<PerceptionReport> {
+  async #analyze(server: PerceptionServer, image: PerceptionImage, question: string, context: string, source: ReportSource, whole = true): Promise<PerceptionReport> {
     const began = this.#deps.now();
-    const report = (status: PerceptionReport['status'], text: string): PerceptionReport =>
-      ({ source, model: { id: this.#model.id, name: this.#model.name }, question, status, text, durationMs: this.#deps.now() - began });
+    const report = (status: PerceptionReport['status'], text: string): PerceptionReport => ({
+      source, model: { id: this.#model.id, name: this.#model.name }, question, status, text, durationMs: this.#deps.now() - began,
+      ...(whole && status === 'ok' && largeImage(image) ? { large: true as const } : {}),
+    });
     try {
       const answer = await server.ask(perceptionBody({ image, question, context }), this.#signal);
       const text = answer.content.trim();
@@ -507,6 +521,7 @@ export function voirTool(p: { session: () => PerceptionSession; folder: string; 
     properties: {
       question: { type: 'string', maxLength: 1000, description: 'La question sur l’image' },
       image: { type: 'string', maxLength: 500, description: 'nom d’une image jointe, ou chemin d’une image du projet' },
+      zone: { type: 'string', enum: VOIR_ZONES, description: 'entiere (par défaut), ou la partie à agrandir pour voir de petits détails' },
     },
     required: ['question', 'image'],
     execute: async (args, signal) => {
@@ -519,7 +534,8 @@ export function voirTool(p: { session: () => PerceptionSession; folder: string; 
         : await projectImage(wanted, signal);
       const question = (args.question as string).trim() || 'Décris cette image.';
       looks += 1;
-      const report = await session.ask(target.image, question, p.context(), target.source);
+      const zone = typeof args.zone === 'string' && args.zone !== 'entiere' ? args.zone : undefined;
+      const report = await session.ask(target.image, question, p.context(), target.source, zone);
       const name = target.source.kind === 'file' ? target.source.path : target.source.name;
       return { content: report.status === 'ok' ? wireReport(report) : notSeen(name, report.text), saved: { perception: report } };
     },

@@ -208,7 +208,8 @@ export const LISTENING_NOT_READY_TEXT: Record<ListeningNotReadyReason, string> =
   'audio-model-missing': 'le modèle d’écoute choisi n’est pas téléchargé',
 };
 
-export interface ListeningInputs extends ReadinessInputs { media: RuntimeState; globalAudioModel: string }
+/** `needsMedia` false (the microphone, whose WAV the page makes): FFmpeg is not required. Absent: it is. */
+export interface ListeningInputs extends ReadinessInputs { media: RuntimeState; globalAudioModel: string; needsMedia?: boolean }
 
 /** Whether a turn may listen, and with which model. The switch, the llama.cpp program and the project's choice are the
  * images'; then FFmpeg, then a model that can listen (the project's own, else the global one) that is downloaded. */
@@ -217,7 +218,7 @@ export function listeningReadiness(p: ListeningInputs): ListeningReadiness {
   if (!(mode === 'on' || (mode === 'inherit' && p.enabled))) return { ready: false, reason: 'off' };
   if (p.runtime === 'absent') return { ready: false, reason: 'no-runtime' };
   if (p.runtime === 'outdated') return { ready: false, reason: 'outdated-runtime' };
-  if (p.media !== 'installed') return { ready: false, reason: 'no-media-runtime' };
+  if (p.needsMedia !== false && p.media !== 'installed') return { ready: false, reason: 'no-media-runtime' };
   const id = p.project?.audioModelId ?? p.globalAudioModel;
   if (!id) return { ready: false, reason: 'no-audio-model' };
   const model = perceptionModel(id);

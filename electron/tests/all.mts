@@ -30,6 +30,7 @@ import './context-usage.test.mts';
 import './worker-compact.test.mts';
 import './main-routing.test.mts';
 import './main-permissions.test.mts';
+import './worker-mic.test.mts';
 import './chat-compaction.test.mts';
 import './prompts.test.mts';
 import './prompt-logic.test.mts';

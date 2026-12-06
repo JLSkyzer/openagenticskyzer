@@ -67,6 +67,7 @@ import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, listeningR
 import { ListeningSession, listenTool } from './core/listening.mts';
 import { reportForMedia } from './core/perception-report.mts';
 import { extractPcm, probeDuration } from './core/audio-extract.mts';
+import { pcmFromWav, BAD_WAV } from './core/audio-chunks.mts';
 import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
 import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
 import { killRecordedServer, killRecordedServers, serverRecordFile } from './core/perception-orphans.cjs';
@@ -419,7 +420,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -1108,15 +1109,96 @@ async function turnPerception(folder, config) {
 
 /** Whether a turn in `folder` may listen (core/perception-store.mts::listeningReadiness): the images' conditions, FFmpeg
  * installed and a downloaded model that can listen. Unreadable state: the reason 'unreadable', never a silent skip. */
-async function turnListening(folder, config) {
+async function turnListening(folder, config, { needsMedia = true } = {}) {
   return listeningReadinessOf(async () => {
     if (!config) throw new Error('réglages globaux illisibles');
     const [runtime, media, installed, project] = await Promise.all([perceptionRuntime.status(), mediaRuntime.status(), perceptionStore.installed(), perceptionStore.project(folder)]);
     return {
       enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', globalAudioModel: config.perception_audio_model ?? '',
-      project, runtime: runtime.state, media: media.state, installed,
+      project, runtime: runtime.state, media: media.state, installed, needsMedia,
     };
   }, error => console.warn(`[perception] état de l’écoute illisible : ${error instanceof Error ? error.message : error}`));
+}
+
+/** A listening session (core/listening.mts) wired to the app: the perception server, FFmpeg, and the chat engine's lease.
+ * `phase` shows the progress, `log` writes the turn log, `beforeHold` frees another session's engine before this one takes
+ * it. Shared by a turn (sound and video attached, listen_to_audio) and the microphone (op transcribe-mic). */
+function makeListeningSession({ model, signal, phase, log, beforeHold, starts }) {
+  return new ListeningSession({
+    model,
+    signal,
+    deps: {
+      startServer: signal => {
+        const start = (async () => {
+          await untilAborted(Promise.all([...perceptionWrites]), signal);
+          await untilAborted(estimateJobs.idle(), signal);
+          const launch = await perceptionLaunch();
+          if (!launch) throw new Error(NOT_READY_TEXT['no-runtime']);
+          const installed = (await perceptionStore.installed()).find(entry => entry.id === model.id);
+          if (!installed) throw new Error(LISTENING_NOT_READY_TEXT['audio-model-missing']);
+          const paths = perceptionFilePaths(model, installed);
+          const server = await PerceptionServer.start({
+            launch, model: paths.model, mmproj: paths.mmproj, imageTokens: model.imageTokens,
+            recordFile: serverRecordFile(PERCEPTION_SERVERS_DIR), onLog: line => log({ event: 'perception-server', line }),
+          }, signal);
+          if (signal.aborted) { await server.stop(); throw signal.reason; }
+          return server;
+        })();
+        const settled = start.then(() => undefined, () => undefined);
+        starts.add(settled);
+        void settled.then(() => starts.delete(settled));
+        return start;
+      },
+      extract: async (file, range, signal) => {
+        const programs = await mediaPrograms();
+        if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
+        return extractPcm(file, range, programs.ffmpeg, signal);
+      },
+      duration: async (file, signal) => {
+        const programs = await mediaPrograms();
+        if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
+        return probeDuration(file, programs.ffprobe, signal);
+      },
+      chatLoaded: () => warmModelPath() !== null,
+      hold: async signal => {
+        // Another session (the images') may hold the engine: it gives it back first (never two reservations at once).
+        await beforeHold?.();
+        estimateJobs.cancelAll();
+        await untilAborted(estimateJobs.idle(), signal);
+        return holdFreedEngine(signal);
+      },
+      phase,
+      log: event => log({ event: 'listening', model: model.id, ...event }),
+      now: () => Date.now(),
+    },
+  });
+}
+
+/** The microphone's recording (a 16 kHz mono 16-bit WAV from the page) as text. Nothing is written: the sound stays in memory,
+ * no turn log is opened. A turn or a compaction running holds the engine, so the microphone waits for none and refuses
+ * instead; the text goes into the page's input, never sent. */
+const MIC_BUSY = 'Un message est en cours : attends sa fin avant d’utiliser le micro.';
+let micRun = null;
+async function transcribeMic(payload) {
+  const bytes = payload?.wav;
+  if (!(bytes instanceof Uint8Array)) throw new Error(BAD_WAV);
+  const pcm = pcmFromWav(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  if (micRun) throw new Error('Une transcription du micro est déjà en cours.');
+  if (active.size > 0 || pendingSends > 0) throw new Error(MIC_BUSY);
+  const config = await settings.global().catch(() => null);
+  const hearing = await turnListening(String(payload.folder ?? ''), config, { needsMedia: false });
+  if (!hearing.ready) throw new Error(LISTENING_NOT_READY_TEXT[hearing.reason] ?? hearing.reason);
+  const controller = new AbortController();
+  micRun = controller;
+  const starts = new Set();
+  const session = makeListeningSession({ model: hearing.model, signal: controller.signal, phase: () => {}, log: () => {}, starts });
+  try {
+    return { text: await session.transcribePcm(pcm, '') };
+  } finally {
+    micRun = null;
+    await session.close();
+    await Promise.all([...starts]);
+  }
 }
 
 /** FFmpeg's and ffprobe's programs, as audio-extract.mts runs them: the installed ones, or under the test seam the fake
@@ -1431,53 +1513,10 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     }
     if (hearing.ready) {
       const listeningModel = hearing.model;
-      listening = new ListeningSession({
-        model: listeningModel,
-        signal: controller.signal,
-        deps: {
-          startServer: signal => {
-            const start = (async () => {
-              await untilAborted(Promise.all([...perceptionWrites]), signal);
-              await untilAborted(estimateJobs.idle(), signal);
-              const launch = await perceptionLaunch();
-              if (!launch) throw new Error(NOT_READY_TEXT['no-runtime']);
-              const installed = (await perceptionStore.installed()).find(entry => entry.id === listeningModel.id);
-              if (!installed) throw new Error(LISTENING_NOT_READY_TEXT['audio-model-missing']);
-              const paths = perceptionFilePaths(listeningModel, installed);
-              const server = await PerceptionServer.start({
-                launch, model: paths.model, mmproj: paths.mmproj, imageTokens: listeningModel.imageTokens,
-                recordFile: serverRecordFile(PERCEPTION_SERVERS_DIR), onLog: line => log({ event: 'perception-server', line }),
-              }, signal);
-              if (signal.aborted) { await server.stop(); throw signal.reason; }
-              return server;
-            })();
-            const settled = start.then(() => undefined, () => undefined);
-            perceptionStarts.add(settled);
-            void settled.then(() => perceptionStarts.delete(settled));
-            return start;
-          },
-          extract: async (file, range, signal) => {
-            const programs = await mediaPrograms();
-            if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
-            return extractPcm(file, range, programs.ffmpeg, signal);
-          },
-          duration: async (file, signal) => {
-            const programs = await mediaPrograms();
-            if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
-            return probeDuration(file, programs.ffprobe, signal);
-          },
-          chatLoaded: () => warmModelPath() !== null,
-          hold: async signal => {
-            // The images' session may hold the engine: it gives it back first (never two reservations at once).
-            if (session) await session.beforeChatWrites();
-            estimateJobs.cancelAll();
-            await untilAborted(estimateJobs.idle(), signal);
-            return holdFreedEngine(signal);
-          },
-          phase: (name, extra) => phase(name, extra ?? {}),
-          log: event => log({ event: 'listening', model: listeningModel.id, ...event }),
-          now: () => Date.now(),
-        },
+      listening = makeListeningSession({
+        model: listeningModel, signal: controller.signal, log, starts: perceptionStarts,
+        phase: (name, extra) => phase(name, extra ?? {}),
+        beforeHold: () => (session ? session.beforeChatWrites() : undefined),
       });
       for (const tool of tools) if (tool.name === 'listen_to_audio') console.warn('[perception] outil listen_to_audio de l’extension ignoré : l’écoute intégrée le remplace');
       tools = [...tools.filter(tool => tool.name !== 'listen_to_audio'), listenTool({
@@ -2462,6 +2501,7 @@ async function handle(message) {
       const effective = await settings.effective(payload.folder, { approvedRelaxations: (await trust.evaluate(payload.folder)).approvedRelaxations });
       result = await readSentFile(payload.folder, dataHome, effective.ignored_patterns, payload.path);
     }
+    if (op === 'transcribe-mic') result = await transcribeMic(payload);
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {
       refuseUnreadHistory(payload.folder);

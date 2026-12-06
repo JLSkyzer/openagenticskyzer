@@ -239,6 +239,11 @@ test('listeningReadiness reports the first thing missing, and prefers the projec
   assert.equal(say({ runtime: 'outdated' }), 'outdated-runtime');
   assert.equal(say({ media: 'absent' }), 'no-media-runtime');
   assert.equal(say({ media: 'outdated' }), 'no-media-runtime');
+  // The microphone makes its WAV in the page: FFmpeg is not needed for it, the rest still is.
+  assert.equal(say({ media: 'absent', needsMedia: false }), 'ready:gemma-4-e4b');
+  assert.equal(say({ media: 'absent', needsMedia: true }), 'no-media-runtime');
+  assert.equal(say({ media: 'absent', needsMedia: false, runtime: 'absent' }), 'no-runtime');
+  assert.equal(say({ media: 'absent', needsMedia: false, globalAudioModel: '' }), 'no-audio-model');
   assert.equal(say({ globalAudioModel: '' }), 'no-audio-model');
   assert.equal(say({ installed: [] }), 'audio-model-missing');
   assert.equal(say({ globalAudioModel: 'qwen3.5-4b', installed: [entry('qwen3.5-4b')] }), 'audio-model-missing', 'a model that cannot listen');

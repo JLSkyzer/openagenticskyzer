@@ -18,7 +18,15 @@ const INDEXED_EXTENSIONS = new Set(['.py', '.js', '.ts', '.tsx', '.jsx', '.go', 
 /** Source files stay far below this; a bigger one is generated or data (a 1.9 MB minecraftinstance.json made the worker unresponsive for minutes). */
 const MAX_FILE_BYTES = 256 * 1024;
 /** Chunks embedded per run of the model: the index checks for a cancellation and lets the worker answer between two runs. */
-const EMBED_SLICE = 32;
+const EMBED_SLICE = 8;
+/** A file contributes at most this many chunks (~40 KB of text): the rest of a long file is rarely what a search wants. */
+const MAX_CHUNKS_PER_FILE = 60;
+/** The whole index stays under this many chunks: the store is one JSON file read and rewritten whole by the worker, and a
+ * 148 MB one (17 000 chunks of a Minecraft instance; 8 000 are about 35 MB) blocked it for seconds at every folder activation. */
+export const MAX_INDEX_ENTRIES = 8_000;
+const MAX_STORE_BYTES = 40 * 1024 * 1024;
+/** Vector components kept to 5 decimals: the search score does not change at that precision, and the file is half the size. */
+const roundVector = (vector: number[]) => vector.map(value => Math.round(value * 1e5) / 1e5);
 
 export interface IndexEntry {
   id: string;
@@ -151,7 +159,8 @@ export async function indexFolder(
 ): Promise<IndexResult> {
   if (!isAbsolute(folder) || !isAbsolute(home)) throw new Error('Chemins absolus requis');
   const file = await storePath(folder);
-  const previous = await previousIndex(file);
+  // An oversized store (written before the limits above) is rebuilt instead of read whole and kept.
+  const previous = (await statFs(file).then(info => info.size, () => 0)) > MAX_STORE_BYTES ? null : await previousIndex(file);
   const files = await scanFiles(folder, searchExclusion(ignoredPatterns), signal);
   if (signal?.aborted) throw new Error(INDEX_CANCELLED);
   const entries: IndexEntry[] = [];
@@ -174,6 +183,7 @@ export async function indexFolder(
       previous?.delete(relFile); // the old store is released file by file, not held beside the new one
       if (kept && kept.stamp.size === stamp.size && kept.stamp.mtimeMs === stamp.mtimeMs) {
         await (await openFs(absolute, 'r')).close(); // a file no longer readable is dropped, as a full rebuild would
+        if (entries.length + kept.entries.length > MAX_INDEX_ENTRIES) continue;
         entries.push(...kept.entries);
         stamps[relFile] = stamp;
         reusedFiles++;
@@ -187,7 +197,8 @@ export async function indexFolder(
     // The stamp read BEFORE the content: a file changed in between has a newer one on disk, and is embedded again next time.
     stamps[relFile] = stamp;
     embeddedFiles++;
-    const chunks = chunkText(content);
+    const chunks = chunkText(content).slice(0, MAX_CHUNKS_PER_FILE);
+    if (entries.length + chunks.length > MAX_INDEX_ENTRIES) continue; // a file that would not fit is left out; smaller ones after it may
     if (!chunks.length) continue;
     const vectors: number[][] = [];
     for (let from = 0; from < chunks.length; from += EMBED_SLICE) {
@@ -196,7 +207,7 @@ export async function indexFolder(
       await new Promise<void>(resume => setImmediate(resume));
     }
     chunks.forEach((text, chunkIndex) => {
-      entries.push({ id: `${relFile}:${chunkIndex}`, file: relFile, chunk: chunkIndex, text, vector: vectors[chunkIndex] });
+      entries.push({ id: `${relFile}:${chunkIndex}`, file: relFile, chunk: chunkIndex, text, vector: roundVector(vectors[chunkIndex]) });
     });
   }
   // The index is a cache: in a git project it must never show as `?? .openagent/`. A `*` .gitignore in the index

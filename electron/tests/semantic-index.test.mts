@@ -382,3 +382,19 @@ test('a file above 256 KiB (generated data) is not embedded, and a cancellation 
   const raw = JSON.parse(await readFile(await (await import('../core/semantic-index.mts')).storePath(project), 'utf8'));
   assert.deepEqual([...new Set(raw.entries.map((e: any) => e.file))], ['small.md'], 'the big file left no chunk');
 });
+
+test('a long file contributes at most 60 chunks, vectors keep 5 decimals, and an oversized old store is rebuilt', { timeout: 60000 }, async t => {
+  const { home, project } = await fixture(t);
+  await writeFile(join(project, 'long.md'), 'mot '.repeat(60_000)); // 240 KB: under the file limit, far above 60 chunks
+  const { indexFolder, storePath } = await import('../core/semantic-index.mts');
+  await indexFolder(project, home);
+  const raw = JSON.parse(await readFile(await storePath(project), 'utf8'));
+  assert.equal(raw.entries.length, 60);
+  assert.ok(raw.entries.every((e: any) => e.vector.every((v: number) => Math.abs(v * 1e5 - Math.round(v * 1e5)) < 1e-6)));
+  // An old store beyond 40 MB is dropped, not read: the next run writes a fresh one of the right size.
+  const stuffed = { ...raw, files: { ...raw.files, 'ghost.md': { size: 1, mtimeMs: 1 } }, entries: [...raw.entries, { id: 'ghost.md:0', file: 'ghost.md', chunk: 0, text: 'x'.repeat(41 * 1024 * 1024), vector: raw.entries[0].vector }] };
+  await writeFile(await storePath(project), JSON.stringify(stuffed));
+  await indexFolder(project, home);
+  const rebuilt = JSON.parse(await readFile(await storePath(project), 'utf8'));
+  assert.ok(!rebuilt.entries.some((e: any) => e.file === 'ghost.md'));
+});

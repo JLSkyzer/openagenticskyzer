@@ -26,7 +26,7 @@ import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 const WORKER = fileURLToPath(new URL('../worker.mjs', import.meta.url));
 const FAKE_SERVER_SCRIPT = fileURLToPath(new URL('./support/fake-llama-server.mjs', import.meta.url));
 const MODEL = PERCEPTION_MODELS.find(model => model.id === 'gemma-4-e4b')!;
-const VOIR_DESCRIPTION = 'Poser une question sur une image jointe à la conversation ou sur un fichier image du projet ; un modèle de perception local répond (rapport indicatif).';
+const VOIR_DESCRIPTION = 'Poser une question sur une image jointe à la conversation ou sur un fichier image du projet ; un modèle de perception local répond (rapport indicatif). Pose une question précise (quel élément, à quel endroit, quel texte) plutôt que « y a-t-il un défaut ? », et pour un petit détail demande une zone.';
 
 // A 1×1 PNG, whole (IEND at the end).
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';

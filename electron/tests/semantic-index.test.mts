@@ -346,3 +346,27 @@ test('a junction placed at <project>/.openagent/index WHILE the files are embedd
   assert.ok(swapped);
   assert.deepEqual(await readdir(outside), [], 'nothing written in the junction’s target');
 });
+
+test('an already cancelled indexing stops before embedding anything and writes no store', { timeout: 60000 }, async t => {
+  const { home, project } = await fixture(t);
+  await writeFile(join(project, 'a.py'), 'print(1)\n');
+  const { indexFolder, storePath, INDEX_CANCELLED } = await import('../core/semantic-index.mts');
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(indexFolder(project, home, undefined, '', abort.signal), new RegExp(INDEX_CANCELLED));
+  await assert.rejects(readFile(await storePath(project), 'utf8'), { code: 'ENOENT' });
+});
+
+test('game and build trees (mods, saves, logs) are not scanned, and the scan is capped', { timeout: 60000 }, async t => {
+  const { home, project } = await fixture(t);
+  await writeFile(join(project, 'keep.md'), '# keep\n');
+  for (const dir of ['mods', 'saves', 'logs', 'crash-reports']) {
+    await mkdir(join(project, dir));
+    await writeFile(join(project, dir, 'skip.json'), '{"a":1}');
+  }
+  const { indexFolder, MAX_INDEXED_FILES } = await import('../core/semantic-index.mts');
+  const seen: string[] = [];
+  await indexFolder(project, home, (_c, _t, file) => seen.push(file));
+  assert.deepEqual(seen, ['keep.md']);
+  assert.ok(MAX_INDEXED_FILES > 0 && MAX_INDEXED_FILES <= 5000);
+});

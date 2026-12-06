@@ -327,19 +327,25 @@ function postIndexEvent(folder, patch) {
 /** Fire-and-forget: indexes `folder`'s codebase in the background (semantic-index.mts), streaming
  * progress through the 'index' event. One run at a time per folder — a second trigger while one is
  * already in flight (e.g. re-activating the same folder) is a harmless no-op, not a queued restart. */
+const indexAborts = new Map();
 async function triggerIndexing(folder) {
   const key = resolve(String(folder));
   if (indexStatus.get(key)?.state === 'indexing') return;
+  const abort = new AbortController();
+  indexAborts.set(key, abort);
   postIndexEvent(folder, { state: 'indexing', current: 0, total: 0, message: undefined });
   try {
     // The project's ignored_patterns — the value the file tools get (settings.effective keeps it as the project wrote
     // it): an ignored or secret file is never indexed, and the rebuild purges what an older index held of it. An
     // unreadable project config ends in 'error' with nothing written.
     const { ignored_patterns: ignoredPatterns } = await settings.project(folder);
-    await indexFolder(folder, dataHome, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), ignoredPatterns);
+    await indexFolder(folder, dataHome, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), ignoredPatterns, abort.signal);
     postIndexEvent(folder, { state: 'ready', current: undefined, total: undefined, message: undefined });
   } catch (error) {
-    postIndexEvent(folder, { state: 'error', current: undefined, total: undefined, message: error instanceof Error ? error.message : 'Erreur interne' });
+    if (abort.signal.aborted) postIndexEvent(folder, { state: 'idle', current: undefined, total: undefined, message: undefined });
+    else postIndexEvent(folder, { state: 'error', current: undefined, total: undefined, message: error instanceof Error ? error.message : 'Erreur interne' });
+  } finally {
+    if (indexAborts.get(key) === abort) indexAborts.delete(key);
   }
 }
 // Archives (core/cleanup.mts: moves into <dataHome>/retention-archive/, never deletes) the conversation history of
@@ -2242,7 +2248,10 @@ async function handle(message) {
       if (runningIn(payload.folder)) throw new Error('Un message est en cours dans ce dossier : attends la fin avant d’effacer l’historique.');
       result = await conversations.clear(payload.folder);
     }
-    if (op === 'remove-folder') result = await folders.remove(payload.folder);
+    if (op === 'remove-folder') {
+      indexAborts.get(resolve(String(payload.folder)))?.abort(); // closing a folder stops its indexing
+      result = await folders.remove(payload.folder);
+    }
     if (op === 'reset-global-settings') result = await settings.resetGlobal();
     if (op === 'list-prompts') result = await promptLibrary.list();
     if (op === 'read-project-memory') result = await readProjectMemory(payload.folder);
@@ -2311,6 +2320,7 @@ function stopMcpAtQuit() {
   return Promise.race([Promise.all(stops), bound]).finally(() => clearTimeout(timer));
 }
 async function shutdownSteps() {
+  for (const abort of indexAborts.values()) abort.abort(); // indexing stops with the app
   const started = Date.now();
   const steps = {};
   const timed = (name, promise) => promise.then(() => { steps[name] = Date.now() - started; });

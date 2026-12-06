@@ -7,7 +7,13 @@ import { searchExclusion } from './file-filter.mts';
 
 // Same set as the previous app's indexer.py (_EXCLUDED / _EXTENSIONS) — a full-repo semantic
 // index, not the shallower stack-detection scan project-analyzer.mts does.
-const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules', '__pycache__', 'dist', 'build', '.openagent', '.venv', 'venv', '.mypy_cache']);
+const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules', '__pycache__', 'dist', 'build', '.openagent', '.venv', 'venv', '.mypy_cache',
+  // Big generated or binary-heavy trees (a Minecraft instance, a Gradle or IDE project): never source worth embedding.
+  'logs', 'crash-reports', 'saves', 'mods', 'versions', 'libraries', 'assets', 'cache', '.cache', '.gradle', '.idea', 'target', 'out', 'coverage', '.next', '.cargo']);
+/** A folder with more indexable files than this is indexed on its first files only: embeddings run on the CPU, and an
+ * unbounded scan of a huge tree kept every core busy for minutes (a modded Minecraft folder). */
+export const MAX_INDEXED_FILES = 3000;
+export const INDEX_CANCELLED = 'Indexation interrompue.';
 const INDEXED_EXTENSIONS = new Set(['.py', '.js', '.ts', '.tsx', '.jsx', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.css', '.html', '.md', '.txt', '.json', '.yaml', '.yml', '.toml', '.sql']);
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -79,13 +85,15 @@ export async function storePath(folder: string): Promise<string> {
 
 /** Every indexable file under `root`, in name order. A path `excluded` refuses (core/file-filter.mts: protected,
  * ignored by the project, key material by name) is skipped — a refused directory is not even entered. */
-async function scanFiles(root: string, excluded: (rel: string) => boolean): Promise<string[]> {
+async function scanFiles(root: string, excluded: (rel: string) => boolean, signal?: AbortSignal): Promise<string[]> {
   const files: string[] = [];
   async function visit(dir: string) {
+    if (signal?.aborted || files.length >= MAX_INDEXED_FILES) return;
     let entries: import('node:fs').Dirent[];
     try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(dir, entry.name);
+      if (files.length >= MAX_INDEXED_FILES) return;
       if (excluded(relative(root, path).split(sep).join('/'))) continue;
       if (entry.isDirectory()) {
         if (!EXCLUDED_DIRECTORIES.has(entry.name)) await visit(path);
@@ -136,16 +144,21 @@ export async function indexFolder(
   home: string,
   onProgress?: (current: number, total: number, filepath: string) => void,
   ignoredPatterns = '',
+  signal?: AbortSignal,
 ): Promise<IndexResult> {
   if (!isAbsolute(folder) || !isAbsolute(home)) throw new Error('Chemins absolus requis');
   const file = await storePath(folder);
   const previous = await previousIndex(file);
-  const files = await scanFiles(folder, searchExclusion(ignoredPatterns));
+  const files = await scanFiles(folder, searchExclusion(ignoredPatterns), signal);
+  if (signal?.aborted) throw new Error(INDEX_CANCELLED);
   const entries: IndexEntry[] = [];
   const stamps: Record<string, FileStamp> = {};
   let embeddedFiles = 0;
   let reusedFiles = 0;
   for (let i = 0; i < files.length; i++) {
+    if (signal?.aborted) throw new Error(INDEX_CANCELLED); // nothing is written: the previous store stays as it was
+    // Lets the worker's other work (a download, a chat turn) run between two files instead of waiting for the whole index.
+    await new Promise<void>(resume => setImmediate(resume));
     const absolute = files[i];
     const relFile = relative(folder, absolute).split(sep).join('/');
     onProgress?.(i + 1, files.length, relFile);

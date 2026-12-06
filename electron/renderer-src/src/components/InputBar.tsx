@@ -21,6 +21,12 @@ export function InputBar() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
+  // Messages written while the agent works: they leave one by one when the turn ends by itself, or at once with
+  // « Envoyer maintenant » (which stops the turn first). A manual Stop holds them until the user releases one.
+  const [queue, setQueue] = useState<Array<{ id: number; text: string; files: Attachment[] }>>([]);
+  const queueIdRef = useRef(0);
+  const holdQueue = useRef(false);
+  const [queueTick, setQueueTick] = useState(0);
   const { notify } = useToast();
 
   // ✏️ hands a message back: like a prompt from the library it REPLACES what was typed, takes the focus and
@@ -134,6 +140,13 @@ export function InputBar() {
     // for when the hold is over. `readingFiles` is the rendered count, updated in the same render as `attachments`.
     if (!el) return;
     const block = sendBlock({ text: el.value, sending: sendingRef.current, running: state.agentRunning, compacting: state.compacting, readingFiles });
+    if (block === 'running' && !state.compacting && el.value.trim() && readingFiles === 0 && !sendingRef.current) {
+      const entry = { id: ++queueIdRef.current, text: el.value, files: attachments };
+      el.value = '';
+      setAttachments([]);
+      setQueue(current => [...current, entry]);
+      return;
+    }
     if (block !== null) return;
     const text = el.value;
     const files = attachments;
@@ -146,6 +159,21 @@ export function InputBar() {
       sendingRef.current = false;
     }
   }, [send, state.agentRunning, state.compacting, attachments, readingFiles]);
+
+  useEffect(() => { if (state.agentRunning) holdQueue.current = false; }, [state.agentRunning]);
+  // The turn ended by itself: the first waiting message goes out.
+  useEffect(() => {
+    if (state.agentRunning || state.stopping || state.compacting || sendingRef.current || holdQueue.current || queue.length === 0) return;
+    const [next, ...rest] = queue;
+    setQueue(rest);
+    sendingRef.current = true;
+    void send(next.text, next.files).finally(() => { sendingRef.current = false; setQueueTick(tick => tick + 1); });
+  }, [state.agentRunning, state.stopping, state.compacting, queue, queueTick, send]);
+  const sendNow = (id: number) => {
+    setQueue(current => [...current.filter(entry => entry.id === id), ...current.filter(entry => entry.id !== id)]);
+    holdQueue.current = false;
+    if (state.agentRunning) stopRun(); else setQueueTick(tick => tick + 1);
+  };
 
   // The picker hands the filled-in template over. As in prompt_library.py it REPLACES what was typed (the
   // user chose it on purpose), gives the box the focus back and, here, puts the caret at the end so a
@@ -249,7 +277,7 @@ export function InputBar() {
         {/* Disabled from the Stop click until the turn has really ended (stopped, or a done that beat it). */}
         <button
           id="oa-send-btn"
-          onClick={() => (state.agentRunning ? stopRun() : handleSend())}
+          onClick={() => { if (state.agentRunning) { holdQueue.current = true; stopRun(); } else void handleSend(); }}
           disabled={state.stopping || (!state.agentRunning && readingFiles > 0)}
           {...(state.stopping ? { title: 'Arrêt en cours…', 'aria-label': 'Arrêt en cours…' } : {})}
           {...(!state.agentRunning && readingFiles > 0 ? { title: 'Lecture des fichiers joints en cours…', 'aria-label': 'Lecture des fichiers joints en cours…' } : {})}
@@ -259,6 +287,20 @@ export function InputBar() {
           {state.agentRunning ? '■' : '➤'}
         </button>
       </div>
+      {queue.length > 0 && (
+        <div data-testid="oa-queue" className="flex flex-col gap-1">
+          {queue.map(entry => (
+            <div key={entry.id} className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-gray-300" style={{ background: '#111827', border: '1px solid #1f2937' }}>
+              <span className="text-gray-500">En attente</span>
+              <span className="min-w-0 flex-1 truncate">{entry.text}</span>
+              <button type="button" data-testid="oa-queue-now" onClick={() => sendNow(entry.id)} className="shrink-0 rounded border border-purple-500 px-2 py-0.5 text-purple-200 hover:bg-gray-800">
+                Envoyer maintenant
+              </button>
+              <button type="button" aria-label="Retirer de la file" title="Retirer de la file" onClick={() => setQueue(current => current.filter(item => item.id !== entry.id))} className="shrink-0 text-gray-500 hover:text-red-400">✕</button>
+            </div>
+          ))}
+        </div>
+      )}
       <AttachmentChips attachments={attachments} onRemove={index => setAttachments(current => current.filter((_, i) => i !== index))} />
       {readingFiles > 0 && (
         <span data-testid="oa-attach-reading" role="status" className="text-[11px] text-yellow-500">

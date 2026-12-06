@@ -97,6 +97,9 @@ async function fakeRecord(file: string): Promise<any[]> {
 }
 
 const lastUser = (request: any) => [...request.messages].reverse().find((message: any) => message.role === 'user');
+/** The line that tells the model where an attached image was saved in the project (core/attachments.mts). */
+const savedNote = (user: any, index = 0) => `[image « ${user.attachments[index].name} » enregistrée dans le projet : ${user.attachments[index].path}]`;
+
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 async function until(what: string, check: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
@@ -156,7 +159,7 @@ test('an image is analysed before the chat model answers: phases in order, the c
 
   // The chat model reads the labelled report in place of the image: a plain string, no image part.
   assert.equal(chat.seen.length, 1);
-  assert.equal(lastUser(chat.seen[0]).content, `${wireReport(report)}\n\ndécris`);
+  assert.equal(lastUser(chat.seen[0]).content, `${wireReport(report)}\n\n${savedNote(user)}\n\ndécris`);
   assert.equal(JSON.stringify(chat.seen[0]).includes(PNG_B64), false, 'the image itself never reaches the chat model');
   assert.equal('perception' in lastUser(chat.seen[0]), false);
 
@@ -187,7 +190,8 @@ test('two images: one server start (FAKE_LLAMA_RECORD shows both requests, one p
   assert.deepEqual(user.perception.map((report: any) => [report.source.index, report.source.name]), [[0, 'a.png'], [1, 'b.png']]);
   const sent = lastUser(chat.seen[0]).content;
   assert.equal(typeof sent, 'string');
-  assert.equal(sent, [wireReport(user.perception[0]), '--- notes.txt ---\nNOTES\n---', wireReport(user.perception[1]), 'compare'].join('\n\n'));
+  assert.equal(sent, [wireReport(user.perception[0]), savedNote(user, 0), `--- notes.txt (enregistré dans le projet : ${user.attachments[1].path}) ---\nNOTES\n---`,
+    wireReport(user.perception[1]), savedNote(user, 2), 'compare'].join('\n\n'));
   await noServerLeft(paths.record, paths.servers);
 });
 
@@ -202,9 +206,9 @@ test('perception off: perception-unavailable « la perception est désactivée �
   assert.equal(NOT_READY_TEXT.off, 'la perception est désactivée');
   assert.equal(events.some(event => event.kind === 'perception'), false);
   assert.deepEqual(phasesOf(events).filter(name => name.startsWith('perception')), []);
-  assert.deepEqual(lastUser(chat.seen[0]).content, [{ type: 'image_url', image_url: { url: PNG_URI } }, { type: 'text', text: 'décris' }]);
-  assert.equal((chat.seen[0].tools ?? []).some((tool: any) => tool.function.name === 'voir'), false, 'voir is not offered');
   const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
+  assert.deepEqual(lastUser(chat.seen[0]).content, [{ type: 'image_url', image_url: { url: PNG_URI } }, { type: 'text', text: `${savedNote(user)}\n\ndécris` }]);
+  assert.equal((chat.seen[0].tools ?? []).some((tool: any) => tool.function.name === 'voir'), false, 'voir is not offered');
   assert.equal('perception' in user, false);
   assert.deepEqual(await fakeRecord(paths.record), [], 'no perception server');
   // Without images, nothing is said at all.
@@ -226,7 +230,7 @@ test('regenerate (keep) with the same image and text reuses the saved report: no
   const messages = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.equal(messages.length, 2, 'the first turn was replaced');
   assert.deepEqual(messages[0].perception, first.perception, 'the saved report is kept as it was');
-  assert.equal(lastUser(chat.seen[1]).content, `${wireReport(first.perception[0])}\n\ndécris`);
+  assert.equal(lastUser(chat.seen[1]).content, `${wireReport(first.perception[0])}\n\n${savedNote(messages[0])}\n\ndécris`);
   await noServerLeft(paths.record, paths.servers);
 });
 
@@ -245,7 +249,7 @@ test('regenerate after perception was switched off keeps the saved report, says 
   assert.deepEqual(events.find(event => event.kind === 'perception')?.reports, first.perception);
   const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.deepEqual(user.perception, first.perception, 'the saved report is not erased');
-  assert.equal(lastUser(chat.seen[1]).content, `${wireReport(first.perception[0])}\n\ndécris`);
+  assert.equal(lastUser(chat.seen[1]).content, `${wireReport(first.perception[0])}\n\n${savedNote(user)}\n\ndécris`);
   assert.equal((await fakeRecord(paths.record)).filter(line => line.kind === 'start').length, 1, 'nothing analysed again');
 
   // A regenerate where only some images have a saved report: those are kept, the others are said unavailable and go
@@ -286,7 +290,7 @@ test('exit-at-start: the report is failed, the chat model is told it did not see
   assert.equal(report.status, 'failed');
   assert.ok(report.text.startsWith(SERVER_EXITED), report.text);
   assert.equal(report.source.index, 0);
-  assert.equal(lastUser(chat.seen[0]).content, `${notSeen('p.png', report.text)}\n\ndécris`);
+  assert.equal(lastUser(chat.seen[0]).content, `${notSeen('p.png', report.text)}\n\n${savedNote(user)}\n\ndécris`);
   assert.equal(JSON.stringify(chat.seen[0]).includes(PNG_B64), false);
   assert.deepEqual(await serverRecords(paths.servers), []);
 });

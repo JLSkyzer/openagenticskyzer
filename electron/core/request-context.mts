@@ -24,7 +24,7 @@ function withPlaceholders(message: ChatMessage, reports: boolean): string {
   let image = 0;
   const lines = files.map(file => {
     const report = file.content_type === 'image' ? reportFor(message.perception, image++) : null;
-    return reports && report?.status === 'ok' ? earlierReport(file.name, report) : `[pièce jointe : ${file.name}]`;
+    return reports && report?.status === 'ok' ? earlierReport(file.name, report) : `[pièce jointe : ${file.name}${file.path ? ` — ${file.path}` : ''}]`;
   });
   return [...lines, textOf(message.content)].filter(Boolean).join('\n');
 }

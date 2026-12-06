@@ -16,6 +16,9 @@ export function isSensitiveFile(path: string): boolean {
   return SENSITIVE_FILE.test(posix.basename(path.replace(/\\/g, '/')));
 }
 
+/** A file directly inside `<project>/.openagent/attachments/` (a project-relative path, forward slashes). */
+const ATTACHMENT_FILE = /^\.openagent\/attachments\/[^/]+$/i;
+
 /**
  * A matcher for a project-relative path (either separator): true for `.env*`, `.git` and `.openagent` at any depth, and
  * for a match of the project's `ignored_patterns` (comma-separated globs; a pattern without « / » matches a name at any
@@ -25,7 +28,9 @@ export function protectedPathMatcher(ignoredPatterns: string): (rel: string) => 
   const ignored = ignoredPatterns.split(',').map(v => v.trim().replace(/\\/g, '/').replace(/\/+$/, '')).filter(Boolean);
   return (rel: string) => {
     const normalized = rel.replace(/\\/g, '/');
-    const segments = normalized.split('/');
+    // The one door left in .openagent: the user's own attachments, saved there for the model (core/attachment-files.mts).
+    const attachment = ATTACHMENT_FILE.test(normalized);
+    const segments = (attachment ? normalized.split('/').slice(2) : normalized.split('/'));
     if (segments.some(s => /^\.env(?:\.|$)/i.test(s) || ['.git', '.openagent'].includes(s.toLowerCase()))) return true;
     return ignored.some(pattern => posix.matchesGlob(normalized, pattern) || posix.matchesGlob(normalized, pattern + '/**') ||
       (!pattern.includes('/') && segments.some(s => posix.matchesGlob(s, pattern))));
@@ -36,5 +41,6 @@ export function protectedPathMatcher(ignoredPatterns: string): (rel: string) => 
  * semantic index when it indexes and again when semantic_search reads (core/semantic-index.mts). */
 export function searchExclusion(ignoredPatterns: string): (rel: string) => boolean {
   const blocked = protectedPathMatcher(ignoredPatterns);
-  return (rel: string) => blocked(rel) || isSensitiveFile(rel);
+  // Searches and the index never show .openagent, attachments included (they are opened by name through send_file).
+  return (rel: string) => blocked(rel) || isSensitiveFile(rel) || rel.replace(/\\/g, '/').split('/').some(s => s.toLowerCase() === '.openagent');
 }

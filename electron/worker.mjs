@@ -32,6 +32,7 @@ import { compactMessages, planCompaction, SUMMARY_PREFIX } from './core/compact.
 import { PromptLibrary } from './core/prompts.mts';
 import { readProjectMemory } from './core/project-memory.mts';
 import { validateAttachments } from './core/attachments.mts';
+import { saveAttachments } from './core/attachment-files.mts';
 import { turnWindow } from './core/turn-window.mts';
 import { TurnClock } from './core/turn-clock.mts';
 import { activeModel, modelStatus, turnModelStatus, contextRequestOf, NO_LOCAL_MODEL, LOCAL_MODEL_MISSING, OTHER_PROJECT_MODEL_RUNNING } from './core/active-model.mts';
@@ -1276,6 +1277,9 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // with nothing to save.
     const saved = await untilAborted(conversations.messages(folder, branchId), controller.signal);
     const history = servedMessages(keep === undefined ? saved : saved.slice(0, keep));
+    // The files are also saved in the project (core/attachment-files.mts), so the model can open or send them back:
+    // each attachment gets its `path`, told to the model and kept in the saved message.
+    attachments = await untilAborted(saveAttachments(folder, attachments), controller.signal);
     // What was typed stays in `content`; the files ride beside it and are expanded only when the model is called.
     collected = [...history, { role: 'user', content: text, ...(attachments.length ? { attachments } : {}) }];
     // A stop during « preparing » is not held up by the tools or the instructions (M-c): each wait is cut short.

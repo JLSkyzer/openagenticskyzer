@@ -10,6 +10,9 @@ export interface Attachment {
   // Extracted text, or a `data:image/…;base64,…` URI for an image.
   content: string;
   size_kb: number;
+  // Where the file was saved in the project (core/attachment-files.mts), added when the turn starts. Told to the model
+  // so it can use the file; never sent by the page (validateAttachments drops it).
+  path?: string;
 }
 
 const KINDS = new Set(['text', 'pdf', 'csv', 'image']);
@@ -44,6 +47,9 @@ export function validateAttachments(input: unknown): Attachment[] {
   return checked;
 }
 
+/** « , enregistré : <chemin> » when the file was saved in the project (the model can open or send it by that path). */
+const savedAt = (file: Attachment) => (file.path ? ` (enregistré dans le projet : ${file.path})` : '');
+
 type Part ={ type: 'image_url'; image_url: { url: string } } | { type: 'text'; text: string };
 
 /**
@@ -58,10 +64,11 @@ export function buildMessageContent(text: string, files: readonly Attachment[], 
   const textParts: string[] = [];
   let image = 0;
   for (const file of files) {
-    if (file.content_type !== 'image') { textParts.push(`--- ${file.name} ---\n${file.content}\n---`); continue; }
+    if (file.content_type !== 'image') { textParts.push(`--- ${file.name}${savedAt(file)} ---\n${file.content}\n---`); continue; }
     const report = reportFor(reports, image++);
     if (!report) imageParts.push({ type: 'image_url', image_url: { url: file.content } });
     else textParts.push(report.status === 'ok' ? wireReport(report) : notSeen(file.name, report.text));
+    if (file.path) textParts.push(`[image « ${file.name} » enregistrée dans le projet : ${file.path}]`);
   }
   const fullText = textParts.length ? textParts.join('\n\n') + (text ? `\n\n${text}` : '') : text;
   return imageParts.length ? [...imageParts, { type: 'text', text: fullText }] : fullText;

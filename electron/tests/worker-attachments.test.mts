@@ -67,18 +67,24 @@ const lastUser = (request: any) => [...request.messages].reverse().find((m: any)
 test('a text file goes to the model as a "--- name ---" block before the question, and is saved beside what was typed', async t => {
   const { seen, send, saved } = await setup(t);
   await send({ text: 'résume', attachments: [TEXT] });
-  assert.equal(lastUser(seen[0]).content, '--- notes.txt ---\nFICHIER-SECRET-42\n---\n\nrésume');
-  assert.equal('attachments' in lastUser(seen[0]), false, 'the field itself is never sent to the provider');
   const [user] = await saved();
+  const path = user.attachments[0].path;
+  assert.match(path, /^\.openagent\/attachments\/[0-9a-f]{8}-notes\.txt$/, 'the file is also saved in the project, and the message keeps where');
+  assert.equal(lastUser(seen[0]).content, `--- notes.txt (enregistré dans le projet : ${path}) ---\nFICHIER-SECRET-42\n---\n\nrésume`);
+  assert.equal('attachments' in lastUser(seen[0]), false, 'the field itself is never sent to the provider');
   assert.equal(user.content, 'résume', 'the saved text is only what was typed');
-  assert.deepEqual(user.attachments, [TEXT]);
+  assert.deepEqual(user.attachments, [{ ...TEXT, path }]);
 });
 
 test('an image goes as an image_url part followed by the text part; the data URI is kept in the saved message', async t => {
   const { seen, send, saved } = await setup(t);
   await send({ text: 'décris', attachments: [IMAGE] });
-  assert.deepEqual(lastUser(seen[0]).content, [{ type: 'image_url', image_url: { url: IMAGE.content } }, { type: 'text', text: 'décris' }]);
-  assert.deepEqual((await saved())[0].attachments, [IMAGE]);
+  const [{ attachments }] = await saved();
+  const path = attachments[0].path;
+  assert.match(path, /^\.openagent\/attachments\/[0-9a-f]{8}-p\.png$/);
+  assert.deepEqual(lastUser(seen[0]).content, [{ type: 'image_url', image_url: { url: IMAGE.content } },
+    { type: 'text', text: `[image « p.png » enregistrée dans le projet : ${path}]\n\ndécris` }]);
+  assert.deepEqual(attachments, [{ ...IMAGE, path }]);
 });
 
 test('a LATER turn shows an earlier file as one placeholder line, not its content (H3)', async t => {
@@ -86,10 +92,11 @@ test('a LATER turn shows an earlier file as one placeholder line, not its conten
   await send({ text: 'lis ça', attachments: [TEXT] });
   await send({ text: 'et maintenant ?' });
   const firstUser = seen[1].messages.find((m: any) => m.role === 'user');
-  assert.equal(firstUser.content, '[pièce jointe : notes.txt]\nlis ça');
+  const path = (await saved())[0].attachments[0].path;
+  assert.equal(firstUser.content, `[pièce jointe : notes.txt — ${path}]\nlis ça`, 'the placeholder says where the file is');
   assert.equal(JSON.stringify(seen[1]).includes('FICHIER-SECRET-42'), false, 'the file is not re-sent');
   assert.equal(lastUser(seen[1]).content, 'et maintenant ?');
-  assert.deepEqual((await saved())[0].attachments, [TEXT], 'the saved message keeps its file');
+  assert.deepEqual((await saved())[0].attachments, [{ ...TEXT, path }], 'the saved message keeps its file');
 });
 
 test('a message without attachments is saved and sent exactly as before (no attachments field at all)', async t => {
@@ -115,8 +122,9 @@ test('regenerating (keep) can send the message again WITH its attachments', asyn
   const { seen, send, saved } = await setup(t);
   await send({ text: 'résume', attachments: [TEXT] });
   await send({ text: 'résume', attachments: [TEXT], keep: 0 });
-  assert.equal(lastUser(seen[1]).content, '--- notes.txt ---\nFICHIER-SECRET-42\n---\n\nrésume');
   const messages = await saved();
+  const path = messages[0].attachments[0].path;
+  assert.equal(lastUser(seen[1]).content, `--- notes.txt (enregistré dans le projet : ${path}) ---\nFICHIER-SECRET-42\n---\n\nrésume`);
   assert.equal(messages.length, 2, 'the first turn was replaced, not appended to');
-  assert.deepEqual(messages[0].attachments, [TEXT]);
+  assert.deepEqual(messages[0].attachments, [{ ...TEXT, path }]);
 });

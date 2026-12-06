@@ -3880,3 +3880,16 @@ Chaque ligne est un lot à concevoir (conception, plan, validation), dans cet or
 **Écartées par l'utilisateur** : 12 (taille maximale par fichier), 19 (signature de l'installeur ; à revoir avant toute diffusion publique), 30, 31, 52, 54, 60. **L'idée 22** (vision) est le projet 3, déjà suivi plus haut.
 
 **Questions à trancher le moment venu** : `~/.openagent` reste-t-il le dossier de données actif ? Commencer le contexte partagé par la mémoire commune ou par l'import des conversations ? Skills lus depuis `~/.claude` ou copiés ?
+
+## Demande du 2026-12-06 — fournisseurs cloud, ordre de repli, puis P-010 et P-011
+
+Décision de l'utilisateur (hors règle « .gguf local seulement » : exceptions voulues, avec **ses propres clés**, saisies par lui seul) :
+- **Fournisseurs** : Claude (déjà là), **OpenRouter** (modèles choisis par identifiant, ceux en `:free` inclus) et **Google AI Studio** (Gemini). Les identifiants de modèles sont enregistrés par l'utilisateur.
+- **Aide dans l'app** : expliquer « en vif », dans Réglages, comment créer chaque clé API (étapes, lien du site du fournisseur, rappel que les données quittent la machine).
+- **Ordre de repli** : liste ordonnée choisie par l'utilisateur, le modèle local choisi toujours en dernier (exemple : Claude, Google AI Studio, OpenRouter, modèle local). Quand un fournisseur refuse faute de quota (429 ou équivalent), l'app passe au suivant sans interrompre la conversation. **Ordre global et ordre par projet.**
+- **OPENAGENT.md global** : FAIT (commit « a global OPENAGENT.md… », lu avant celui du projet, dans le dossier de données).
+- **Build** : préparer l'app construite (renderer + paquet, jamais `release-win.cjs` sans `--dry-run`) pour le cas où le quota « vrille » — à faire après les fournisseurs.
+- **Ensuite** : P-010 (`tasks/preparation/P-010-claude-vs-openagent-dossiers.md`) puis P-011 (`P-011-compatibilite-plugins-et-synchronisation-claude.md`), à implémenter après cadrage.
+
+À cadrer avant de coder (brainstorming) : un seul client « compatible OpenAI » (adresse, clé, modèles) pour OpenRouter ; l'API Gemini pour Google ; ce qui compte comme « quota épuisé » ; que faire des outils si le modèle suivant ne les gère pas ; ne jamais écrire une clé dans un journal ni dans le dépôt.
+Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-06-perception-audio.md`) reste en cours ; l'utilisateur dira s'il passe devant.

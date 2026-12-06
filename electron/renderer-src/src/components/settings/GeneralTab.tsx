@@ -119,11 +119,12 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
 
   const handleTestToken = async () => {
     const token = draft.get<string>('hf_token', '').trim();
-    if (!token) { notify('Token vide.', 'warning'); return; }
+    if (!token) { notify(draft.configured('hf_token') ? 'Un token est déjà enregistré : colle-en un nouveau pour le tester.' : 'Token vide.', 'warning'); return; }
     setTesting(true);
     try {
       const result = await testHfToken(token);
-      notify(`✅ Connecté en tant que ${result.name}`, 'positive');
+      await draft.commit({}); // a token that works is saved right away
+      notify(`✅ Connecté en tant que ${result.name} — token enregistré`, 'positive');
     } catch (error) {
       notify(`❌ ${error instanceof Error ? error.message : 'Token invalide'}`, 'negative');
     } finally {
@@ -289,6 +290,8 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
                 value={draft.get<string>('hf_token', '')}
                 placeholder={draft.configured('hf_token') ? '•••••• (token configuré)' : 'hf_…'}
                 onChange={event => draft.set('hf_token', event.target.value)}
+                // The token is kept as soon as the field is left: it no longer waits for the dialog's Enregistrer.
+                onBlur={() => { if (draft.get<string>('hf_token', '').trim()) void draft.commit({}); }}
                 autoComplete="off"
                 className="flex-1 rounded px-2 py-1.5 font-mono text-xs text-gray-200 outline-none"
                 style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}

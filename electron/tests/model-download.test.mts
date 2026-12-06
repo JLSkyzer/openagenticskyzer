@@ -644,6 +644,28 @@ test('an install that onDone refuses ends in error, in French, with the file kep
   assert.equal(existsSync(join(b.dir, 'a.gguf')), true);
 });
 
+test('a cancel too late changes nothing, and settled() resolves only once the install has recorded the model', async t => {
+  const b = await bench(t);
+  const bytes = randomBytes(5 * KB);
+  b.hf.setFile(`${REPO}/a.gguf`, bytes);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let recording = false;
+  const { manager, settled } = b.open({ onDone: async () => { recording = true; await held; } });
+  const { id } = await manager.add(REPO, variantOf('a', ['a.gguf', bytes]), b.dir);
+  await until('the install to be recording', () => recording);
+  await manager.cancel(id);
+  assert.equal(manager.list()[0].state, 'verifying');
+  let over = false;
+  const waited = manager.settled(id).then(() => { over = true; });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(over, false);
+  release();
+  await waited;
+  assert.equal((await settled(id)).state, 'done');
+  await manager.settled(id);
+});
+
 test('add refuses what cannot be installed safely, before creating anything', async t => {
   const b = await bench(t);
   const { manager } = b.open();

@@ -352,6 +352,13 @@ export class ModelDownloads {
     });
   }
 
+  /** Resolves once the run of this job, if one is under way, is over, its onDone included: what a cancel that came
+   * too late (the files taking their names) leaves to wait for. */
+  async settled(id: string): Promise<void> {
+    const run = this.current;
+    if (run?.job.id === id) await run.finished;
+  }
+
   /**
    * Resolves once no cancel under way concerns any of these files in `dir`: the cleanup of a cancelled job (its .part
    * files, its line, the events that follow) is then over, and can no longer reach what a new job of those files makes.

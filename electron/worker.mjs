@@ -1589,6 +1589,8 @@ async function runCudaPackInstall(job) {
 
 // ── Perception: the program, the models, each project's choice ─────────────────────────────────────────────────────
 const PERCEPTION_TURN_BUSY = 'Un message est en cours : attends sa fin avant de désinstaller le programme ou de supprimer un modèle de perception.';
+const PERCEPTION_REINSTALL_BUSY = 'Un message est en cours : attends sa fin avant de réinstaller le programme de perception.';
+const PERCEPTION_HOME_MOVED = 'le dossier de données a été déplacé, redémarre openagent pour retrouver la perception';
 const UNKNOWN_PERCEPTION_MODEL = 'Modèle de perception inconnu';
 const isPendingJob = job => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
 // The one program install of this worker, if any: { id, controller, received, total }.
@@ -1678,7 +1680,9 @@ async function perceptionStatus(folder) {
   return {
     runtime, enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', models,
     recommended: hardware ? recommendPerception(hardware) : null, project: projectView,
-    readiness: readiness.ready ? { ready: true } : { ready: false, reason: readiness.reason, text: NOT_READY_TEXT[readiness.reason] },
+    // After a data-home move, everything above was read in the folder left behind: said instead of what it would claim.
+    readiness: dataHomeMoved ? { ready: false, reason: 'unreadable', text: PERCEPTION_HOME_MOVED }
+      : readiness.ready ? { ready: true } : { ready: false, reason: readiness.reason, text: NOT_READY_TEXT[readiness.reason] },
   };
 }
 
@@ -1755,6 +1759,9 @@ async function handle(message) {
     // refused while a message runs (its perception server may use them).
     if (op === 'perception-status') result = await perceptionStatus(payload.folder ?? null);
     if (op === 'perception-runtime-install') {
+      // Installing over the installed program replaces what a running message may be using; a first install, or the
+      // update of an outdated program (which no message uses), goes on beside it.
+      if ((active.size > 0 || pendingSends > 0) && (await perceptionRuntime.status()).state === 'installed') throw new Error(PERCEPTION_REINSTALL_BUSY);
       const job = reservePerceptionInstall();
       reply(id, true, { installId: job.id });
       track(runPerceptionInstall(job), 'installation du programme de perception');
@@ -1787,7 +1794,10 @@ async function handle(message) {
       await perceptionWrite((async () => {
         // A download of that model still running would record it again once done: it is cancelled first.
         for (const job of catalogueInstalls.list('perception')) {
-          if (job.variantName === modelId && isPendingJob(job)) await catalogueInstalls.cancel(job.id);
+          if (job.variantName !== modelId || !isPendingJob(job)) continue;
+          await catalogueInstalls.cancel(job.id);
+          // A cancel too late (the files taking their names) leaves the download to finish: waited for, then removed.
+          await catalogueInstalls.settled(job.id);
         }
         // A server still running would hold the model's files: stopped first (none outside a turn, which is refused).
         await stopAllPerceptionServers();

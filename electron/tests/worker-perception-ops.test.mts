@@ -310,6 +310,7 @@ test('remove and uninstall are refused during a turn', { timeout: 60_000 }, asyn
   await runs.first(runId, event => event.kind === 'phase');
   await assert.rejects(callWorker(worker, 'perception-runtime-uninstall'), { message: PERCEPTION_TURN_BUSY });
   await assert.rejects(callWorker(worker, 'perception-model-remove', { modelId: 'qwen3.5-4b' }), { message: PERCEPTION_TURN_BUSY });
+  await assert.rejects(callWorker(worker, 'perception-runtime-install'), { message: /réinstaller le programme de perception/ });
   assert.ok(existsSync(join(home, 'perception', 'runtime', 'current', 'llama-server.exe')), 'the program is still there');
   for (const name of files) assert.ok(existsSync(join(dir, name)), `${name} is still there`);
 
@@ -337,6 +338,7 @@ test('migrate-data-dir is refused while the program installs', { timeout: 60_000
   await assert.rejects(callWorker(worker, 'perception-project-set', { folder, mode: 'on', modelId: null }), /redémarre openagent/);
   await assert.rejects(callWorker(worker, 'perception-runtime-install'), /redémarre openagent/);
   await assert.rejects(callWorker(worker, 'perception-model-download', { modelId: PERCEPTION_MODELS[0].id }), /redémarre openagent/);
+  assert.match((await callWorker(worker, 'perception-status', {})).readiness.text, /redémarre openagent pour retrouver la perception/);
   assert.equal((await callWorker(worker, 'perception-status', {})).runtime.state, 'absent');
 });
 

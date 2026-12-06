@@ -470,6 +470,11 @@ export class CatalogueInstalls {
     ))());
   }
 
+  /** ModelDownloads.settled. */
+  settled(id: string): Promise<void> {
+    return this.downloads.settled(id);
+  }
+
   /** Cancels a job of either kind. */
   cancel(id: string): Promise<void> {
     return this.downloads.cancel(id);

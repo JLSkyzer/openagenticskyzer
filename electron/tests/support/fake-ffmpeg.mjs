@@ -8,7 +8,9 @@ if (process.env.FAKE_FFMPEG_ARGS_FILE) writeFileSync(process.env.FAKE_FFMPEG_ARG
 const mode = process.env.FAKE_FFMPEG_MODE ?? 'ok';
 if (mode === 'fail') { process.stderr.write('secret stderr text\n'); process.exit(1); }
 if (mode === 'empty') process.exit(0);
-if (mode === 'hang') setInterval(() => {}, 1000);
+// ffprobe: prints FAKE_FFPROBE_OUT (default 12.5), after the failure modes above.
+if (args.includes('-show_entries')) process.stdout.write(`${process.env.FAKE_FFPROBE_OUT ?? '12.5'}\n`, () => process.exit(0));
+else if (mode === 'hang') setInterval(() => {}, 1000);
 else if (mode === 'huge') {
   const block = Buffer.alloc(1_000_000, 1);
   const pump = () => { while (process.stdout.write(block)) { /* until backpressure */ } process.stdout.once('drain', pump); };

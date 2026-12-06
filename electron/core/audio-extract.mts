@@ -47,6 +47,46 @@ function killTree(pid: number | undefined): void {
   else try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
 }
 
+export const PROBE_FAILED = 'La durée de ce fichier n’a pas pu être lue : le fichier est peut-être abîmé ou ce n’est pas un son ni une vidéo.';
+const PROBE_MAX_BYTES = 1024;
+
+/** The fixed arguments of ffprobe: the path after `-i`, like ffmpeg's. */
+export function ffprobeArgs(file: string): string[] {
+  return ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration', '-of', 'csv=p=0', '-i', checkMediaPath(file)];
+}
+
+/** The media's length in seconds, by ffprobe (`deps.command`). Bounded like the extraction; never repeats ffprobe's own text. */
+export function probeDuration(file: string, deps: ExtractDeps, signal?: AbortSignal): Promise<number> {
+  return new Promise((resolveDuration, reject) => {
+    let args: string[];
+    try { args = ffprobeArgs(file); } catch (error) { reject(error); return; }
+    if (signal?.aborted) { reject(signal.reason ?? new DOMException('Lecture annulée.', 'AbortError')); return; }
+    const child = spawn(deps.command, [...(deps.prefixArgs ?? []), ...args], { cwd: tmpdir(), windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    let settled = false;
+    const finish = (error: Error | null, seconds?: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (error) { killTree(child.pid); reject(error); } else resolveDuration(seconds!);
+    };
+    const onAbort = () => finish(signal?.reason instanceof Error ? signal.reason : new DOMException('Lecture annulée.', 'AbortError'));
+    const timer = setTimeout(() => finish(new Error(EXTRACT_TIMED_OUT)), deps.timeoutMs ?? EXTRACT_TIMEOUT_MS);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8');
+      if (out.length > PROBE_MAX_BYTES) finish(new Error(PROBE_FAILED));
+    });
+    child.on('error', () => finish(new Error(PROBE_FAILED)));
+    child.on('close', code => {
+      const seconds = Number.parseFloat(out.trim());
+      if (code !== 0 || !Number.isFinite(seconds) || seconds <= 0) { finish(new Error(PROBE_FAILED)); return; }
+      finish(null, seconds);
+    });
+  });
+}
+
 /** PCM s16le 16 kHz mono of [start, start + duration). Rejects with a plain message, never with FFmpeg's own text. */
 export function extractPcm(file: string, range: { start: number; duration: number }, deps: ExtractDeps, signal?: AbortSignal): Promise<Buffer> {
   return new Promise((resolvePcm, reject) => {

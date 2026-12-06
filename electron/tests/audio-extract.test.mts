@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  EXTRACT_FAILED, EXTRACT_TIMED_OUT, EXTRACT_TOO_LONG, FILE_REFUSED, NO_AUDIO_TRACK, checkMediaPath, extractPcm, ffmpegArgs,
+  EXTRACT_FAILED, EXTRACT_TIMED_OUT, EXTRACT_TOO_LONG, FILE_REFUSED, NO_AUDIO_TRACK, PROBE_FAILED, checkMediaPath, extractPcm,
+  ffmpegArgs, ffprobeArgs, probeDuration,
 } from '../core/audio-extract.mts';
 import { removeAtEnd } from './teardown.mts';
 
@@ -49,6 +50,26 @@ test('no sound at all is said clearly; a failure never repeats the program\'s ow
   await assert.rejects(extractPcm(FILE, { start: 0, duration: 5 }, deps()), { message: NO_AUDIO_TRACK });
   withMode('fail');
   await assert.rejects(extractPcm(FILE, { start: 0, duration: 5 }, deps()), (error: Error) => error.message === EXTRACT_FAILED(1) && !error.message.includes('secret'));
+});
+
+test('the duration is read by ffprobe with fixed arguments and a hostile path is refused first', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'oa-probe-'));
+  removeAtEnd(t, dir);
+  const argsFile = join(dir, 'args.json');
+  withMode('ok', argsFile);
+  process.env.FAKE_FFPROBE_OUT = '371.2';
+  try {
+    assert.equal(await probeDuration(FILE, deps()), 371.2);
+    assert.deepEqual(JSON.parse(await readFile(argsFile, 'utf8')), ffprobeArgs(FILE));
+    assert.deepEqual(ffprobeArgs(FILE), ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration', '-of', 'csv=p=0', '-i', resolve(FILE)]);
+    await assert.rejects(probeDuration('concat:a|b', deps()), { message: FILE_REFUSED });
+    for (const out of ['N/A', '', '0', '-3']) {
+      process.env.FAKE_FFPROBE_OUT = out;
+      await assert.rejects(probeDuration(FILE, deps()), { message: PROBE_FAILED }, JSON.stringify(out));
+    }
+    withMode('fail');
+    await assert.rejects(probeDuration(FILE, deps()), (error: Error) => error.message === PROBE_FAILED && !error.message.includes('secret'));
+  } finally { delete process.env.FAKE_FFPROBE_OUT; }
 });
 
 test('too much output kills the program and says so', async () => {

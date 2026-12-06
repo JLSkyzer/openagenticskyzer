@@ -3841,6 +3841,8 @@ Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localB
 
 **Vérifications.** `renderer:build` puis suite complète 1750/1750 sous le verrou (02:29 → 02:43) ; `tsc` cœur à sa base (4 erreurs), renderer 0. **Non vérifié** : aucun de ces bandeaux vu dans une vraie fenêtre ; `onBackendStoppedEvent` non ajouté au test de fenêtre du preload.
 
+**Ordre voulu par l'utilisateur (2026-12-06)** : finir d'abord ce qui reste de la vision et de la perception ; la relecture des lots n'est pas prioritaire.
+
 **Restent** : lots B, C et D du week-end sans relecture ; mineurs de la relecture du lot A ; règle du 401 Hugging Face (jeton refusé ou dépôt introuvable) à revérifier dans le code.
 
 ## Après tout ce qui était prévu — idées des notes de préparation (ajouté le 2026-12-06)

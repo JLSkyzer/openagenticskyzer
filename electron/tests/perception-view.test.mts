@@ -107,10 +107,10 @@ test('modelCard: downloaded and not chosen offers use and remove; chosen is mark
 });
 
 test('modelCard: the recommended badge, and « non essayé » kept on a recommended card', () => {
-  const card = modelCard(view(2), '', 'gemma-4-12b-qat');
-  assert.deepEqual(card.badges, ['Fort', RECOMMENDED_BADGE, 'non essayé']);
-  assert.ok(!modelCard(view(2), '', 'qwen3.5-4b').badges.includes(RECOMMENDED_BADGE));
-  assert.ok(!modelCard(view(2), '').badges.includes(RECOMMENDED_BADGE));
+  const card = modelCard(view(3), '', 'gemma-4-26b-a4b');
+  assert.deepEqual(card.badges, ['Très fort', RECOMMENDED_BADGE, 'non essayé']);
+  assert.ok(!modelCard(view(3), '', 'qwen3.5-4b').badges.includes(RECOMMENDED_BADGE));
+  assert.ok(!modelCard(view(3), '').badges.includes(RECOMMENDED_BADGE));
 });
 
 test('modelCard: the fit unknown while the engine starts, and each fit in words', () => {

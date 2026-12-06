@@ -94,9 +94,9 @@ export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
     repo: 'google/gemma-4-12B-it-qat-q4_0-gguf', revision: '29d097773436b69ff9feafd636ab4cf873786537',
     model: { path: 'gemma-4-12b-it-qat-q4_0.gguf', size: 6_975_879_296, sha256: '93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b' },
     mmproj: { path: 'mmproj-gemma-4-12b-it-qat-q4_0.gguf', size: 175_115_616, sha256: 'cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7' },
-    tried: false, imageTokens: 1120,
-    strengths: 'Version QAT publiée par Google (entraînée pour la quantification 4 bits).',
-    weaknesses: UNTRIED,
+    tried: true, imageTokens: 1120,
+    strengths: 'A vu le bouton en double d’une capture d’écran, entière ou découpée (essai du 2026-12-06).',
+    weaknesses: 'Lent : 20 à 50 secondes par image sur 8 Go de mémoire graphique ; n’a pas vu la ligne décalée (essai du 2026-12-06).',
   }),
   entry({
     id: 'gemma-4-26b-a4b', name: 'Gemma 4 26B-A4B', level: 'very-strong',

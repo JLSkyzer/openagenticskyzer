@@ -15,7 +15,7 @@ Application de bureau (Electron) : un agent IA qui lit, écrit et exécute dans 
 - `electron/tests/` : les tests ; `tests/all.mts` les enregistre tous.
 - `tasks/todo.md` : suivi des lots (long : lis la section « Demande du … » la plus récente, pas tout le fichier).
   `tasks/lessons.md` : les leçons, à lire avant de toucher quoi que ce soit. `docs/superpowers/` : specs et plans.
-- Les notes `tasks/preparation/` sont locales, jamais dans le dépôt.
+- Les notes `tasks/preparation/` (P-001…) sont dans le dépôt : plans et cadrages, sans secret ni chemin personnel.
 
 ## Commandes (depuis `electron/`)
 

@@ -1,0 +1,19 @@
+# Index des notes de préparation
+
+Une ligne par note. Statut : « brouillon » (pas encore relue par l'utilisateur) ou « relu par l'utilisateur ». Les décisions par idée sont dans P-001.
+
+| N° | Titre | Date | Statut | Ce qu'elle répond |
+|---|---|---|---|---|
+| P-001 | Synthèse et idées retenues | 2026-12-04 | brouillon | Quoi retenir, dans quel ordre, décisions sur les 29 idées |
+| P-002 | Moteur de chargement LLM | 2026-12-04 | brouillon | Comment les `.gguf` sont chargés, libérés et placés ; idées 2, 4, 5, 6, 7, 8, 24, 28 |
+| P-003 | Sécurité de l'appli Electron | 2026-12-04 | brouillon | Failles et garde-fous à faire avant les outils ; idées 1, 11, 13, 14, 15, 23, 27 |
+| P-004 | Robustesse et processus | 2026-12-04 | brouillon | Relance du moteur, gardes, Job Object, fichier d'état ; idées 3, 9, 10, 16, 17, 25 |
+| P-005 | Architecture, dette et suivi | 2026-12-04 | brouillon | Découpage du worker, liens tasks/git, note périmée ; idées 12 (écartée), 20, 21, 29 |
+| P-006 | Tests, documentation et packaging | 2026-12-04 | brouillon | Tests manquants, rapport honnête, signature (écartée) ; idées 18, 19 (écartée), 26 |
+| P-007 | Fonctionnalités, agents et perception | 2026-12-04 | brouillon | Préalables aux outils, vision déjà en cours (projet 3) ; idées 11, 22, 23, 27 |
+| P-008 | Source externe : Strata | 2026-12-04 | brouillon | Ce qu'on retient de Strata (MIT), faits vérifiés et non vérifiés |
+| P-009 | Source externe : hermes-agent | 2026-12-04 | brouillon | Ce qu'on retient de hermes-agent (MIT), faits vérifiés et non vérifiés |
+| P-010 | Ce que `~/.claude` a et que `~/.openagent` devrait avoir | 2026-12-04 | brouillon | Systèmes et fonctionnalités de `.claude` à reprendre pour les données de l'appli ; idées 30 à 44 : 13 retenues, 2 écartées |
+| P-011 | Compatibilité des plugins Claude et synchronisation avec `~/.claude` | 2026-12-04 | brouillon | Ce qui est portable (skills, MCP), règle de conflit sûre, contexte partagé ; idées 45 à 56 : 10 retenues, 2 écartées |
+| P-012 | Moteurs d'inférence : choix utilisateur, faisabilité et règle `.gguf` | 2026-12-05 | brouillon | Quels moteurs sont compatibles, quels gains sont vérifiés, quelle page de choix ; idées 57 à 60 : 3 retenues, 1 écartée |
+| P-013 | Descriptions d'outils selon la langue | 2026-12-06 | brouillon | Comment les descriptions d'outils suivent fr/en sans toucher aux noms ; table par langue, point d'application unique, tests |

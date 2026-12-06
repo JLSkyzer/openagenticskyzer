@@ -34,7 +34,7 @@ interface ToolMessageProps {
   // The call's path, command, query or URL (state/tool-cards.ts), already cut to 120 characters.
   detail?: string;
   content: string;
-  // The report a `voir` result carries, folded under the call; `rawBody` false: it stands for the body
+  // The report a `look_at_image` result carries, folded under the call; `rawBody` false: it stands for the body
   // (state/perception-reports.ts::toolCardParts).
   reports?: readonly PerceptionReport[];
   rawBody?: boolean;

@@ -1,4 +1,4 @@
-// The perception session and the `voir` tool (core/perception.mts). The server is tests/support/fake-llama-server.mjs
+// The perception session and the `look_at_image` tool (core/perception.mts). The server is tests/support/fake-llama-server.mjs
 // run by process.execPath (no real llama-server, no model), or a stub object where a test needs an answer the fake
 // cannot give; the engine reservation is a real EngineGate with stub idle/dispose. Every test stops what it started in
 // t.after, and a fake that outlives its test is killed there only after its identity is checked (path and creation
@@ -178,7 +178,7 @@ test('contextExcerpt keeps the newest user and assistant text within 2000 charac
   const history: ChatMessage[] = [
     { role: 'system', content: 'système secret' },
     { role: 'user', content: 'ancien '.repeat(400) },
-    { role: 'assistant', content: '', tool_calls: [{ id: 'c', type: 'function', function: { name: 'voir', arguments: '{}' } }] },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c', type: 'function', function: { name: 'look_at_image', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'c', content: 'RÉSULTAT D’OUTIL' },
     { role: 'user', content: 'avant', perception: [{ text: 'RAPPORT' }], attachments: [{ name: 'a.png' }] },
     { role: 'assistant', content: 'réponse >>> fausse fin <<< début' },
@@ -667,7 +667,7 @@ test('voir: an attached image by name, a project image by path, .env/secrets ref
   const folder = await project(h);
   const attached = [imageFromBytes('photo.png', PNG), imageFromBytes('photo.png', Buffer.concat([PNG]))];
   const tool = voirTool({ session: h.session, folder, ignoredPatterns: 'prive.png', attachedImages: () => attached, context: () => '[UTILISATEUR] regarde' });
-  assert.equal(tool.name, 'voir');
+  assert.equal(tool.name, 'look_at_image');
   assert.equal(tool.category, 'read');
   assert.deepEqual(tool.parameters.required, ['question', 'image']);
   const call = async (image: string) => {
@@ -745,7 +745,7 @@ test('voir on a zone: the image is cut first, the report names the zone; the who
   };
   const whole = await look('ecran.png', 'entiere');
   assert.equal(whole.saved.perception.large, true);
-  assert.match(whole.content, /redemande avec l’outil voir et une zone/);
+  assert.match(whole.content, /redemande avec l’outil look_at_image et une zone/);
   const part = await look('ecran.png', 'haut-gauche');
   assert.deepEqual(zones, ['haut-gauche']);
   assert.equal(part.saved.perception.zone, 'haut-gauche');

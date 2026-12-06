@@ -1,7 +1,7 @@
 import { reportName, reportSummary, type PerceptionReport } from '../state/perception-reports';
 
 /**
- * What the perception model said of each image, folded: under a user message, and in the `voir` tool's card. Names and
+ * What the perception model said of each image, folded: under a user message, and in the `look_at_image` tool's card. Names and
  * text come from a model reading an image, or from a saved file: plain text only (never markdown nor HTML), and bounded
  * in the layout — the summary's two parts are cut, the text scrolls.
  */

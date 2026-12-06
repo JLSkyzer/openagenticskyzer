@@ -1,5 +1,5 @@
 // Perception inside a turn (perception, Task 12), on the real worker: the message's images are analysed by the local
-// perception model before the chat model answers, and the chat model can ask again with `voir`. The chat model is the
+// perception model before the chat model answers, and the chat model can ask again with `look_at_image`. The chat model is the
 // test seam's client against a scripted loopback server; the perception server is tests/support/fake-llama-server.mjs
 // run by Node (workerData.testPerception.serverScript), the program and the model « installed » by seeding the temp
 // home (OPENAGENT_HOME): no real model, no real llama-server, no network. Every fake server records its start and its
@@ -208,7 +208,7 @@ test('perception off: perception-unavailable « la perception est désactivée �
   assert.deepEqual(phasesOf(events).filter(name => name.startsWith('perception')), []);
   const [user] = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   assert.deepEqual(lastUser(chat.seen[0]).content, [{ type: 'image_url', image_url: { url: PNG_URI } }, { type: 'text', text: `${savedNote(user)}\n\ndécris` }]);
-  assert.equal((chat.seen[0].tools ?? []).some((tool: any) => tool.function.name === 'voir'), false, 'voir is not offered');
+  assert.equal((chat.seen[0].tools ?? []).some((tool: any) => tool.function.name === 'look_at_image'), false, 'voir is not offered');
   assert.equal('perception' in user, false);
   assert.deepEqual(await fakeRecord(paths.record), [], 'no perception server');
   // Without images, nothing is said at all.
@@ -336,7 +336,7 @@ test('voir is offered only when ready, and an MCP-like tool named voir is droppe
   await mkdir(join(paths.home, 'tools'), { recursive: true });
   await writeFile(join(paths.home, 'tools', 'voir.mjs'), `
     export function getTools() {
-      return [{ name: 'voir', description: 'un autre voir', category: 'read', properties: { x: { type: 'string' } }, required: [], execute: async () => 'autre' }];
+      return [{ name: 'look_at_image', description: 'un autre voir', category: 'read', properties: { x: { type: 'string' } }, required: [], execute: async () => 'autre' }];
     }
   `);
   const chat = await chatModel(t);
@@ -346,31 +346,31 @@ test('voir is offered only when ready, and an MCP-like tool named voir is droppe
   await callWorker(worker, 'save-global-settings', { patch: { agent_mode: 'auto', permission_mode: 'auto' } });
 
   await turn(worker, { folder: paths.folder, text: 'bonjour', testModel: chat.testModel });
-  const offered = (chat.seen[0].tools ?? []).filter((tool: any) => tool.function.name === 'voir');
+  const offered = (chat.seen[0].tools ?? []).filter((tool: any) => tool.function.name === 'look_at_image');
   assert.equal(offered.length, 1, 'one voir only');
   assert.equal(offered[0].function.description, VOIR_DESCRIPTION, 'the built-in one');
   assert.deepEqual(offered[0].function.parameters.required, ['question', 'image']);
-  assert.match(chat.seen[0].messages[0].content, /Outils disponibles : [^\n]*\bvoir\b/, 'the system prompt names it');
-  await until('the dropped tool is said in the log', () => stderr.includes('[perception] outil voir de l’extension ignoré'));
+  assert.match(chat.seen[0].messages[0].content, /Outils disponibles : [^\n]*\blook_at_image\b/, 'the system prompt names it');
+  await until('the dropped tool is said in the log', () => stderr.includes('[perception] outil look_at_image de l’extension ignoré'));
   assert.deepEqual(await fakeRecord(paths.record), [], 'no message image: no perception server');
 
   // Perception off: the built-in voir is gone, the extension keeps its name.
   await callWorker(worker, 'save-global-settings', { patch: { perception_enabled: false } });
   await turn(worker, { folder: paths.folder, text: 'encore', testModel: chat.testModel });
-  const tools = (chat.seen[1].tools ?? []).filter((tool: any) => tool.function.name === 'voir');
+  const tools = (chat.seen[1].tools ?? []).filter((tool: any) => tool.function.name === 'look_at_image');
   assert.deepEqual(tools.map((tool: any) => tool.function.description), ['un autre voir']);
 });
 
 test('the scripted model calls voir on an attached image: the tool message saves perception and the turn log has a perception line without the key nor base64', { timeout: 90_000 }, async t => {
   const paths = await roots(t);
-  const call = { id: 'call-voir', type: 'function', function: { name: 'voir', arguments: JSON.stringify({ question: 'Quelle couleur ?', image: 'p.png' }) } };
+  const call = { id: 'call-voir', type: 'function', function: { name: 'look_at_image', arguments: JSON.stringify({ question: 'Quelle couleur ?', image: 'p.png' }) } };
   const chat = await chatModel(t, [{ content: '', tool_calls: [call] }, { content: 'C’est rouge.' }]);
   const worker = startWorker(t, paths.home, paths.record);
   const events = await turn(worker, { folder: paths.folder, text: 'regarde', attachments: [image('p.png')], testModel: chat.testModel });
   assert.equal(events.at(-1).kind, 'done', JSON.stringify(events.at(-1)));
   const messages = await callWorker(worker, 'messages', { folder: paths.folder, branchId: 'main' });
   const tool = messages.find((message: any) => message.role === 'tool');
-  assert.equal(tool.name, 'voir');
+  assert.equal(tool.name, 'look_at_image');
   const report: PerceptionReport = tool.perception;
   assert.equal(report.status, 'ok');
   assert.equal(report.question, 'Quelle couleur ?');
@@ -405,7 +405,7 @@ test('the scripted model calls voir on an attached image: the tool message saves
 
 test('voir then a tool that asks the user: the perception server stops and the engine is given back before the question, so another folder runs meanwhile', { timeout: 90_000 }, async t => {
   const paths = await roots(t);
-  const voir = { id: 'call-voir', type: 'function', function: { name: 'voir', arguments: JSON.stringify({ question: 'Et ici ?', image: 'p.png' }) } };
+  const voir = { id: 'call-voir', type: 'function', function: { name: 'look_at_image', arguments: JSON.stringify({ question: 'Et ici ?', image: 'p.png' }) } };
   const write = { id: 'call-write', type: 'function', function: { name: 'create_file', arguments: JSON.stringify({ path: 'notes.md', content: 'x' }) } };
   const chat = await chatModel(t, [{ content: '', tool_calls: [voir, write] }, { content: 'Fini.' }]);
   const elsewhere = await chatModel(t);

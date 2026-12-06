@@ -1099,7 +1099,7 @@ async function turnPerception(folder, config) {
   }, error => console.warn(`[perception] état de la perception illisible : ${error instanceof Error ? error.message : error}`));
 }
 
-/** The images of a conversation's user messages, oldest first: what `voir` may name. */
+/** The images of a conversation's user messages, oldest first: what `look_at_image` may name. */
 function conversationImages(messages) {
   return messages.flatMap(message => (message.role === 'user' && Array.isArray(message.attachments)
     ? message.attachments.filter(file => file.content_type === 'image').map(file => imageFromDataUri(file.name, file.content))
@@ -1292,7 +1292,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     openLog(logLevel, [hfToken, hfToken.trim(), ...await mcpSecretsFor(folder, projectTrust)],
       path => isSensitiveFile(path) || protectedRel(relative(folder, resolve(folder, path))));
     // Perception (core/perception.mts). The message's images are analysed by the local perception model before the chat
-    // model answers, and `voir` lets it ask again. Ruling R1: while this turn's session holds the engine exclusive (the
+    // model answers, and `look_at_image` lets it ask again. Ruling R1: while this turn's session holds the engine exclusive (the
     // chat model unloaded), nothing here may take the engine's shared gate before session.beforeChatWrites() — it is
     // awaited before windowFor, before every complete (`chatProvider`) and before a permission request waits for the user.
     const images = attachments.filter(file => file.content_type === 'image');
@@ -1357,9 +1357,9 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
           now: () => Date.now(),
         },
       });
-      // The built-in `voir` replaces any extension tool of that name (an MCP server's, a plugin's).
-      for (const tool of tools) if (tool.name === 'voir') console.warn('[perception] outil voir de l’extension ignoré : la perception intégrée le remplace');
-      tools = [...tools.filter(tool => tool.name !== 'voir'), voirTool({
+      // The built-in `look_at_image` replaces any extension tool of that name (an MCP server's, a plugin's).
+      for (const tool of tools) if (tool.name === 'look_at_image') console.warn('[perception] outil look_at_image de l’extension ignoré : la perception intégrée le remplace');
+      tools = [...tools.filter(tool => tool.name !== 'look_at_image'), voirTool({
         session: () => session, folder, ignoredPatterns: effective.ignored_patterns,
         attachedImages: () => conversationImages(collected), context: () => contextExcerpt(collected, text),
       })];
@@ -1475,7 +1475,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     const contextTokens = await windowFor(provider, effective.max_tokens, { signal: controller.signal, onLoad });
     postModelStatus(model, folder, runId, cloud);
     logModelReady(model, contextTokens, clock.timing().loadMs, log, loadFigures);
-    // Before every answer of the chat model: the perception server a `voir` started gives the engine back first; a
+    // Before every answer of the chat model: the perception server a `look_at_image` started gives the engine back first; a
     // reload of the chat model then shows as « chat-reloading » (the session swapped it out), counts in the turn's
     // loadMs, and once loaded leaves the phase for « reading »: the step's `turn` event came before the reload, and the
     // model now reads the whole conversation again.

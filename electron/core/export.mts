@@ -14,19 +14,19 @@ export interface RenderedEntry {
   toolName?: string;
   tag?: string;
   detail?: string;
-  // The perception reports saved with a user message or a `voir` result; absent when there is none to read.
+  // The perception reports saved with a user message or a `look_at_image` result; absent when there is none to read.
   perception?: { name: string; model: string; durationMs: number; status: 'ok' | 'failed'; text: string }[];
 }
 type RenderedReport = NonNullable<RenderedEntry['perception']>[number];
 
-/** A user message's reports, one per image attachment that has one, in the images' order; a `voir` result's single
+/** A user message's reports, one per image attachment that has one, in the images' order; a `look_at_image` result's single
  * report. The saved values are untrusted: only what core/perception-report.mts can read is exported. */
 function reportsOf(message: ExportMessage, kind: RenderedEntry['kind'], toolName: string | undefined): RenderedEntry['perception'] {
   const reports: (PerceptionReport | null)[] = [];
   if (kind === 'user' && Array.isArray(message.attachments)) {
     const images = message.attachments.filter(file => file?.content_type === 'image').length;
     for (let index = 0; index < images; index++) reports.push(reportFor(message.perception, index));
-  } else if (kind === 'tool' && toolName === 'voir') reports.push(readReport(message.perception));
+  } else if (kind === 'tool' && toolName === 'look_at_image') reports.push(readReport(message.perception));
   const rendered = reports.filter(report => report !== null).map(({ source, model, durationMs, status, text }) =>
     ({ name: source.kind === 'file' ? source.path : source.name, model: model.name, durationMs, status, text }));
   return rendered.length ? rendered : undefined;
@@ -83,9 +83,9 @@ export function renderEntries(messages: readonly ExportMessage[], categoryOf: (n
     const perception = reportsOf(message, kind, call?.name);
     const reports = perception ? { perception } : {};
     if (kind === 'tool') {
-      // A `voir` result repeats text read from an image (a `![x](http://…)` would be fetched when the .md is opened):
+      // A `look_at_image` result repeats text read from an image (a `![x](http://…)` would be fetched when the .md is opened):
       // when its report can be read, only the report's own escaped block stands for it, in every format.
-      const seen = call?.name === 'voir' && perception !== undefined;
+      const seen = call?.name === 'look_at_image' && perception !== undefined;
       entries.push({
         kind: 'tool', content: seen ? '' : message.content, toolName: call?.name,
         tag: tagFor(call ? categoryOf(call.name) : undefined),

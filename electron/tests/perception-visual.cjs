@@ -5,7 +5,7 @@
 //      recommendation once the fit is read, the switch saved at once and kept after closing, an unsaved Général draft
 //      kept across it, the project block, and no download asked by opening the tab.
 //   2. A message with a PNG and a real WebP: « Analyse de l’image 1 sur 2… » seen live, two folded reports under the
-//      message, report text shown literally without widening the bubble, the `voir` card folded, the WebP decoded by
+//      message, report text shown literally without widening the bubble, the `look_at_image` card folded, the WebP decoded by
 //      Chromium in a hidden window (about:blank, its own partition) and received by the fake server as a PNG, reports
 //      kept after a page reload. Then lossless, alpha and a large photo WebP (JPEG fallback, generated in the page).
 //   3. Perception off: the notice, its « Ouvrir Perception » button, and the notice gone after the next send.
@@ -62,7 +62,7 @@ const PHOTO = { name: 'grande-photo.webp', width: 3200, height: 2400, amplitude:
 // What the user types, and what the scripted chat model answers to each (the markers the waits look for).
 const SAY = { images: 'regarde ces deux images', conversions: 'convertis ces trois images', off: 'et sans perception ?', after: 'merci' };
 const ANSWER = { images: 'RÉPONSE-IMAGES', conversions: 'RÉPONSE-CONVERSIONS', off: 'RÉPONSE-SANS-PERCEPTION', after: 'RÉPONSE-MERCI', unexpected: 'RÉPONSE-INATTENDUE' };
-const VOIR_CALL = { id: 'call-voir-1', type: 'function', function: { name: 'voir', arguments: JSON.stringify({ question: 'Quelle couleur domine ?', image: 'capture.png' }) } };
+const VOIR_CALL = { id: 'call-voir-1', type: 'function', function: { name: 'look_at_image', arguments: JSON.stringify({ question: 'Quelle couleur domine ?', image: 'capture.png' }) } };
 
 // ── Helpers that need no Electron ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -93,7 +93,7 @@ function typedText(message) {
   return Array.isArray(content) ? content.filter(part => part?.type === 'text').map(part => part.text).join('\n') : '';
 }
 
-/** The scripted chat model's answer to a request: `voir` on the first message, then a marker per message. */
+/** The scripted chat model's answer to a request: `look_at_image` on the first message, then a marker per message. */
 function replyFor(body) {
   const last = body.messages.at(-1);
   if (last?.role === 'tool') return { content: ANSWER.images };
@@ -252,7 +252,7 @@ function watchTurnLabels() {
   return true;
 }
 
-/** In the page: the report groups on screen, user messages' and `voir` cards' apart, each report as shown. */
+/** In the page: the report groups on screen, user messages' and `look_at_image` cards' apart, each report as shown. */
 function readReportGroups() {
   const report = element => {
     const text = element.querySelector('[data-testid="oa-perception-report-text"]');
@@ -267,7 +267,7 @@ function readReportGroups() {
   return {
     user: groups.filter(group => !group.closest('[data-testid="oa-tool-message"]')).map(group => [...group.querySelectorAll('[data-testid="oa-perception-report"]')].map(report)),
     voir: [...document.querySelectorAll('[data-testid="oa-tool-message"]')]
-      .filter(card => card.querySelector('[data-testid="oa-tool-name"]')?.textContent === 'voir')
+      .filter(card => card.querySelector('[data-testid="oa-tool-name"]')?.textContent === 'look_at_image')
       .map(card => ({ text: card.textContent, reports: [...card.querySelectorAll('[data-testid="oa-perception-report"]')].map(report) })),
   };
 }
@@ -647,7 +647,7 @@ function main() {
       assert.equal(user.content, SAY.images);
       assert.deepEqual(user.perception.map(report => [report.status, report.source.name, report.source.index]), [['ok', 'capture.png', 0], ['ok', 'photo-avec-perte.webp', 1]]);
       const voirSaved = firstMessages.find(message => message.role === 'tool' && message.tool_call_id === VOIR_CALL.id);
-      assert.equal(voirSaved?.name, 'voir');
+      assert.equal(voirSaved?.name, 'look_at_image');
       assert.equal(voirSaved.perception.status, 'ok');
       const expectedUser = user.perception.map(report => ({ open: false, status: 'ok', summary: reportSummary(report), name: report.source.name, text: REPORT_TEXT, markup: 0 }));
       const expectedVoir = { open: false, status: 'ok', summary: reportSummary(voirSaved.perception), name: 'capture.png', text: REPORT_TEXT, markup: 0 };

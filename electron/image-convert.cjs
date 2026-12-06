@@ -42,7 +42,7 @@ const TIMED_OUT = 'conversion de l’image WebP impossible : délai dépassé';
 const BUSY = 'conversion de l’image WebP impossible : trop de conversions en cours';
 const CLOSING = 'conversion de l’image WebP impossible : l’app se ferme';
 
-// The zones `voir` may ask for (core/perception.mts::VOIR_ZONES), as [x, y, width, height] fractions of the image.
+// The zones `look_at_image` may ask for (core/perception.mts::VOIR_ZONES), as [x, y, width, height] fractions of the image.
 // Quarters and halves take 55 % of the side they cut, so that something on the middle line stays whole in one of them.
 const IMAGE_ZONES = {
   'haut-gauche': [0, 0, 0.55, 0.55], 'haut-droite': [0.45, 0, 0.55, 0.55],

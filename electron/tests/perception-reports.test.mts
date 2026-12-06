@@ -29,11 +29,11 @@ test('reportsOf reads a user message’s list and a voir result’s single repor
   const second = report({ source: { kind: 'attachment', index: 1, name: 'b.png', sha256: 'bb' } });
   const bad = [null, 'texte', 12, {}, { ...first, status: 'maybe' }, { ...first, model: null }, { ...first, source: { kind: 'file' } }, { ...first, durationMs: 'x' }, { ...first, text: {} }];
   assert.deepEqual(reportsOf({ role: 'user', content: '', perception: [first, ...bad, second] }), [first, second]);
-  assert.deepEqual(reportsOf({ role: 'tool', name: 'voir', content: '', perception: first }), [first]);
-  for (const value of bad) assert.deepEqual(reportsOf({ role: 'tool', name: 'voir', content: '', perception: value }), []);
+  assert.deepEqual(reportsOf({ role: 'tool', name: 'look_at_image', content: '', perception: first }), [first]);
+  for (const value of bad) assert.deepEqual(reportsOf({ role: 'tool', name: 'look_at_image', content: '', perception: value }), []);
   // Each role has its own saved shape.
   assert.deepEqual(reportsOf({ role: 'user', content: '', perception: first }), []);
-  assert.deepEqual(reportsOf({ role: 'tool', name: 'voir', content: '', perception: [first] }), []);
+  assert.deepEqual(reportsOf({ role: 'tool', name: 'look_at_image', content: '', perception: [first] }), []);
   assert.deepEqual(reportsOf({ role: 'assistant', content: '', perception: [first] }), []);
   assert.deepEqual(reportsOf({ role: 'user', content: '' }), []);
   // A legacy role is a user message too; only the known fields come out.
@@ -41,13 +41,13 @@ test('reportsOf reads a user message’s list and a voir result’s single repor
 });
 
 test('toolCardParts: a voir result with a readable report shows it folded in place of its body, which repeats it', () => {
-  const result = { role: 'tool' as const, tool_call_id: 'c1', name: 'voir', content: '<<RAPPORT DE PERCEPTION…>>', perception: report() };
+  const result = { role: 'tool' as const, tool_call_id: 'c1', name: 'look_at_image', content: '<<RAPPORT DE PERCEPTION…>>', perception: report() };
   assert.deepEqual(toolCardParts(result), { reports: [report()], rawBody: false });
   const failed = report({ status: 'failed', text: 'délai dépassé' });
   assert.deepEqual(toolCardParts({ ...result, perception: failed }), { reports: [failed], rawBody: false });
   // An older result without its name: the card's name, read from the call.
   const { name: _name, ...unnamed } = result;
-  assert.deepEqual(toolCardParts({ ...unnamed, _tool: 'voir' }), { reports: [report()], rawBody: false });
+  assert.deepEqual(toolCardParts({ ...unnamed, _tool: 'look_at_image' }), { reports: [report()], rawBody: false });
   // No report that can be read: the body is all there is.
   for (const perception of [undefined, null, {}, 'x', [report()]]) assert.deepEqual(toolCardParts({ ...result, perception }), { reports: [], rawBody: true });
 });
@@ -67,8 +67,8 @@ test('unseenNotice: the exact sentence, and the action that opens Réglages › 
 test('reloading, switching branch and forking keep the saved reports on their messages', () => {
   const saved = [
     { role: 'user' as const, content: 'regarde', perception: [report()] },
-    { role: 'assistant' as const, content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'voir', arguments: '{}' } }] },
-    { role: 'tool' as const, tool_call_id: 'c1', name: 'voir', content: 'x', perception: report() },
+    { role: 'assistant' as const, content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'look_at_image', arguments: '{}' } }] },
+    { role: 'tool' as const, tool_call_id: 'c1', name: 'look_at_image', content: 'x', perception: report() },
   ];
   const loaded = chatReducer(initialChatState, { type: 'folder-loaded', messages: saved });
   const switched = chatReducer(loaded, { type: 'branch-switched', id: 'main', messages: saved });

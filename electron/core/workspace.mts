@@ -1,5 +1,5 @@
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, posix, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import type { AgentTool } from './agent.mts';
@@ -133,11 +133,16 @@ export async function workspaceTools(folder: string, ignoredPatterns: string, ex
    */
   const ensureDirectories = async (dir: string): Promise<number> => {
     let created = 0;
-    let cursor = root;
-    for (const segment of relative(root, dir).split(sep).filter(Boolean)) {
+    // Walked from the drive root, not from the project: with the wide access, `dir` can be outside the project, and a
+    // path relative to the project would start with "..", making us mkdir an existing parent (EPERM on "D:\").
+    let cursor = parse(dir).root;
+    for (const segment of dir.slice(cursor.length).split(sep).filter(Boolean)) {
       cursor = join(cursor, segment);
-      try { await mkdir(cursor); created++; }
-      catch (e: any) { if (e.code !== 'EEXIST') throw e; }
+      const exists = await lstat(cursor).then(() => true, (e: any) => { if (e.code !== 'ENOENT') throw e; return false; });
+      if (!exists) {
+        try { await mkdir(cursor); created++; }
+        catch (e: any) { if (e.code !== 'EEXIST') throw e; }
+      }
       const info = await lstat(cursor);
       if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('Dossier impossible : un élément du chemin est un fichier, un lien ou une jonction');
     }

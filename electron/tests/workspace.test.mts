@@ -440,3 +440,22 @@ test('a missing file or folder is named by its path in the project, never the ab
   ];
   for (const [tool, args, message] of cases) await assert.rejects(invoke(tool, args), { message }, `${tool} ${JSON.stringify(args)}`);
 });
+
+test('with the wide access, create_file and create_dir work outside the project, whose parents already exist', async t => {
+  const { root, a, b } = await fixture(t);
+  const { workspaceTools } = await import('../core/workspace.mts');
+  const wide = await workspaceTools(a, '', [], { exceptions: [join(root, 'secret')] });
+  const run = (name: string, args: Record<string, unknown>) => {
+    const tool = wide.find(x => x.name === name)!;
+    tool.validate(args);
+    return tool.execute(args, new AbortController().signal) as Promise<string>;
+  };
+  await run('create_file', { path: join(b, 'nouveau', 'sous', 'note.md'), content: 'ok' });
+  assert.equal(await readFile(join(b, 'nouveau', 'sous', 'note.md'), 'utf8'), 'ok');
+  await run('create_file', { path: join(b, 'direct.md'), content: 'ok2' });
+  assert.equal(await readFile(join(b, 'direct.md'), 'utf8'), 'ok2');
+  assert.match(await run('create_dir', { path: join(b, 'd1', 'd2') }), /Créé/);
+  assert.match(await run('create_dir', { path: join(b, 'd1', 'd2') }), /Existe déjà/);
+  await assert.rejects(run('create_file', { path: join(root, 'secret', 'x.md'), content: 'x' }), /exclu/);
+});
+

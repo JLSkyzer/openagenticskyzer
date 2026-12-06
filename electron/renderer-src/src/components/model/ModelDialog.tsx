@@ -3,6 +3,7 @@ import { addGguf, cancelEstimate, estimateModel, getModelStatus, listGguf, onEst
 import { openSettings } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from '../settings/Modal';
+import { ProjectCloudGroup } from '../settings/FolderTab';
 import { memoryLabel, placementLabel } from './placement';
 
 function formatSize(bytes: number): string {
@@ -302,6 +303,9 @@ export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void;
           {status.notice}{status.unreadable ? '' : ' Choisis-en un autre dans Réglages › Dossier, ou reviens sur « Par défaut ».'}
         </div>
       )}
+
+      <div className="mt-4 mb-1 text-xs uppercase tracking-widest text-gray-500">Modèles en ligne et ordre de repli{activeFolder ? ' (ce dossier)' : ''}</div>
+      <ProjectCloudGroup folder={activeFolder} />
 
       <LocalModelsSection activeId={defaultId} onActivate={refresh} version={0} onManage={onClose} />
 

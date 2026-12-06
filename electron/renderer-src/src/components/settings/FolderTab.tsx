@@ -171,7 +171,7 @@ const DEFAULT_CLOUD_ORDER = ['anthropic', 'google', 'openrouter'];
 
 // « Modèles en ligne » for this project: on, the providers answer in the order below and the next one takes over when one
 // has no free quota left; the project's local model comes last. Off, the local model answers alone. Saved at once.
-function ProjectCloudGroup({ folder }: { folder: string }) {
+export function ProjectCloudGroup({ folder }: { folder: string | null }) {
   const [choice, setChoice] = useState<ChatChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

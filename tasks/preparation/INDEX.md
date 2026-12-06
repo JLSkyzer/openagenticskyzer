@@ -16,4 +16,4 @@ Une ligne par note. Statut : « brouillon » (pas encore relue par l'utilisateur
 | P-010 | Ce que `~/.claude` a et que `~/.openagent` devrait avoir | 2026-12-04 | brouillon | Systèmes et fonctionnalités de `.claude` à reprendre pour les données de l'appli ; idées 30 à 44 : 13 retenues, 2 écartées |
 | P-011 | Compatibilité des plugins Claude et synchronisation avec `~/.claude` | 2026-12-04 | brouillon | Ce qui est portable (skills, MCP), règle de conflit sûre, contexte partagé ; idées 45 à 56 : 10 retenues, 2 écartées |
 | P-012 | Moteurs d'inférence : choix utilisateur, faisabilité et règle `.gguf` | 2026-12-05 | brouillon | Quels moteurs sont compatibles, quels gains sont vérifiés, quelle page de choix ; idées 57 à 60 : 3 retenues, 1 écartée |
-| P-013 | Descriptions d'outils selon la langue | 2026-12-06 | brouillon | Comment les descriptions d'outils suivent fr/en sans toucher aux noms ; table par langue, point d'application unique, tests |
+| P-013 | Passage complet en mode bilingue (fr/en) | 2026-12-06 | brouillon | Interface, menus, erreurs, rapports, textes du modèle, installeur ; module `t()` maison, garde-fous de parité et cliquet, 8 lots |

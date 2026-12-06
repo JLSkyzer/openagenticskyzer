@@ -3893,3 +3893,11 @@ Décision de l'utilisateur (hors règle « .gguf local seulement » : exceptions
 
 À cadrer avant de coder (brainstorming) : un seul client « compatible OpenAI » (adresse, clé, modèles) pour OpenRouter ; l'API Gemini pour Google ; ce qui compte comme « quota épuisé » ; que faire des outils si le modèle suivant ne les gère pas ; ne jamais écrire une clé dans un journal ni dans le dépôt.
 Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-06-perception-audio.md`) reste en cours ; l'utilisateur dira s'il passe devant.
+
+### État réel au 2026-12-06 (soir) — à lire avant la liste ci-dessus, qui date du début de la demande
+**FAIT, commité et poussé** (la liste « prévu » plus haut est en partie périmée) :
+- Fournisseurs cloud : Claude, OpenRouter, Google AI Studio (`core/provider-chain.mts`, `core/openai-compatible-provider.mts`), ordre de repli **global et par projet** (modèle local en dernier), bouton « Tester les modèles ». Sélecteur du chat : modèles installés seulement + bascule cloud et ordre ; onglet Réglages › Modèles.
+- OPENAGENT.md global (limite 20 000 caractères) ; `OPENAGENT.md` + `CLAUDE.md` à la racine du dépôt ; dossiers supplémentaires par projet et « accès étendu » (bypass) avec dossiers d'exception.
+- Outils : `run_background` / `read_background` / `stop_background`, `ask_questions` (questions à choix) ; file d'attente de messages avec « Envoyer maintenant » ; bouton de retour en bas du chat.
+- Indexation : plafonds (60 morceaux par fichier, 8 000 entrées), sauvegarde toutes les 30 s et à l'arrêt, thread dédié (moitié des cœurs), option « Indexation sur la carte graphique » (DirectML, Réglages › Matériel).
+**RESTE** : lot audio (tâches 3 à 9), lot vidéo, P-010 puis P-011, build complet « au cas où » (seul le renderer est construit ; jamais `release-win.cjs` sans `--dry-run`), pack CUDA (décision), aide « comment créer une clé API » dans Réglages (à vérifier), version Mac/Linux (aucune CI : voir `.github/workflows`, absent), quatre tests de fenêtre qui visent d'anciens boutons du catalogue dans le chat.

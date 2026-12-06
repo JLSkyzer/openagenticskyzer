@@ -168,6 +168,7 @@ import './openai-compatible-provider.test.mts';
 import './provider-chain.test.mts';
 import './cloud-keys.test.mts';
 import './audio-extract.test.mts';
+import './video-frames.test.mts';
 import './audio-chunks.test.mts';
 import './listening.test.mts';
 import './media-attachments.test.mts';

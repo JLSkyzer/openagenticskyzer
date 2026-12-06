@@ -41,7 +41,7 @@ export function ffmpegArgs(p: { file: string; start: number; duration: number })
     '-i', file, '-vn', '-map', '0:a:0', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1'];
 }
 
-function killTree(pid: number | undefined): void {
+export function killTree(pid: number | undefined): void {
   if (pid === undefined) return;
   if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
   else try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }

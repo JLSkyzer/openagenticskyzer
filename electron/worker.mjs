@@ -67,6 +67,7 @@ import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, listeningR
 import { ListeningSession, listenTool } from './core/listening.mts';
 import { reportForMedia } from './core/perception-report.mts';
 import { extractPcm, probeDuration } from './core/audio-extract.mts';
+import { extractFrame, videoTool } from './core/video-frames.mts';
 import { pcmFromWav, BAD_WAV } from './core/audio-chunks.mts';
 import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
 import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
@@ -1496,6 +1497,22 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       tools = [...tools.filter(tool => tool.name !== 'look_at_image'), voirTool({
         session: () => session, folder, ignoredPatterns: effective.ignored_patterns,
         attachedImages: () => conversationImages(collected), context: () => contextExcerpt(collected, text),
+      })];
+      // `look_at_video` (core/video-frames.mts): a few pictures of a video, each looked at by the same perception session.
+      for (const tool of tools) if (tool.name === 'look_at_video') console.warn('[perception] outil look_at_video de l’extension ignoré : la perception intégrée le remplace');
+      tools = [...tools.filter(tool => tool.name !== 'look_at_video'), videoTool({
+        session: () => session, folder, ignoredPatterns: effective.ignored_patterns,
+        attachedMedia: name => conversationMedia(collected, name), context: () => contextExcerpt(collected, text),
+        duration: async (file, signal) => {
+          const programs = await mediaPrograms();
+          if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
+          return probeDuration(file, programs.ffprobe, signal);
+        },
+        frame: async (file, at, signal) => {
+          const programs = await mediaPrograms();
+          if (!programs) throw new Error(LISTENING_NOT_READY_TEXT['no-media-runtime']);
+          return extractFrame(file, at, programs.ffmpeg, signal);
+        },
       })];
     }
     // Listening (core/listening.mts): the sound and video attached to the message are transcribed before the chat model

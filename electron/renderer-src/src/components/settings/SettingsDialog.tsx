@@ -6,6 +6,7 @@ import { DangerTab } from './DangerTab';
 import { FolderTab } from './FolderTab';
 import { GeneralTab } from './GeneralTab';
 import { HardwareTab } from './HardwareTab';
+import { ModelsTab } from './ModelsTab';
 import { PerceptionTab } from './PerceptionTab';
 import { PermissionsTab } from './PermissionsTab';
 import { ToolsTab } from './ToolsTab';
@@ -13,8 +14,8 @@ import { Modal } from './Modal';
 import { closeNeedsConfirm, saveSettingsParts, type SaveOutcome } from './settings-save';
 import { useProjectDraft, useSettingsDraft } from './useSettingsDraft';
 
-export type TabId = 'general' | 'appearance' | 'context' | 'hardware' | 'perception' | 'permissions' | 'tools' | 'folder' | 'danger';
-const TAB_IDS: readonly TabId[] = ['general', 'appearance', 'context', 'hardware', 'perception', 'permissions', 'tools', 'folder', 'danger'];
+export type TabId = 'general' | 'appearance' | 'context' | 'hardware' | 'models' | 'perception' | 'permissions' | 'tools' | 'folder' | 'danger';
+const TAB_IDS: readonly TabId[] = ['general', 'appearance', 'context', 'hardware', 'models', 'perception', 'permissions', 'tools', 'folder', 'danger'];
 /** A tab named by a page event (bridge.ts openSettings), or null when it names none. */
 export function asTabId(value: unknown): TabId | null {
   return TAB_IDS.includes(value as TabId) ? (value as TabId) : null;
@@ -101,6 +102,7 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
     { id: 'appearance', label: '🎨 Apparence' },
     { id: 'context', label: '🧠 Contexte & Mémoire' },
     { id: 'hardware', label: '🖥️ Matériel' },
+    { id: 'models', label: '📚 Modèles' },
     { id: 'perception', label: '👁️ Perception' },
     { id: 'permissions', label: '🔒 Permissions' },
     { id: 'tools', label: '🧩 Outils' },
@@ -113,6 +115,7 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
     appearance: <AppearanceTab />,
     context: <ContextTab draft={draft} activeFolder={activeFolder} />,
     hardware: <HardwareTab draft={draft} />,
+    models: <ModelsTab activeFolder={activeFolder} />,
     perception: <PerceptionTab activeFolder={activeFolder} />,
     permissions: <PermissionsTab draft={draft} />,
     tools: <ToolsTab activeFolder={activeFolder} />,

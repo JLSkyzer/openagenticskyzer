@@ -14,7 +14,7 @@ function formatSize(bytes: number): string {
 // réveiller si le modèle est sélectionné" — no URL, no API key, no external tool: the app's own engine loads
 // the file. These .gguf files are the only models the app runs.
 // `activeId` is the default model (active_local_model); `version` changes when the catalogue has added a model.
-function LocalModelsSection({ activeId, onActivate, version }: { activeId: string; onActivate(id: string): void; version: number }) {
+export function LocalModelsSection({ activeId, onActivate, version }: { activeId: string; onActivate(id: string): void; version: number }) {
   const [entries, setEntries] = useState<GgufEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -181,6 +181,14 @@ test('refuses more files than maxFiles and more bytes than maxBytes before writi
   assert.equal((await extractZip(zip, dest, { maxFiles: 2, maxBytes: 120, maxEntryBytes: 60 })).bytes, 120);
 });
 
+test('maxFiles counts files, not folder entries (the FFmpeg archive has 225 files and 239 entries)', async t => {
+  const archive = buildZip([{ name: 'd/' }, { name: 'd/e/' }, { name: 'd/a', data: Buffer.alloc(10) }, { name: 'd/e/b', data: Buffer.alloc(10) }]);
+  const { zip, dest } = await setUp(t, archive);
+  const result = await extractZip(zip, dest, { maxFiles: 2, maxBytes: 100, maxEntryBytes: 100 });
+  assert.equal(result.files, 2);
+  await refusedUntouched(t, archive, 'one file too many', { maxFiles: 1, maxBytes: 100, maxEntryBytes: 100 });
+});
+
 test('refuses two names equal but for case', async t => {
   const cases: string[][] = [
     ['a.dll', 'A.DLL'], ['a.dll', 'a.dll'], ['dir/x', 'DIR/X'], ['dir/a', 'Dir/b'], ['dir/', 'dir/'], ['dir/a', 'DIR/'],

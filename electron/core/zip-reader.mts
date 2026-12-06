@@ -114,7 +114,9 @@ async function readDirectory(handle: FileHandle, limits: ZipLimits): Promise<{ e
   const length = tail.readUInt32LE(at + 12);
   const start = tail.readUInt32LE(at + 16);
   if (disk !== 0 || directoryDisk !== 0 || onDisk !== count || count === ZIP64_16 || length === ZIP64_32 || start === ZIP64_32) throw new Corrupt();
-  if (count > limits.maxFiles || length > MAX_DIRECTORY_BYTES || start + length !== endStart) throw new Corrupt();
+  // maxFiles counts files, not folder entries (checked below); the directory size bound already caps the entry count.
+  if (length > MAX_DIRECTORY_BYTES || start + length !== endStart) throw new Corrupt();
+  let fileCount = 0;
 
   const directory = await readAt(handle, start, length);
   const entries: Entry[] = [];
@@ -139,6 +141,7 @@ async function readDirectory(handle: FileHandle, limits: ZipLimits): Promise<{ e
     const nameBytes = directory.subarray(position + CENTRAL_BYTES, position + CENTRAL_BYTES + nameLength);
     const name = parseName(nameBytes, flags);
     if (name.folder && (size !== 0 || crc !== 0)) throw new Corrupt();
+    if (!name.folder && ++fileCount > limits.maxFiles) throw new Corrupt();
     entries.push({ ...name, nameBytes, flags, method, crc, compressedSize, size, offset, dataStart: 0 });
     position = next;
   }

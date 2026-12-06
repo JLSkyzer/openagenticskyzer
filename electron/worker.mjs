@@ -53,7 +53,7 @@ import { loadPlugins, projectPythonPluginFiles } from './core/plugin-loader.mts'
 import { ProjectTrustService } from './core/project-trust.mts';
 import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
 import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
-import { PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
+import { FFMPEG_PROGRAM, PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
 import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, perceptionFilePaths, NOT_READY_TEXT } from './core/perception-store.mts';
 import { PerceptionServer, stopAllPerceptionServers } from './core/perception-server.mts';
 import { PerceptionSession, voirTool, imageFromDataUri, imageFromBytes, perceptionQuestion, contextExcerpt, reusableReports } from './core/perception.mts';
@@ -128,6 +128,13 @@ const perceptionRuntime = new PerceptionRuntime({
   ...(testPerception?.runtimeAsset == null ? {} : { asset: testPerception.runtimeAsset }),
   ...(testPerception?.runtimeBaseUrl == null ? {} : { baseUrl: testPerception.runtimeBaseUrl }),
 });
+// The FFmpeg program (perception/media): installed on a click like the llama.cpp program, used to read audio and video.
+const mediaRuntime = new PerceptionRuntime({
+  dataHome,
+  program: FFMPEG_PROGRAM,
+  ...(testPerception?.mediaAsset == null ? {} : { asset: testPerception.mediaAsset }),
+  ...(testPerception?.mediaBaseUrl == null ? {} : { baseUrl: testPerception.mediaBaseUrl }),
+});
 const perceptionStore = new PerceptionStore(dataHome);
 // Where the running llama-servers are recorded (core/perception-orphans.cjs): one file per server in perception/servers/
 // (two folders' turns may each run one). Those a crash left behind are killed here, before any op, only if still ours;
@@ -146,6 +153,7 @@ const LEGACY_SERVER_RECORD = join(dataHome, 'perception', 'server.json');
   for (const outcome of outcomes.length ? outcomes : ['none']) console.info(`[perception] serveur de perception laissé par un arrêt précédent : ${outcome}`);
 }
 await perceptionRuntime.finishPendingRemoval();
+await mediaRuntime.finishPendingRemoval();
 /** How a perception server is started: the installed program, or under the test seam the fake server script run by this
  * Node (cwd its folder). null when the expected program is not installed. */
 async function perceptionLaunch() {
@@ -287,6 +295,7 @@ const HOME_WRITE_OPS = new Set([
   'remove-folder',                    // folders.json: the folder would come back after the restart
   'cuda-pack-install', 'cuda-pack-uninstall', // cuda-pack/ (gigabytes written into the old home)
   'perception-runtime-install', 'perception-runtime-uninstall', // perception/runtime/
+  'media-runtime-install', 'media-runtime-uninstall', // perception/media/
   'perception-model-download', 'perception-model-remove', // model-downloads.json, the models folder, perception-models.json
   'perception-project-set',           // project-perception.json
 ]);
@@ -375,7 +384,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -1595,6 +1604,8 @@ const UNKNOWN_PERCEPTION_MODEL = 'Modèle de perception inconnu';
 const isPendingJob = job => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
 // The one program install of this worker, if any: { id, controller, received, total }.
 let perceptionInstall = null;
+// The one FFmpeg install of this worker, if any (same shape).
+let mediaInstall = null;
 // The perception writes into the data home past their op's checks (an uninstall, a model removal, a project's choice):
 // a data-home move waits for them (none can start once it has: HOME_WRITE_OPS).
 const perceptionWrites = new Set();
@@ -1616,6 +1627,21 @@ function uninstallPerceptionRuntime() {
   runtimeRemoval = run.then(() => undefined, () => undefined);
   return run;
 }
+/** FFmpeg's uninstall: no server holds its files, but it shares the removal queue so an install waits for it. */
+function uninstallMediaRuntime() {
+  const run = runtimeRemoval.then(() => mediaRuntime.uninstall());
+  runtimeRemoval = run.then(() => undefined, () => undefined);
+  return run;
+}
+async function mediaRuntimeView() {
+  const job = mediaInstall;
+  return { ...await mediaRuntime.status(), install: job ? { installId: job.id, receivedBytes: job.received, totalBytes: job.total } : null };
+}
+function reserveMediaInstall() {
+  if (mediaInstall) throw new Error(RUNTIME_BUSY);
+  mediaInstall = { id: randomUUID(), controller: new AbortController(), received: 0, total: 0 };
+  return mediaInstall;
+}
 async function perceptionRuntimeView() {
   const job = perceptionInstall;
   return { ...await perceptionRuntime.status(), install: job ? { installId: job.id, receivedBytes: job.received, totalBytes: job.total } : null };
@@ -1627,8 +1653,9 @@ function reservePerceptionInstall() {
   return perceptionInstall;
 }
 /** The install itself, in the background: progress at most every 250 ms, then one done / cancelled / error event. */
-async function runPerceptionInstall(job) {
-  const post = patch => parentPort.postMessage({ type: 'event', event: 'perception-runtime', installId: job.id, ...patch });
+async function runPerceptionInstall(job, media = false) {
+  const runtime = media ? mediaRuntime : perceptionRuntime;
+  const post = patch => parentPort.postMessage({ type: 'event', event: media ? 'media-runtime' : 'perception-runtime', installId: job.id, ...patch });
   const { signal } = job.controller;
   let last = -Infinity;
   const onProgress = (receivedBytes, totalBytes) => {
@@ -1642,19 +1669,20 @@ async function runPerceptionInstall(job) {
   let outcome;
   try {
     await untilAborted(runtimeRemoval, signal);
-    await perceptionRuntime.install({ signal, onProgress });
+    await runtime.install({ signal, onProgress });
     outcome = { state: 'done' };
   } catch (error) {
     outcome = signal.aborted ? { state: 'cancelled' } : { state: 'error', message: error instanceof Error ? error.message : 'Erreur interne' };
   }
   if (perceptionInstall === job) perceptionInstall = null;
+  if (mediaInstall === job) mediaInstall = null;
   post(outcome);
 }
 /** Op perception-status: the program, the switch, the five models (with their fit to this machine once the engine has
  * started, null while it still starts), the project's choice when `folder` is given, and whether perception is ready. */
 async function perceptionStatus(folder) {
-  const [runtime, config, installed, project] = await Promise.all([
-    perceptionRuntimeView(), settings.global(), perceptionStore.installed(), folder ? perceptionStore.project(folder) : null,
+  const [runtime, media, config, installed, project] = await Promise.all([
+    perceptionRuntimeView(), mediaRuntimeView(), settings.global(), perceptionStore.installed(), folder ? perceptionStore.project(folder) : null,
   ]);
   let hardware = null;
   try {
@@ -1678,7 +1706,7 @@ async function perceptionStatus(folder) {
   // offer catalogue models and would refuse to save that id again, is given none (its next choice replaces it).
   const projectView = project && !perceptionModel(project.modelId ?? '') ? { ...project, modelId: null } : project;
   return {
-    runtime, enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', models,
+    runtime, media, enabled: config.perception_enabled === true, globalModel: config.perception_model ?? '', models,
     recommended: hardware ? recommendPerception(hardware) : null, project: projectView,
     // After a data-home move, everything above was read in the folder left behind: said instead of what it would claim.
     readiness: dataHomeMoved ? { ready: false, reason: 'unreadable', text: PERCEPTION_HOME_MOVED }
@@ -1777,6 +1805,25 @@ async function handle(message) {
       if (perceptionInstall) throw new Error(RUNTIME_BUSY);
       await perceptionWrite(uninstallPerceptionRuntime());
       result = await perceptionRuntimeView();
+    }
+    // FFmpeg (Réglages › Perception › Écoute): same life as the program above, events 'media-runtime'.
+    if (op === 'media-runtime-install') {
+      if ((active.size > 0 || pendingSends > 0) && (await mediaRuntime.status()).state === 'installed') throw new Error(PERCEPTION_REINSTALL_BUSY);
+      const job = reserveMediaInstall();
+      reply(id, true, { installId: job.id });
+      track(runPerceptionInstall(job, true), 'installation de FFmpeg');
+      return;
+    }
+    if (op === 'media-runtime-cancel') {
+      const job = mediaInstall && mediaInstall.id === String(payload.installId ?? '') ? mediaInstall : null;
+      job?.controller.abort();
+      result = { cancelled: Boolean(job) };
+    }
+    if (op === 'media-runtime-uninstall') {
+      if (active.size > 0 || pendingSends > 0) throw new Error(PERCEPTION_TURN_BUSY);
+      if (mediaInstall) throw new Error(RUNTIME_BUSY);
+      await perceptionWrite(uninstallMediaRuntime());
+      result = await mediaRuntimeView();
     }
     if (op === 'perception-model-download') {
       const model = perceptionModel(String(payload.modelId ?? ''));
@@ -2181,6 +2228,7 @@ async function shutdownSteps() {
   catalogue.close(); // its requests to Hugging Face in flight: nobody waits for their answers any more
   cudaInstall?.controller.abort();
   perceptionInstall?.controller.abort();
+  mediaInstall?.controller.abort();
   stopEmbeddings();
   const settled = quiet();
   const notice = setTimeout(() => console.info(`[quit] fermeture : attente de la fin du travail en cours (appel natif, sauvegarde) : ${report().join(', ') || '…'}`), QUIET_NOTICE_MS);

@@ -64,7 +64,7 @@ contextBridge.exposeInMainWorld('openagent', {
   // perception model download's (op perception-model-download). Nothing else passes.
   onPerceptionEvent: (callback) => {
     const listener = (_event, message) => {
-      if (message?.type === 'event' && (message.event === 'perception-runtime' || message.event === 'perception-download')) callback(message);
+      if (message?.type === 'event' && (message.event === 'perception-runtime' || message.event === 'media-runtime' || message.event === 'perception-download')) callback(message);
     };
     ipcRenderer.on('backend-message', listener);
     return () => ipcRenderer.removeListener('backend-message', listener);

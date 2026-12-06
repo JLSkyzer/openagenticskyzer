@@ -23,7 +23,7 @@ import { offeredTools, runAgent, TOOL_NAME_PATTERN } from './core/agent.mts';
 import { basePrompt } from './core/system-prompt.mts';
 import { appendCompactionSummary } from './core/memory-tools.mts';
 import { builtInTools } from './core/builtin-tools.mts';
-import { stopAllServers } from './core/shell-tool.mts';
+import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
 import { buildInstructions, ensureInstructionFile } from './core/context.mts';
 import { compactMessages, planCompaction, SUMMARY_PREFIX } from './core/compact.mts';
 import { PromptLibrary } from './core/prompts.mts';
@@ -638,7 +638,9 @@ async function nonPluginTools(folder, effective, projectTrust) {
   // server-log-only isolation agent.py's own logging.getLogger("openagentic.mcp").warning had.
   for (const error of mcpErrors) console.error(`[mcp] ${error}`);
   const builtIn = await builtInTools(folder, dataHome, effective.ignored_patterns);
-  return [...builtIn, ...mcpToolsBeside(mcpDiscovered, builtIn)];
+  // Beside the built-in set (pinned by tool-contracts): the tools that run a long program and read its output.
+  const background = await backgroundShellTools(folder);
+  return [...builtIn, ...background, ...mcpToolsBeside(mcpDiscovered, [...builtIn, ...background])];
 }
 
 /** The discovered MCP tools minus any whose name is invalid or already taken — by a built-in, or

@@ -52,6 +52,7 @@ import './worker-gguf.test.mts';
 import './local-provider.test.mts';
 import './tool-grammar.test.mts';
 import './tool-contracts.test.mts';
+import './background-process.test.mts';
 import './local-engine.test.mts';
 import './engine-gate.test.mts';
 import './engine-lease.test.mts';

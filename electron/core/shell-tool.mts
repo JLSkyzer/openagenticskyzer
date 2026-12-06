@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentTool } from './agent.mts';
 import { killTree, runProcess } from './process.mts';
 import { defineTool } from './tool-kit.mts';
+import { backgroundTools, stopAllBackground } from './background-process.mts';
 
 // ── environment ───────────────────────────────────────────────────────────────────
 // A command the model runs must not inherit the app's secrets: `printenv`/`env` would hand
@@ -107,6 +108,7 @@ const alive = (child: ChildProcess) => child.exitCode === null && child.signalCo
 
 /** Stops every background server started by run_command, whole process trees included. */
 export async function stopAllServers(): Promise<void> {
+  await stopAllBackground();
   const running = [...servers.values()].map(entry => entry.child).filter(alive);
   servers.clear();
   await Promise.all(running.map(child => killTree(child)));
@@ -229,7 +231,7 @@ export async function shellTools(folder: string, options: ShellOptions = {}): Pr
         if (result.timedOut) {
           const partial = output.trim();
           return `Command timed out after ${timeout}s.` + (partial ? `\n[partial output]\n${shapeOutput(partial)}` : '') +
-            '\n[Conseil : un serveur ou un programme qui attend une saisie ne se termine jamais : lance un serveur par sa commande habituelle (npm run dev, python -m uvicorn…) pour qu’il parte en arrière-plan, ' +
+            '\n[Conseil : un serveur ou un programme qui attend une saisie ne se termine jamais : lance un serveur ou un programme qui ne finit pas avec run_background (puis read_background et stop_background), ou un serveur de dev par sa commande habituelle (npm run dev, python -m uvicorn…) pour qu’il parte en arrière-plan, ' +
             'donne au programme ses entrées en arguments, sinon relance avec un timeout plus grand (600 s au plus) ou une commande plus courte.]';
         }
         // The exit code goes after the shaping: a long output never pushes it out (audit A4).
@@ -242,4 +244,16 @@ export async function shellTools(folder: string, options: ShellOptions = {}): Pr
       },
     }),
   ];
+}
+
+/** run_background, read_background and stop_background for a project folder. Kept apart from shellTools: the built-in
+ * tool set is pinned tool by tool (tool-contracts.test.mts), so these are added beside it, where builtInTools is used. */
+export async function backgroundShellTools(folder: string, options: ShellOptions = {}): Promise<AgentTool[]> {
+  if (!isAbsolute(folder)) throw new Error('Dossier projet absolu requis');
+  const root = await realpath(folder);
+  const prepare = (command: string) => {
+    const env = scrubbedEnv(options.env ?? process.env);
+    return { env, shellCommand: process.platform === 'win32' ? `${utf8Prefix(env)}${command}` : command };
+  };
+  return backgroundTools(root, { prepare });
 }

@@ -610,7 +610,16 @@ async function handleBackendRequest(event, request) {
 // (package.json "main") — never when this module is required as a library by tests,
 // which would otherwise crash: require('electron') resolves to a path string (not the
 // API object) outside a real Electron process, so ipcMain/app are undefined there.
-if (require.main === module) {
+// Under Electron 44 the entry script can be loaded through the ES module loader, where `require.main` is not this module:
+// the lifecycle then never started (no window, nothing in the console). Launched as Electron's own entry, the first
+// argument names this file or its folder (`electron .`).
+const launchedAsEntry = () => {
+  if (require.main === module) return true;
+  if (process.type !== 'browser' || !process.argv[1]) return false;
+  const entry = path.resolve(process.argv[1]);
+  return entry === __filename || entry === __dirname;
+};
+if (launchedAsEntry()) {
   // Test-only: isolates the single-instance lock (Electron keys it off the app's userData path)
   // so a test run never conflicts with a real running instance of this app. Never set outside tests.
   if (process.env.OPENAGENT_USERDATA_DIR) app.setPath('userData', process.env.OPENAGENT_USERDATA_DIR);

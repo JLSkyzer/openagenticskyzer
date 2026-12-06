@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { activateFolder, getGlobalSettings, gitStatus, initProject, listFolders, onAgentEvent, onIndexEvent, openFolderDialog, type ChatMessage, type FolderListItem, type GitStatus } from '../ipc/bridge';
+import { activateFolder, getGlobalSettings, gitStatus, initProject, listFolders, onAgentEvent, onIndexEvent, openFolderDialog, removeFolder, type ChatMessage, type FolderListItem, type GitStatus } from '../ipc/bridge';
 import { noteAgentEvent, waitingFolders, type WaitingPermissions } from '../state/waiting-permissions';
 import { useRegisterAction } from '../state/ActionRegistry';
 import { KnowledgeSection } from './KnowledgeSection';
@@ -276,8 +276,8 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
           const isActive = entry.path === activeFolder;
           const asks = waitingElsewhere.has(entry.path);
           return (
+            <div key={entry.path} className="group relative">
             <button
-              key={entry.path}
               data-testid="oa-folder-entry"
               data-path={entry.path}
               data-active={isActive}
@@ -301,6 +301,19 @@ export function Sidebar({ activeFolder, onActivated, refreshToken = 0 }: Sidebar
                 </div>
               )}
             </button>
+            {!isActive && (
+              <button
+                type="button"
+                data-testid="oa-folder-forget"
+                aria-label={`Retirer ${entry.name} de l’historique`}
+                title="Retirer de l’historique (les fichiers du dossier ne sont pas touchés)"
+                onClick={() => { removeFolder(entry.path).then(setFolders).catch(openFailed); }}
+                className="absolute right-2 top-2 hidden rounded px-1.5 text-xs text-gray-500 hover:bg-red-950 hover:text-red-300 group-hover:block"
+              >
+                ✕
+              </button>
+            )}
+            </div>
           );
         })}
       </div>

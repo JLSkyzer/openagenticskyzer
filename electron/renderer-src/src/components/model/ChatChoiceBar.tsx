@@ -44,16 +44,24 @@ export function ChatChoiceBar({ activeFolder }: { activeFolder: string | null })
 
   if (!choice) return null;
   const effort = choice.provider === 'anthropic' ? choice.effort : 'medium';
+  const cloudNames: Record<string, string> = { anthropic: 'Claude', google: 'Google AI Studio', openrouter: 'OpenRouter' };
   const options = choice.provider === 'anthropic' && !models.some(m => m.id === choice.model) ? [{ id: choice.model, name: choice.model }, ...models] : models;
   return (
     <div className="flex items-center gap-1">
       <select data-testid="oa-chat-choice" aria-label="Qui répond dans ce projet" className={field}
         title={activeFolder ? 'Mémorisé pour ce projet' : 'Choix par défaut'}
-        value={choice.provider === 'local' ? 'local' : choice.model}
-        onChange={event => apply(event.target.value === 'local' ? { provider: 'local' } : { provider: 'anthropic', model: event.target.value, effort })}>
+        value={choice.provider === 'local' ? 'local' : choice.provider === 'cloud' ? 'cloud' : choice.model}
+        onChange={event => apply(event.target.value === 'local' ? { provider: 'local' } : event.target.value === 'cloud' ? { provider: 'cloud', order: choice.provider === 'cloud' ? choice.order : ['anthropic', 'google', 'openrouter'] } : { provider: 'anthropic', model: event.target.value, effort })}>
         <option value="local" className="bg-gray-900">Modèle local</option>
+        <option value="cloud" className="bg-gray-900">Modèles en ligne (ordre)</option>
         {options.map(m => <option key={m.id} value={m.id} className="bg-gray-900">{m.name}</option>)}
       </select>
+      {choice.provider === 'cloud' && (
+        <select data-testid="oa-cloud-first" aria-label="Premier fournisseur en ligne pour ce projet" className={field} value={choice.order[0]}
+          onChange={event => apply({ provider: 'cloud', order: [event.target.value, ...choice.order.filter(id => id !== event.target.value)] })}>
+          {choice.order.map(id => <option key={id} value={id} className="bg-gray-900">{'Premier : ' + (cloudNames[id] ?? id)}</option>)}
+        </select>
+      )}
       {choice.provider === 'anthropic' && (
         <select data-testid="oa-chat-effort" aria-label="Effort de Claude" className={field} value={choice.effort}
           onChange={event => apply({ ...choice, effort: event.target.value })}>

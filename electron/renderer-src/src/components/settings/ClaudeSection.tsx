@@ -55,6 +55,7 @@ export function ClaudeSection({ draft }: { draft: SettingsDraft }) {
           <select data-setting="chat_provider" className={field} value={provider} onChange={event => draft.set('chat_provider', event.target.value)}>
             <option value="local">Modèle local (.gguf)</option>
             <option value="anthropic">Claude (clé API)</option>
+            <option value="cloud">Modèles en ligne (ordre ci-dessous)</option>
           </select>
         </Row>
         <Row label="Clé API" hint={configured ? 'Une clé est enregistrée' : 'Créée sur la console Anthropic, facturée à part de l’abonnement Claude'}>

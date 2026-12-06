@@ -207,7 +207,7 @@ export function listAnthropicModels(): Promise<{ id: string; name: string }[]> {
 }
 
 // Who answers in a folder (without one: the global choice). Kept by the worker in the user's data.
-export type ChatChoice = { provider: 'local' } | { provider: 'anthropic'; model: string; effort: string };
+export type ChatChoice = { provider: 'local' } | { provider: 'anthropic'; model: string; effort: string } | { provider: 'cloud'; order: string[] };
 
 export function getChatChoice(folder: string | null): Promise<ChatChoice> {
   return request('chat-choice-get', { folder });
@@ -579,3 +579,8 @@ export type {
   TurnTiming,
   UpdateStatus,
 } from './types';
+
+// The OpenRouter and Google AI Studio keys: set, cleared and queried; the page never reads them back (core/cloud-keys.cjs).
+export function cloudKey(provider: 'openrouter' | 'google', action: 'status' | 'set' | 'clear', key?: string): Promise<{ configured: boolean }> {
+  return request(`cloud-key-${action}`, key === undefined ? { provider } : { provider, key });
+}

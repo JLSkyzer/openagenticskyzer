@@ -1,7 +1,7 @@
 // Cutting sound at silences and WAV wrapping (perception audio, task 3): synthetic signals, nothing real runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatTime, splitAtSilence, wavFromPcm } from '../core/audio-chunks.mts';
+import { formatTime, splitAtSilence, wavFromPcm, pcmFromWav, MIC_MAX_SECONDS } from '../core/audio-chunks.mts';
 
 const RATE = 16000;
 
@@ -77,4 +77,29 @@ test('formatTime writes mm:ss, and h:mm:ss beyond one hour', () => {
   assert.equal(formatTime(61.9), '01:01');
   assert.equal(formatTime(3599), '59:59');
   assert.equal(formatTime(3725), '1:02:05');
+});
+
+test('pcmFromWav gives back the PCM that wavFromPcm wrapped', () => {
+  const sound = pcm(2);
+  assert.ok(pcmFromWav(wavFromPcm(sound)).equals(sound));
+  assert.equal(pcmFromWav(wavFromPcm(Buffer.alloc(0))).length, 0);
+});
+
+test('pcmFromWav refuses anything but a 16 kHz mono 16-bit WAV of the size it announces', () => {
+  const good = wavFromPcm(pcm(1));
+  const changed = (edit: (b: Buffer) => void) => { const b = Buffer.from(good); edit(b); return b; };
+  assert.throws(() => pcmFromWav(Buffer.from('not a wav at all, but long enough to hold a header of 44 bytes....')), /WAV/);
+  assert.throws(() => pcmFromWav(good.subarray(0, 30)), /WAV/, 'truncated header');
+  assert.throws(() => pcmFromWav(good.subarray(0, good.length - 10)), /WAV/, 'data shorter than announced');
+  assert.throws(() => pcmFromWav(Buffer.concat([good, Buffer.alloc(4)])), /WAV/, 'data longer than announced');
+  assert.throws(() => pcmFromWav(changed(b => b.writeUInt32LE(44100, 24))), /WAV/, 'sample rate');
+  assert.throws(() => pcmFromWav(changed(b => b.writeUInt16LE(2, 22))), /WAV/, 'channels');
+  assert.throws(() => pcmFromWav(changed(b => b.writeUInt16LE(8, 34))), /WAV/, 'bit depth');
+  assert.throws(() => pcmFromWav(changed(b => b.writeUInt16LE(3, 20))), /WAV/, 'format');
+});
+
+test('pcmFromWav refuses a recording longer than the microphone limit', () => {
+  const longest = Buffer.alloc(MIC_MAX_SECONDS * RATE * 2);
+  assert.equal(pcmFromWav(wavFromPcm(longest)).length, longest.length);
+  assert.throws(() => pcmFromWav(wavFromPcm(Buffer.alloc(longest.length + 2))), /trop long|minutes/);
 });

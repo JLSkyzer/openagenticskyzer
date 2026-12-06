@@ -76,6 +76,26 @@ export function wavFromPcm(pcm: Buffer): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
+/** The longest microphone recording kept (the page stops at this length too). */
+export const MIC_MAX_SECONDS = 300;
+export const BAD_WAV = 'enregistrement illisible : ce n’est pas un WAV 16 kHz mono 16 bits';
+export const MIC_TOO_LONG = 'enregistrement trop long : 5 minutes au plus';
+
+/** The PCM inside a WAV made by wavFromPcm (the microphone's). Strict on purpose: the 44-byte header of 16 kHz mono 16-bit
+ * PCM, and a data size that is the file's rest exactly. Anything else is refused, never guessed at. */
+export function pcmFromWav(wav: Buffer): Buffer {
+  if (wav.length < 44) throw new Error(BAD_WAV);
+  const ok = wav.toString('ascii', 0, 4) === 'RIFF' && wav.toString('ascii', 8, 12) === 'WAVE'
+    && wav.toString('ascii', 12, 16) === 'fmt ' && wav.readUInt32LE(16) === 16
+    && wav.readUInt16LE(20) === 1 && wav.readUInt16LE(22) === 1
+    && wav.readUInt32LE(24) === RATE && wav.readUInt16LE(34) === 16
+    && wav.toString('ascii', 36, 40) === 'data'
+    && wav.readUInt32LE(40) === wav.length - 44 && wav.readUInt32LE(4) === wav.length - 8;
+  if (!ok) throw new Error(BAD_WAV);
+  if (wav.length - 44 > MIC_MAX_SECONDS * RATE * BYTES_PER_SAMPLE) throw new Error(MIC_TOO_LONG);
+  return wav.subarray(44);
+}
+
 /** `mm:ss`, or `h:mm:ss` from one hour on. */
 export function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

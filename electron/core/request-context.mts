@@ -2,7 +2,7 @@
 // saved and displayed conversation never changes; only the request does.
 import { toWireMessage, type Attachment } from './attachments.mts';
 import { characters, tokensFor } from './context-budget.mts';
-import { earlierReport, reportFor } from './perception-report.mts';
+import { earlierReport, reportFor, reportForMedia } from './perception-report.mts';
 import type { ChatMessage, ToolSchema } from './model-types.mts';
 
 export const CONTEXT_FULL = 'Contexte plein : compacte ou efface la conversation';
@@ -23,6 +23,10 @@ function withPlaceholders(message: ChatMessage, reports: boolean): string {
   const files = Array.isArray(message.attachments) ? (message.attachments as Attachment[]) : [];
   let image = 0;
   const lines = files.map(file => {
+    if (file.content_type === 'media') {
+      const heard = reportForMedia(message.perception, file.content);
+      return reports && heard?.status === 'ok' ? earlierReport(file.name, heard) : `[pièce jointe : ${file.name}]`;
+    }
     const report = file.content_type === 'image' ? reportFor(message.perception, image++) : null;
     return reports && report?.status === 'ok' ? earlierReport(file.name, report) : `[pièce jointe : ${file.name}${file.path ? ` — ${file.path}` : ''}]`;
   });

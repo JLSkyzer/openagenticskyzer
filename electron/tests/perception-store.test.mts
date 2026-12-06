@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DownloadJob } from '../core/model-download.mts';
 import { perceptionModel, perceptionVariant } from '../core/perception-catalogue.mts';
-import { NOT_READY_TEXT, perceptionFilePaths, perceptionReadiness, PerceptionStore, type InstalledPerceptionModel } from '../core/perception-store.mts';
+import { LISTENING_NOT_READY_TEXT, NOT_READY_TEXT, listeningReadiness, perceptionFilePaths, perceptionReadiness, PerceptionStore, type InstalledPerceptionModel } from '../core/perception-store.mts';
 import { SettingsService } from '../core/settings.mts';
 import { removeAtEnd } from './teardown.mts';
 
@@ -227,6 +227,25 @@ test('settings: perception_enabled defaults to false, perception_model refuses a
   await assert.rejects(settings.saveGlobal({ perception_model: null }), /Paramètre invalide : perception_model/);
   await assert.rejects(settings.saveGlobal({ perception_enabled: 'true' }), /Paramètre invalide : perception_enabled/);
   assert.equal((await settings.saveGlobal({ perception_model: '' })).perception_model, '');
+});
+
+test('listeningReadiness reports the first thing missing, and prefers the project\'s listening model', () => {
+  const entry = (id: string): InstalledPerceptionModel => ({ id, dir: join(tmpdir(), id), files: [], installedAt: '2026-12-04T00:00:00.000Z' });
+  const base = { enabled: true, globalModel: 'qwen3.5-4b', globalAudioModel: 'gemma-4-e4b', project: null, runtime: 'installed' as const, media: 'installed' as const, installed: [entry('gemma-4-e4b')] };
+  const say = (extra: object) => { const r = listeningReadiness({ ...base, ...extra }); return r.ready ? `ready:${r.model.id}` : r.reason; };
+  assert.equal(say({}), 'ready:gemma-4-e4b');
+  assert.equal(say({ enabled: false }), 'off');
+  assert.equal(say({ runtime: 'absent' }), 'no-runtime');
+  assert.equal(say({ runtime: 'outdated' }), 'outdated-runtime');
+  assert.equal(say({ media: 'absent' }), 'no-media-runtime');
+  assert.equal(say({ media: 'outdated' }), 'no-media-runtime');
+  assert.equal(say({ globalAudioModel: '' }), 'no-audio-model');
+  assert.equal(say({ installed: [] }), 'audio-model-missing');
+  assert.equal(say({ globalAudioModel: 'qwen3.5-4b', installed: [entry('qwen3.5-4b')] }), 'audio-model-missing', 'a model that cannot listen');
+  assert.equal(say({ project: { mode: 'on', modelId: null, audioModelId: 'gemma-4-e4b' }, enabled: false }), 'ready:gemma-4-e4b');
+  assert.equal(say({ project: { mode: 'off', modelId: null } }), 'off');
+  assert.equal(say({ project: { mode: 'inherit', modelId: null, audioModelId: 'gemma-4-12b-qat' } }), 'audio-model-missing', 'the project choice wins over the global one');
+  for (const reason of Object.keys(LISTENING_NOT_READY_TEXT)) assert.ok(LISTENING_NOT_READY_TEXT[reason as keyof typeof LISTENING_NOT_READY_TEXT].length > 10);
 });
 
 test('settings: perception_audio_model accepts only a model that listens, and an unknown saved one reads as none', async t => {

@@ -39,7 +39,7 @@ function fileOf(file: Attachment): { name: string; bytes: Buffer } {
  * `path` — the turn goes on without it. Never throws.
  */
 export async function saveAttachments(folder: string, files: readonly Attachment[]): Promise<Attachment[]> {
-  if (files.length === 0) return [];
+  if (files.every(file => file.content_type === 'media')) return [...files];
   let directory: string;
   try {
     directory = join(await metadataDirectory(folder), 'attachments');
@@ -49,6 +49,8 @@ export async function saveAttachments(folder: string, files: readonly Attachment
   } catch { return [...files]; }
   const saved: Attachment[] = [];
   for (const file of files) {
+    // A sound or a video is read where it is (its `content` is its path): copying it would double a file that can be huge.
+    if (file.content_type === 'media') { saved.push(file); continue; }
     try {
       const { name, bytes } = fileOf(file);
       const stored = `${createHash('sha256').update(bytes).digest('hex').slice(0, 8)}-${name}`;

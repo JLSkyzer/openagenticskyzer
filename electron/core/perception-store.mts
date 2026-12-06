@@ -195,6 +195,37 @@ export async function perceptionReadinessOf(read: () => Promise<ReadinessInputs>
   return perceptionReadiness(inputs);
 }
 
+/** Why a sound or a video cannot be listened to: what keeps images from being seen, or what is missing for hearing. */
+export type ListeningNotReadyReason = NotReadyReason | 'no-media-runtime' | 'no-audio-model' | 'audio-model-missing';
+export type ListeningReadiness =
+  | { ready: true; model: PerceptionModelInfo; installed: InstalledPerceptionModel }
+  | { ready: false; reason: ListeningNotReadyReason };
+
+export const LISTENING_NOT_READY_TEXT: Record<ListeningNotReadyReason, string> = {
+  ...NOT_READY_TEXT,
+  'no-media-runtime': 'le programme de lecture du son et des vidéos (FFmpeg) n’est pas installé',
+  'no-audio-model': 'aucun modèle d’écoute n’est choisi',
+  'audio-model-missing': 'le modèle d’écoute choisi n’est pas téléchargé',
+};
+
+export interface ListeningInputs extends ReadinessInputs { media: RuntimeState; globalAudioModel: string }
+
+/** Whether a turn may listen, and with which model. The switch, the llama.cpp program and the project's choice are the
+ * images'; then FFmpeg, then a model that can listen (the project's own, else the global one) that is downloaded. */
+export function listeningReadiness(p: ListeningInputs): ListeningReadiness {
+  const mode = p.project?.mode ?? 'inherit';
+  if (!(mode === 'on' || (mode === 'inherit' && p.enabled))) return { ready: false, reason: 'off' };
+  if (p.runtime === 'absent') return { ready: false, reason: 'no-runtime' };
+  if (p.runtime === 'outdated') return { ready: false, reason: 'outdated-runtime' };
+  if (p.media !== 'installed') return { ready: false, reason: 'no-media-runtime' };
+  const id = p.project?.audioModelId ?? p.globalAudioModel;
+  if (!id) return { ready: false, reason: 'no-audio-model' };
+  const model = perceptionModel(id);
+  const installed = p.installed.find(entry => entry.id === id);
+  if (!model?.audio || !installed) return { ready: false, reason: 'audio-model-missing' };
+  return { ready: true, model, installed };
+}
+
 /** Whether a turn may use perception, and with which model: the first thing missing is the one reported. */
 export function perceptionReadiness(p: ReadinessInputs): PerceptionReadiness {
   const mode = p.project?.mode ?? 'inherit';

@@ -2,12 +2,15 @@
 // keeps what the user TYPED and the files aside (`attachments`), and the model-ready form is built only when the
 // provider is called (request-context.mts: in full for the turn in progress, as a `[pièce jointe : <nom>]` line
 // for an earlier one) — so their text is never pasted into a bubble, an export or a summary.
-import { notSeen, reportFor, wireReport, type PerceptionReport } from './perception-report.mts';
+import { isAbsolute } from 'node:path';
+import { isMediaName } from './media-types.mts';
+import { notHeard, notSeen, reportFor, reportForMedia, wireReport, type PerceptionReport } from './perception-report.mts';
 
 export interface Attachment {
   name: string;
-  content_type: 'text' | 'pdf' | 'csv' | 'image';
-  // Extracted text, or a `data:image/…;base64,…` URI for an image.
+  content_type: 'text' | 'pdf' | 'csv' | 'image' | 'media';
+  // Extracted text, a `data:image/…;base64,…` URI for an image, or for a sound or video the ABSOLUTE PATH of the file,
+  // read where it is when the turn starts (its bytes are never kept: only the listening report is saved).
   content: string;
   size_kb: number;
   // Where the file was saved in the project (core/attachment-files.mts), added when the turn starts. Told to the model
@@ -15,7 +18,7 @@ export interface Attachment {
   path?: string;
 }
 
-const KINDS = new Set(['text', 'pdf', 'csv', 'image']);
+const KINDS = new Set(['text', 'pdf', 'csv', 'image', 'media']);
 // Only a real image in a DATA URI: an `image_url` the provider is handed is fetched BY the provider, so an http(s)/
 // file URL here would make it request whatever address the page names (an internal service, a cloud metadata host).
 // SVG is left out on purpose (it can carry script).
@@ -40,6 +43,9 @@ export function validateAttachments(input: unknown): Attachment[] {
     if (typeof content !== 'string') throw new Error('Pièce jointe invalide : contenu');
     if (!Number.isInteger(size_kb) || (size_kb as number) < 0) throw new Error('Pièce jointe invalide : taille');
     if (content_type === 'image' && !IMAGE_DATA_URI.test(content)) throw new Error('Pièce jointe invalide : image');
+    if (content_type === 'media' && !(content.length <= 4096 && !content.includes('\0') && isAbsolute(content) && isMediaName(content))) {
+      throw new Error('Pièce jointe invalide : son ou vidéo');
+    }
     total += content.length;
     return { name, content_type: content_type as Attachment['content_type'], content, size_kb: size_kb as number };
   });
@@ -64,6 +70,11 @@ export function buildMessageContent(text: string, files: readonly Attachment[], 
   const textParts: string[] = [];
   let image = 0;
   for (const file of files) {
+    if (file.content_type === 'media') {
+      const heard = reportForMedia(reports, file.content);
+      textParts.push(heard?.status === 'ok' ? wireReport(heard) : notHeard(file.name, heard?.text ?? 'aucun rapport d’écoute'));
+      continue;
+    }
     if (file.content_type !== 'image') { textParts.push(`--- ${file.name}${savedAt(file)} ---\n${file.content}\n---`); continue; }
     const report = reportFor(reports, image++);
     if (!report) imageParts.push({ type: 'image_url', image_url: { url: file.content } });

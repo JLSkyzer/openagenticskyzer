@@ -2,12 +2,12 @@
 // sound injected as synthetic PCM. No real llama-server, no model, no ffmpeg is ever launched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_RANGE_SECONDS, NO_AUDIO_TRACK } from '../core/audio-extract.mts';
-import { LISTEN_INSTRUCTION, ListeningSession, START_AFTER_END, listeningBody, type ListeningDeps } from '../core/listening.mts';
+import { LISTEN_INSTRUCTION, LISTEN_LIMIT_REACHED, ListeningSession, START_AFTER_END, listenTool, listeningBody, type ListeningDeps } from '../core/listening.mts';
 import { perceptionModel } from '../core/perception-catalogue.mts';
 import { wireReport } from '../core/perception-report.mts';
 import { SESSION_CLOSED } from '../core/perception.mts';
@@ -111,7 +111,7 @@ test('a range over ten minutes is capped, and the rest is asked for', async t =>
   const report = await s.session({ targetSeconds: 300, searchSeconds: 3 }).transcribeFile({ file: join(s.dir, 'long.mp4'), start: 0, context: '' });
   assert.deepEqual(s.extracted, [{ file: join(s.dir, 'long.mp4'), start: 0, duration: MAX_RANGE_SECONDS }]);
   assert.deepEqual(report.source, { kind: 'media', path: join(s.dir, 'long.mp4'), start: 0, end: 600, total: 3725 });
-  assert.match(wireReport(report), /Suite à demander avec l’outil listen_to_audio : debut=600\./);
+  assert.match(wireReport(report), /Suite à demander avec l’outil listen_to_audio : start=600\./);
 });
 
 test('a start inside the file is offset in the timestamps; a start past the end is refused before any server', async t => {
@@ -177,6 +177,66 @@ test('hostile words in a transcription stay inside the labelled block', async t 
   const wired = wireReport(report);
   assert.equal(wired.split('<<FIN DU RAPPORT>>').length, 2, 'only our own closing mark');
   assert.equal(wired.split('\n').at(-1), '<<FIN DU RAPPORT>>');
+});
+
+async function toolSetup(t: any, vars: Record<string, string> = {}, over: Partial<ListeningDeps> = {}) {
+  const s = await setup(t, vars, over);
+  const project = join(s.dir, 'projet');
+  await mkdir(join(project, 'dossier'), { recursive: true });
+  await writeFile(join(project, 'dossier', 'voix.mp3'), 'x');
+  await writeFile(join(project, 'notes.txt'), 'x');
+  await writeFile(join(project, 'secrets.json'), 'x');
+  await writeFile(join(project, '.env'), 'x');
+  await writeFile(join(project, 'clip.MP4'), 'x');
+  await writeFile(join(s.dir, 'dehors.mp3'), 'x');
+  const attached = join(s.dir, 'joint.wav');
+  const tool = listenTool({
+    session: () => s.session(), folder: project, ignoredPatterns: 'node_modules/', context: () => '[UTILISATEUR] résume',
+    attachedMedia: name => (name === 'joint.wav' ? attached : null),
+  });
+  const run = (args: Record<string, unknown>) => { tool.validate(args); return tool.execute(args, new AbortController().signal); };
+  return { ...s, project, attached, tool, run };
+}
+
+test('the tool listens to an attached file by name and to a project file by path, with a saved report', async t => {
+  const s = await toolSetup(t, { FAKE_LLAMA_REPLY: 'un texte' });
+  const attachedResult: any = await s.run({ file: 'joint.wav' });
+  assert.equal(attachedResult.saved.perception.source.path, s.attached);
+  assert.match(attachedResult.content, /^<<RAPPORT D'ÉCOUTE \(indicatif\) — fichier « joint\.wav »/);
+  assert.ok(!attachedResult.content.includes(s.dir), 'the absolute path never reaches the model');
+  const projectResult: any = await s.run({ file: 'dossier/voix.mp3', start: 5, end: 25, question: 'qui parle ?' });
+  assert.equal(projectResult.saved.perception.source.path, join((await realpath(s.project)), 'dossier', 'voix.mp3'));
+  assert.deepEqual(s.extracted.at(-1), { file: projectResult.saved.perception.source.path, start: 5, duration: 20 });
+  const sent = (await s.requests()).at(-1).body.messages[0].content[1].text;
+  assert.ok(sent.includes('[QUESTION POUR CE SON] qui parle ?') && sent.includes('[UTILISATEUR] résume'));
+  assert.deepEqual(Object.keys((s.tool.parameters as any).properties), ['file', 'start', 'end', 'question']);
+  assert.equal(s.tool.category, 'read');
+  await ((await import('../core/perception-server.mts')).stopAllPerceptionServers());
+});
+
+test('the tool refuses secrets, other formats, folders and paths outside the project', async t => {
+  const s = await toolSetup(t);
+  await assert.rejects(s.run({ file: 'secrets.json' }), /secret/i);
+  await assert.rejects(s.run({ file: '.env' }), /secret|refus|protégé/i);
+  await assert.rejects(s.run({ file: 'notes.txt' }), /Format non pris en charge/);
+  await assert.rejects(s.run({ file: 'dossier' }), /Format non pris en charge/);
+  await assert.rejects(s.run({ file: '../dehors.mp3' }), /hors|projet|refus/i);
+  await assert.rejects(s.run({ file: 'absent.mp3' }), /./);
+  assert.equal(s.starts(), 0, 'nothing was listened to');
+  assert.equal(((await s.run({ file: 'clip.MP4' })) as any).saved.perception.source.kind, 'media', 'the extension is case-insensitive');
+});
+
+test('the tool allows four listenings per turn', async t => {
+  const s = await toolSetup(t);
+  for (let i = 0; i < 4; i++) assert.equal(((await s.run({ file: 'joint.wav', end: 10 })) as any).saved.perception.status, 'ok');
+  assert.equal(await s.run({ file: 'joint.wav' }), LISTEN_LIMIT_REACHED);
+});
+
+test('a file that cannot be heard gives a report that says so, never an error', async t => {
+  const s = await toolSetup(t, {}, { extract: async () => { throw new Error(NO_AUDIO_TRACK); } });
+  const result: any = await s.run({ file: 'joint.wav' });
+  assert.equal(result.saved.perception.status, 'failed');
+  assert.match(result.content, /tu ne l’as PAS écouté \(Ce fichier ne contient aucun son exploitable\.\)/);
 });
 
 test('the microphone: PCM in memory gives its text, without timestamps, and nothing is written', async t => {

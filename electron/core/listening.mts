@@ -5,7 +5,15 @@
 //
 // One server per session, started when the first slice needs it and stopped by close() or a stop. Freeing the chat
 // model's memory first (the exclusive regime of core/perception.mts) is the caller's part of `startServer`.
+import { lstat, realpath } from 'node:fs/promises';
+import { relative, sep } from 'node:path';
 import { untilAborted } from './abortable.mts';
+import type { AgentTool } from './agent.mts';
+import { isSensitiveFile } from './file-filter.mts';
+import { isMediaName } from './media-types.mts';
+import { projectPathGuard } from './path-guard.mts';
+import { notHeard, wireReport } from './perception-report.mts';
+import { defineTool } from './tool-kit.mts';
 import { MAX_RANGE_SECONDS, SAMPLE_RATE } from './audio-extract.mts';
 import { formatTime, splitAtSilence, wavFromPcm, type SplitOptions } from './audio-chunks.mts';
 import type { PerceptionModelInfo } from './perception-catalogue.mts';
@@ -214,4 +222,66 @@ export class ListeningSession {
     this.#server = server;
     return { server, loadMs: this.#deps.now() - began };
   }
+}
+
+// ── The `listen_to_audio` tool ──────────────────────────────────────────────────────────────────────────────────────
+
+export const LISTEN_LIMIT = 4;
+export const LISTEN_LIMIT_REACHED = 'Limite atteinte : 4 écoutes par tour. Réponds avec ce que tu sais, ou demande à l’utilisateur.';
+const SECRET_REFUSED = 'Fichier secret (clé ou identifiants) : lecture et modification refusées';
+const NOT_MEDIA = 'Format non pris en charge (wav, mp3, flac, ogg, opus, m4a, aac, wma, mp4, mkv, webm, mov, avi)';
+const NOT_A_FILE = 'Ce n’est pas un fichier régulier';
+
+/**
+ * `listen_to_audio`: the text of a sound or video, from a file attached to the conversation (named) or of the project
+ * (by path), read with the guards of the file tools. At most LISTEN_LIMIT listenings per turn. A failure of the file or
+ * of the model is a report that says so; a refused path is an error, like `look_at_image`'s.
+ */
+export function listenTool(p: {
+  session: () => ListeningSession; folder: string; ignoredPatterns: string;
+  /** Absolute path of an attached sound or video, by the name it was attached under (the last one of that name). */
+  attachedMedia: (name: string) => string | null; context: () => string;
+}): AgentTool {
+  let listens = 0;
+  let guard: Promise<{ root: string; guard: ReturnType<typeof projectPathGuard> }> | null = null;
+  const projectGuard = () => (guard ??= realpath(p.folder).then(root => ({ root, guard: projectPathGuard(root, p.ignoredPatterns) })));
+
+  const projectMedia = async (path: string): Promise<string> => {
+    const { root, guard: { blocked, typedPath, safePath } } = await projectGuard();
+    const file = await safePath(path);
+    if (isSensitiveFile(typedPath(path))) throw new Error(SECRET_REFUSED);
+    const onDisk = await realpath(file);
+    if (blocked(relative(root, onDisk))) throw new Error('Fichier ignoré ou protégé');
+    if (isSensitiveFile(onDisk)) throw new Error(SECRET_REFUSED);
+    if (!isMediaName(onDisk)) throw new Error(NOT_MEDIA);
+    if (!(await lstat(onDisk)).isFile()) throw new Error(NOT_A_FILE);
+    return onDisk;
+  };
+
+  return defineTool({
+    name: 'listen_to_audio',
+    description: 'Écouter un son ou la bande sonore d’une vidéo jointe à la conversation ou du projet : un modèle d’écoute local la transcrit (rapport indicatif, horodaté). Au plus 10 minutes par appel : pour la suite, redemande avec start.',
+    category: 'read',
+    properties: {
+      file: { type: 'string', maxLength: 500, description: 'nom d’un fichier son ou vidéo joint, ou chemin d’un fichier du projet' },
+      start: { type: 'integer', minimum: 0, maximum: 86_400, description: 'seconde où commencer (0 par défaut)' },
+      end: { type: 'integer', minimum: 1, maximum: 86_400, description: 'seconde où s’arrêter (la fin par défaut)' },
+      question: { type: 'string', maxLength: 1000, description: 'ce que tu cherches dans ce son (facultatif)' },
+    },
+    required: ['file'],
+    execute: async (args) => {
+      const wanted = args.file as string;
+      const attached = p.attachedMedia(wanted);
+      const path = attached ?? await projectMedia(wanted);
+      if (listens >= LISTEN_LIMIT) return LISTEN_LIMIT_REACHED;
+      listens += 1;
+      const start = typeof args.start === 'number' ? args.start : 0;
+      const end = typeof args.end === 'number' ? args.end : undefined;
+      const question = typeof args.question === 'string' ? args.question.trim() : '';
+      const context = [p.context(), question ? `[QUESTION POUR CE SON] ${inert(question)}` : ''].filter(Boolean).join('\n');
+      const report = await p.session().transcribeFile({ file: path, start, ...(end === undefined ? {} : { end }), context });
+      const shown = attached ? wanted : relative((await projectGuard()).root, path).split(sep).join('/');
+      return { content: report.status === 'ok' ? wireReport(report) : notHeard(shown, report.text), saved: { perception: report } };
+    },
+  });
 }

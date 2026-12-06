@@ -26,6 +26,7 @@ import {
   type FitReading, type ModelAction, type RuntimeAction,
 } from './perception-view';
 import { Group, Row, Section } from './parts';
+import { MicDevicePicker } from './MicDevicePicker';
 
 const buttonClass = 'rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300 hover:border-purple-500 disabled:cursor-not-allowed disabled:opacity-60';
 const primaryClass = 'rounded-lg bg-purple-600 px-3 py-1.5 text-xs text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60';
@@ -504,6 +505,7 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
               </div>
             ))}
             <span className="text-xs text-gray-600">{LISTENING_HONESTY}</span>
+            <MicDevicePicker />
             {audioError && <span data-testid="oa-listening-error" className="text-xs text-red-400">{audioError}</span>}
             <span data-testid="oa-listening-readiness" data-ready={listening.ready} className={'text-xs ' + (listening.ready ? 'text-green-500' : 'text-yellow-600')}>
               {listening.text}

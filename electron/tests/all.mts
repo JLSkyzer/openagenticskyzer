@@ -32,6 +32,7 @@ import './main-routing.test.mts';
 import './main-permissions.test.mts';
 import './worker-mic.test.mts';
 import './mic-recorder.test.mts';
+import './mic-device.test.mts';
 import './chat-compaction.test.mts';
 import './prompts.test.mts';
 import './prompt-logic.test.mts';

@@ -8,6 +8,7 @@ export const MAX_SECONDS = 300;
 
 export const MIC_DENIED = 'Le micro est refusé : autorise-le dans les réglages de Windows (Confidentialité › Microphone), puis réessaie.';
 export const MIC_ABSENT = 'Aucun micro n’a été trouvé : branche-en un, puis réessaie.';
+export const MIC_DEVICE_GONE = 'Le micro choisi dans les réglages est introuvable : rebranche-le, ou choisis un autre micro (Réglages › Perception).';
 export const MIC_FAILED = 'Le micro n’a pas pu démarrer';
 export const MIC_EMPTY = 'Rien n’a été enregistré.';
 
@@ -100,11 +101,18 @@ export function levelOf(block: Float32Array): number {
  * Starts recording. Rejects with a readable message (micErrorMessage) when the microphone cannot be opened; nothing stays
  * open then. The recording ends by stop(), by cancel(), or by itself at `maxSeconds`. The tracks are released in all three.
  */
-export async function recordMic(deps: MicDeps, options: { maxSeconds?: number; onLevel?: (level: number) => void } = {}): Promise<Recorder> {
+export async function recordMic(deps: MicDeps, options: { maxSeconds?: number; onLevel?: (level: number) => void; deviceId?: string | null } = {}): Promise<Recorder> {
   const maxSeconds = Math.min(options.maxSeconds ?? MAX_SECONDS, MAX_SECONDS);
   let stream: Awaited<ReturnType<MicDeps['getUserMedia']>>;
-  try { stream = await deps.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
-  catch (error) { throw new Error(micErrorMessage(error)); }
+  // A chosen device is demanded as is (exact): if it is gone, the error says so instead of silently using another one.
+  const audio: Record<string, unknown> = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
+  if (options.deviceId) audio.deviceId = { exact: options.deviceId };
+  try { stream = await deps.getUserMedia({ audio }); }
+  catch (error) {
+    const name = typeof error === 'object' && error !== null && 'name' in error ? String((error as { name: unknown }).name) : '';
+    if (options.deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError')) throw new Error(MIC_DEVICE_GONE);
+    throw new Error(micErrorMessage(error));
+  }
 
   const blocks: Float32Array[] = [];
   let length = 0;

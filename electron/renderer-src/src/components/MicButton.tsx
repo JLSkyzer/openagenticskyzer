@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MAX_SECONDS, recordMic, type MicDeps, type Recorder } from '../audio/mic-recorder';
+import { savedMic } from '../audio/mic-device';
 import { transcribeMic } from '../ipc/bridge';
 
 /** The real browser, handed to the recorder (tests give it a fake one). */
@@ -69,7 +70,7 @@ export function MicButton({ folder, disabled, onText }: { folder: string | null;
   const start = async () => {
     setMessage('');
     try {
-      const started = await recordMic(browserMic(), { onLevel: setLevel });
+      const started = await recordMic(browserMic(), { onLevel: setLevel, deviceId: savedMic(window.localStorage) });
       if (!mounted.current) { started.cancel(); return; }
       recorder.current = started;
       setSeconds(0);

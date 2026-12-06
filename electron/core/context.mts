@@ -54,7 +54,11 @@ export async function buildInstructions(options: { folder: string; home: string;
   const blocks: string[] = [];
   // The user's own global file, like ~/.claude/CLAUDE.md: read first, for every project, then the project's file below.
   const globalInstructions = await load(join(options.home, 'OPENAGENT.md'));
-  if (globalInstructions) blocks.push(`[INSTRUCTIONS GLOBALES — OPENAGENT.md]\n${globalInstructions.slice(0, 8000)}\n[FIN INSTRUCTIONS GLOBALES]`);
+  if (globalInstructions) {
+    // The user's own CLAUDE.md-like file is long (a workflow, rules): a cut in the middle silently dropped its second half.
+    if (globalInstructions.length > GLOBAL_INSTRUCTIONS_MAX) warnings.push(`OPENAGENT.md global tronqué à ${GLOBAL_INSTRUCTIONS_MAX} caractères (${globalInstructions.length} écrits)`);
+    blocks.push(`[INSTRUCTIONS GLOBALES — OPENAGENT.md]\n${globalInstructions.slice(0, GLOBAL_INSTRUCTIONS_MAX)}\n[FIN INSTRUCTIONS GLOBALES]`);
+  }
   for (const name of ['OPENAGENT.md', 'CLAUDE.md']) {
     const content = await load(join(folder, name));
     // An empty file (the OPENAGENT.md created for the user to fill in) must not hide the CLAUDE.md behind it.

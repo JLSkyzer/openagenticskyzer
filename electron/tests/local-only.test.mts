@@ -48,10 +48,20 @@ const ONLINE_MODEL_HOSTS = ['api.openrouter', 'openrouter.ai', 'api.together.xyz
 test('no production module names an online model service', async () => {
   const production = await productionSources();
   assert.ok(production.has(join('core', 'web-tools.mts')) && production.has(join('core', 'hf-token.mts')), 'the kept web tools and HF check are scanned too');
+  // The user's decision of 2026-12-06: OpenRouter and Google AI Studio next to Claude, with their own keys. Those two hosts
+  // may be named in that one module (core/openai-compatible-provider.mts), nowhere else; every other host stays refused.
+  const asked = join('core', 'openai-compatible-provider.mts');
+  const askedHosts = ['openrouter.ai', 'generativelanguage.googleapis.com'];
   for (const [file, source] of production) {
     const lower = source.toLowerCase();
-    for (const host of ONLINE_MODEL_HOSTS) assert.equal(lower.includes(host), false, `${file} names ${host}`);
+    for (const host of ONLINE_MODEL_HOSTS) {
+      if (file === asked && askedHosts.includes(host)) continue;
+      // The settings screen links to the page where the user creates their key (openrouter.ai/keys), nothing else.
+      if (file === join('renderer-src', 'src', 'components', 'settings', 'CloudSection.tsx') && host === 'openrouter.ai') continue;
+      assert.equal(lower.includes(host), false, `${file} names ${host}`);
+    }
   }
+  assert.ok(production.get(asked)?.includes('https://openrouter.ai/api/v1'), 'the asked exception is the only place that names them');
 });
 
 test('the embedding loader cannot download', async () => {

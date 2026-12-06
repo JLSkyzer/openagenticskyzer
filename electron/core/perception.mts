@@ -131,7 +131,7 @@ export function perceptionQuestion(userText: string): string {
 
 /** No `<<<`/`>>>` look-alike can close the excerpt's block: the delimiters' halves are replaced, control characters
  * (but the line feed) and invisible format characters removed first. */
-const inert = (text: string) => text.replace(/(?!\n)[\p{Cc}\p{Cf}]/gu, '').replaceAll('<<', '‹‹').replaceAll('>>', '››');
+export const inert = (text: string) => text.replace(/(?!\n)[\p{Cc}\p{Cf}]/gu, '').replaceAll('<<', '‹‹').replaceAll('>>', '››');
 
 /**
  * The newest user and assistant texts (never a tool result, a report or an attachment), `current` last as the user's,

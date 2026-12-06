@@ -34,6 +34,7 @@ const recordFile = process.env.FAKE_LLAMA_RECORD;
 const loadMs = Number(process.env.FAKE_LLAMA_LOAD_MS ?? 0);
 const slowMs = Number(process.env.FAKE_LLAMA_SLOW_MS ?? 60_000);
 const reply = process.env.FAKE_LLAMA_REPLY ?? 'fake reply';
+const dieAfter = Number(process.env.FAKE_LLAMA_DIE_AFTER ?? 0);
 
 function record(entry) {
   // createdAt: when this process started, so a test can tell this fake from a later process that reused its pid.
@@ -51,7 +52,8 @@ function withoutImages(value) {
   if (Array.isArray(value)) return value.map(withoutImages);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value).map(([name, item]) =>
-      [name, name === 'url' && typeof item === 'string' ? { length: item.length, head: item.slice(0, 16) } : withoutImages(item)]));
+      // `data` is an `input_audio` payload (base64 WAV): its head says it is a WAV ("UklGR" is "RIFF").
+      [name, (name === 'url' || name === 'data') && typeof item === 'string' ? { length: item.length, head: item.slice(0, 16) } : withoutImages(item)]));
   }
   return value;
 }
@@ -90,6 +92,8 @@ if (mode === 'exit-at-start') {
         let body;
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { send(response, 400, { error: { message: 'bad json' } }); return; }
         record({ kind: 'request', body: withoutImages(body) });
+        // FAKE_LLAMA_DIE_AFTER=n: the n-th request is answered by the process dying (no answer at all).
+        if (dieAfter && recorded().filter(entry => entry.kind === 'request').length >= dieAfter) { process.exit(9); }
         if (mode === 'http-500') { send(response, 500, { error: { message: 'fake failure' } }); return; }
         const answer = () => send(response, 200, {
           choices: [{ index: 0, message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],

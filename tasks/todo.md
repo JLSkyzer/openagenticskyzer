@@ -3849,7 +3849,11 @@ Le paquet embarquait `node-llama-cpp/llama/llama.cpp` (sources) et `llama/localB
 
 Conception : `docs/superpowers/specs/2026-12-06-voir-zone-design.md` (approche A approuvée). Paramètre `zone` de `voir`, découpage dans la fenêtre isolée de conversion, zone nommée dans le rapport, indice pour les grandes images PNG.
 
-**Non vérifié** : aucun essai avec un vrai modèle (le bouton dupliqué reste à rejouer, après avoir prévenu l'utilisateur) ; découpage jamais fait par un vrai Chromium (fausse fenêtre dans les tests) ; la zone n'est pas affichée dans les rapports de l'interface.
+**Essai réel (2026-12-06, 03:59–04:02, une fois, sous le verrou)** : vraie fenêtre Chromium, 18 découpes réussies sur 18 (9 zones, PNG et JPEG, dimensions attendues ; la première en 7,8 s, les suivantes sous 0,2 s ; délai de l'app : 15 s). Puis `PerceptionSession` et `llama-server` b12988 réels, capture au bouton dupliqué, vue entière, `centre` et `haut-droite`, une réponse par cas :
+- question générale (« un défaut d'affichage ? ») : le doublon n'est signalé par aucun modèle, quelle que soit la zone ; sur `haut-droite`, Qwen prend le texte coupé par le bord de la découpe pour un défaut possible, et Gemma voit une barre grise qui recouvrirait le contenu (la barre de défilement) ;
+- question précise (« quels boutons à droite du champ ? ») : sur l'image entière et `centre`, les deux modèles lisent deux boutons « Rechercher » sans le dire anormal ; sur `haut-droite`, Qwen lit « echercher » et le dit tronqué (la bonne réponse), Gemma lit « recherche » dans sa transcription puis répond à côté.
+
+**Suite possible, non faite** : dire au modèle de perception que l'image est une découpe, pour qu'un texte coupé au bord ne passe pas pour un défaut. **Non vérifié** : si le modèle de discussion pense de lui-même à demander une zone ; la zone n'est pas affichée dans les rapports de l'interface. Scripts : `.superpowers/runs/zone-reel/` et `run-zone-reel.ps1`.
 
 ## Après tout ce qui était prévu — idées des notes de préparation (ajouté le 2026-12-06)
 

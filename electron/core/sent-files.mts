@@ -65,9 +65,9 @@ export function sentFileTools(folder: string, dataHome: string, ignoredPatterns:
   return [
     defineTool({
       name: 'send_file',
-      description: 'Joindre un fichier du projet (image png/jpg/svg, vidéo mp4/webm, son, ou autre) à ta réponse finale : l’utilisateur le voit en aperçu ou peut le lire, pas seulement son nom. À appeler une fois par fichier, avant ta réponse finale. 20 Mio au plus.',
+      description: 'Joindre un fichier du projet à ta réponse finale (aperçu pour image, vidéo, son). Un appel par fichier, 20 Mio au plus.',
       category: 'read',
-      properties: { path: { type: 'string', maxLength: 4096, description: 'Chemin du fichier dans le projet' } },
+      properties: { path: { type: 'string', maxLength: 4096 } },
       required: ['path'],
       execute: async (args) => {
         const { info } = await checkedFile(folder, dataHome, ignoredPatterns, args.path as string);

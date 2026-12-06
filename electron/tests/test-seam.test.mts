@@ -138,7 +138,8 @@ test('main never passes the test seam to the worker, packaged or not, whatever t
   }
   // What production really does: startBackend builds its Worker from workerOptions(...), and from nothing else.
   const mainSource = readFileSync(fileURLToPath(new URL('../main.cjs', import.meta.url)), 'utf8');
-  const startBackend = mainSource.match(/\nfunction startBackend\(\) \{\n([\s\S]*?)\n\}\n/)?.[1] ?? '';
+  // The working copy is CRLF under core.autocrlf=true, LF in the index: accept both.
+  const startBackend = mainSource.match(/\nfunction startBackend\(\) \{\r?\n([\s\S]*?)\r?\n\}\r?\n/)?.[1] ?? '';
   assert.match(startBackend, /new Worker\(path\.join\(__dirname, 'worker\.mjs'\), workerOptions\(\{[^)]*\}\)\)/, 'startBackend builds its Worker through workerOptions(...)');
   assert.equal((mainSource.match(/new Worker\(/g) ?? []).length, 1, 'main.cjs builds no other Worker');
   // A guard only: the packaged app's real content is checked by the asar inspection of the packaging run.

@@ -127,3 +127,19 @@ test('in a git repository the created OPENAGENT.md is excluded locally, once, an
   assert.equal(await ensureInstructionFile(folder), true);
   assert.equal((await readFile(join(folder, '.git', 'info', 'exclude'), 'utf8')).split('/OPENAGENT.md').length - 1, 1, 'not added twice');
 });
+
+test('a long global OPENAGENT.md (14 000 characters) is kept whole, and one beyond the limit is cut with a warning', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-ctx-long-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const folder = join(root, 'project');
+  await Promise.all([mkdir(home), mkdir(folder)]);
+  const { buildInstructions } = await import('../core/context.mts');
+  await writeFile(join(home, 'OPENAGENT.md'), `${'a'.repeat(13990)}FIN-DU-FICHIER`);
+  const whole = await buildInstructions({ folder, home, base: 'base' });
+  assert.ok(whole.instructions.includes('FIN-DU-FICHIER'), 'the end of a 14 000-character file is not cut');
+  assert.deepEqual(whole.warnings, []);
+  await writeFile(join(home, 'OPENAGENT.md'), 'b'.repeat(25000));
+  const cut = await buildInstructions({ folder, home, base: 'base' });
+  assert.ok(cut.warnings.some(warning => warning.includes('OPENAGENT.md global tronqué')));
+});

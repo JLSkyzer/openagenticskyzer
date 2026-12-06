@@ -32,6 +32,10 @@ export async function ensureInstructionFile(dir: string): Promise<boolean> {
   return true;
 }
 
+/** The global OPENAGENT.md, and the whole persistent context ahead of the system prompt, in characters. */
+export const GLOBAL_INSTRUCTIONS_MAX = 20000;
+export const PERSISTENT_CONTEXT_MAX = 32000;
+
 export async function buildInstructions(options: { folder: string; home: string; base: string }) {
   if (!isAbsolute(options.folder) || !isAbsolute(options.home)) throw new Error('Chemins absolus requis');
   const folder = await realpath(options.folder);
@@ -82,6 +86,6 @@ export async function buildInstructions(options: { folder: string; home: string;
   }
   if (learned.length) blocks.push(`[LEÇONS CONFIRMÉES]\n${learned.join('\n').slice(0, 6000)}\n[FIN LEÇONS]`);
   const prefix = blocks.join('\n\n');
-  if (prefix.length > 20000) warnings.push('Contexte persistant tronqué à 20 000 caractères');
-  return { instructions: [prefix.slice(0, 20000), options.base].filter(Boolean).join('\n\n'), warnings: [...new Set(warnings)] };
+  if (prefix.length > PERSISTENT_CONTEXT_MAX) warnings.push('Contexte persistant tronqué à 32 000 caractères');
+  return { instructions: [prefix.slice(0, PERSISTENT_CONTEXT_MAX), options.base].filter(Boolean).join('\n\n'), warnings: [...new Set(warnings)] };
 }

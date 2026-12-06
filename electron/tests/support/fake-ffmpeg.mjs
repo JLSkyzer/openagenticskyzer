@@ -8,6 +8,8 @@ if (process.env.FAKE_FFMPEG_ARGS_FILE) writeFileSync(process.env.FAKE_FFMPEG_ARG
 const mode = process.env.FAKE_FFMPEG_MODE ?? 'ok';
 if (mode === 'fail') { process.stderr.write('secret stderr text\n'); process.exit(1); }
 if (mode === 'empty') process.exit(0);
+// nostream: what the real ffmpeg prints (and exit code) for a file with no audio stream.
+if (mode === 'nostream') { process.stderr.write('Stream map \'0:a:0\' matches no streams.\n'); process.exit(234); }
 // ffprobe: prints FAKE_FFPROBE_OUT (default 12.5), after the failure modes above.
 if (args.includes('-show_entries')) process.stdout.write(`${process.env.FAKE_FFPROBE_OUT ?? '12.5'}\n`, () => process.exit(0));
 else if (mode === 'hang') setInterval(() => {}, 1000);

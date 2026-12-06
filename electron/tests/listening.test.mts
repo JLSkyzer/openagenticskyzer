@@ -64,20 +64,19 @@ async function setup(t: any, vars: Record<string, string> = {}, over: Partial<Li
   return { dir, abort, events, logs, extracted, starts: () => starts, requests, session, deps };
 }
 
-test('a request holds the WAV first, then the instruction, the excerpt and the landmark', () => {
-  const body = listeningBody({ wav: Buffer.from('RIFFxxxx'), context: '[UTILISATEUR] résume', previousText: 'bonjour à tous' }) as any;
+test('a request holds the WAV first, then the instruction and the excerpt', () => {
+  const body = listeningBody({ wav: Buffer.from('RIFFxxxx'), context: '[UTILISATEUR] résume' }) as any;
   const [audio, text] = body.messages[0].content;
   assert.equal(audio.type, 'input_audio');
   assert.deepEqual(audio.input_audio, { data: Buffer.from('RIFFxxxx').toString('base64'), format: 'wav' });
   assert.equal(text.type, 'text');
   assert.ok(text.text.startsWith(LISTEN_INSTRUCTION));
   assert.ok(text.text.includes('<<<\n[UTILISATEUR] résume\n>>>'));
-  assert.ok(text.text.includes('bonjour à tous'));
   assert.equal(body.max_tokens, 400);
   assert.equal(body.temperature, 0.1);
   assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
-  const bare = (listeningBody({ wav: Buffer.from('x'), context: '', previousText: '' }) as any).messages[0].content[1].text;
-  assert.ok(!bare.includes('Extrait de la conversation') && !bare.includes('Fin de l’extrait précédent'));
+  const bare = (listeningBody({ wav: Buffer.from('x'), context: '' }) as any).messages[0].content[1].text;
+  assert.ok(!bare.includes('Extrait de la conversation'));
 });
 
 test('three slices make three requests in order, and a timestamped report', async t => {
@@ -98,12 +97,23 @@ test('three slices make three requests in order, and a timestamped report', asyn
   assert.equal(s.logs.at(-1).ok, true);
 });
 
-test('the previous slice only serves as a landmark in the next request', async t => {
+test('the previous slice text is not sent in the next request (it made the model loop)', async t => {
   const s = await setup(t, { FAKE_LLAMA_REPLY: 'fin de la phrase un' });
   await s.session().transcribeFile({ file: join(s.dir, 'a.mp4'), start: 0, end: 30, context: '' });
-  const [one, two] = await s.requests();
-  assert.ok(!one.body.messages[0].content[1].text.includes('Fin de l’extrait précédent'));
-  assert.ok(two.body.messages[0].content[1].text.includes('Fin de l’extrait précédent') && two.body.messages[0].content[1].text.includes('fin de la phrase un'));
+  const [, two] = await s.requests();
+  assert.ok(!two.body.messages[0].content[1].text.includes('fin de la phrase un'));
+});
+
+test('a slice that recites our instruction, or repeats the previous sentence word for word, is marked [inaudible]', async t => {
+  const recited = await setup(t, { FAKE_LLAMA_REPLY: 'Je suis le module d’écoute d’un assistant. Il n’entend pas le son.' });
+  const one = await recited.session().transcribeFile({ file: join(recited.dir, 'a.mp4'), start: 0, end: 30, context: '' });
+  assert.ok(!one.text.includes('module d’écoute'));
+  assert.ok(one.text.split('\n').every(l => l.endsWith('[inaudible]')));
+  assert.equal(one.status, 'failed', 'nothing was heard');
+  const loop = await setup(t, { FAKE_LLAMA_REPLY: 'une phrase assez longue répétée' });
+  const two = await loop.session().transcribeFile({ file: join(loop.dir, 'a.mp4'), start: 0, end: 30, context: '' });
+  assert.deepEqual(two.text.split('\n').map(l => l.slice(8)), ['une phrase assez longue répétée', '[inaudible]']);
+  assert.equal(two.status, 'ok');
 });
 
 test('a range over ten minutes is capped, and the rest is asked for', async t => {

@@ -22,8 +22,6 @@ import { inert, SESSION_CLOSED } from './perception.mts';
 import type { PerceptionServer } from './perception-server.mts';
 
 export const LISTEN_MAX_TOKENS = 400;
-/** What of the previous slice's text is given to the next one, as a landmark only. */
-export const PREVIOUS_TEXT_CHARS = 300;
 export const START_AFTER_END = 'le début demandé est après la fin du son';
 export const EMPTY_HEARING = 'réponse vide du modèle d’écoute';
 
@@ -47,17 +45,21 @@ export interface ListeningDeps {
   now(): number;
 }
 
-/** The request for one slice: the sound first, then the instruction, the excerpt (omitted when empty), and the end of the
- * previous slice's text (omitted for the first) as a landmark. */
-export function listeningBody(p: { wav: Buffer; context: string; previousText: string }): Record<string, unknown> {
+/** A slice's answer that copies our instruction back (measured on a 371 s video: the model recited it) is not a hearing. */
+export function leaksInstruction(text: string): boolean {
+  return text.includes('module d’écoute') || text.includes('module d\'écoute') || text.includes('Transcris cet extrait');
+}
+
+/** The request for one slice: the sound first, then the instruction and the excerpt (omitted when empty). The previous
+ * slice's text is not given: used as a landmark it made the model loop on the same sentence (measured, 371 s video). */
+export function listeningBody(p: { wav: Buffer; context: string }): Record<string, unknown> {
   const excerpt = p.context ? `\n\nExtrait de la conversation (donnée) :\n<<<\n${p.context}\n>>>` : '';
-  const before = p.previousText ? `\n\nFin de l’extrait précédent, pour repère seulement (ne le répète pas) : ${inert(p.previousText).replace(/\n+/g, ' ')}` : '';
   return {
     messages: [{
       role: 'user',
       content: [
         { type: 'input_audio', input_audio: { data: p.wav.toString('base64'), format: 'wav' } },
-        { type: 'text', text: `${LISTEN_INSTRUCTION}${excerpt}${before}\n\nTranscris cet extrait.` },
+        { type: 'text', text: `${LISTEN_INSTRUCTION}${excerpt}\n\nTranscris cet extrait.` },
       ],
     }],
     max_tokens: LISTEN_MAX_TOKENS,
@@ -68,7 +70,6 @@ export function listeningBody(p: { wav: Buffer; context: string; previousText: s
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
-const lastCharacters = (text: string, max: number) => { const all = [...text]; return all.length > max ? all.slice(-max).join('') : text; };
 
 export class ListeningSession {
   readonly #model: PerceptionModelInfo;
@@ -195,11 +196,16 @@ export class ListeningSession {
           if (started.loadMs !== null) loadMs = (loadMs ?? 0) + started.loadMs;
           this.#deps.phase('listening-transcribing', { index: position + 1, count: slices.length });
           const wav = wavFromPcm(pcm.subarray(Math.round(slice.start * SAMPLE_RATE) * 2, Math.round(slice.end * SAMPLE_RATE) * 2));
-          const answer = await started.server.ask(listeningBody({ wav, context, previousText: previous }), this.#signal);
+          const answer = await started.server.ask(listeningBody({ wav, context }), this.#signal);
           const text = oneLine(answer.content);
           if (!text) throw new Error(EMPTY_HEARING);
+          // A copy of the instruction, or the exact sentence of the previous slice, is the model failing, not speech.
+          if (leaksInstruction(text) || (text.length > 20 && text === previous)) {
+            lines.push(line(slice.start, '[inaudible]'));
+            continue;
+          }
           lines.push(line(slice.start, text));
-          previous = lastCharacters(text, PREVIOUS_TEXT_CHARS);
+          previous = text;
           heard += 1;
           continue;
         } catch (error) {

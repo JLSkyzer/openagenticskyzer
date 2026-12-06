@@ -48,6 +48,8 @@ test('the PCM comes back, and the arguments the program received are the built o
 test('no sound at all is said clearly; a failure never repeats the program\'s own text', async () => {
   withMode('empty');
   await assert.rejects(extractPcm(FILE, { start: 0, duration: 5 }, deps()), { message: NO_AUDIO_TRACK });
+  withMode('nostream');
+  await assert.rejects(extractPcm(FILE, { start: 0, duration: 5 }, deps()), { message: NO_AUDIO_TRACK });
   withMode('fail');
   await assert.rejects(extractPcm(FILE, { start: 0, duration: 5 }, deps()), (error: Error) => error.message === EXTRACT_FAILED(1) && !error.message.includes('secret'));
 });

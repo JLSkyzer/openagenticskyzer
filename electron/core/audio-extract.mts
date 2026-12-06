@@ -93,7 +93,10 @@ export function extractPcm(file: string, range: { start: number; duration: numbe
     let args: string[];
     try { args = ffmpegArgs({ file, ...range }); } catch (error) { reject(error); return; }
     if (signal?.aborted) { reject(signal.reason ?? new DOMException('Lecture annulée.', 'AbortError')); return; }
-    const child = spawn(deps.command, [...(deps.prefixArgs ?? []), ...args], { cwd: tmpdir(), windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn(deps.command, [...(deps.prefixArgs ?? []), ...args], { cwd: tmpdir(), windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    // FFmpeg's own text is only read to recognise "no audio stream"; it is never passed on.
+    let errors = '';
+    child.stderr.on('data', (chunk: Buffer) => { if (errors.length < 4096) errors += chunk.toString('utf8'); });
     const chunks: Buffer[] = [];
     let bytes = 0;
     let settled = false;
@@ -114,7 +117,7 @@ export function extractPcm(file: string, range: { start: number; duration: numbe
     });
     child.on('error', () => finish(new Error(EXTRACT_FAILED(null))));
     child.on('close', code => {
-      if (code !== 0) { finish(new Error(EXTRACT_FAILED(code))); return; }
+      if (code !== 0) { finish(new Error(/matches no streams/i.test(errors) ? NO_AUDIO_TRACK : EXTRACT_FAILED(code))); return; }
       if (bytes < 2) { finish(new Error(NO_AUDIO_TRACK)); return; }
       finish(null, Buffer.concat(chunks));
     });

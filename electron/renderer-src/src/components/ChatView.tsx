@@ -21,6 +21,7 @@ export function ChatView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   // Whether the view sits at the bottom, as the user left it (state/follow-bottom.ts): a growing reply follows only then.
   const atBottom = useRef(true);
+  const contentRef = useRef<HTMLDivElement>(null);
   const follow = (trigger: FollowTrigger) => {
     if (!shouldFollow(trigger, atBottom.current)) return;
     const el = scrollRef.current;
@@ -35,7 +36,7 @@ export function ChatView() {
   };
   const jumpToBottom = () => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (el) el.scrollTop = el.scrollHeight;
     atBottom.current = true;
     setAway(false);
   };
@@ -49,6 +50,17 @@ export function ChatView() {
   useEffect(() => { if (state.pendingPermission) follow('permission'); }, [state.pendingPermission?.requestId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state.error) follow('error'); }, [state.error]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => follow('conversation'), [activeFolder, state.currentBranchId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A card or a block that grows AFTER the render that added it (a long tool output, an image, a fold opening) used to
+  // leave the view above the new bottom: no new render, so nothing followed. Any growth of the content now follows too,
+  // from the bottom only — the user who scrolled up is never pulled down.
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => follow('content'));
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [state.messages.length > 0 || state.agentRunning || state.error !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Like ui.notify(): shown briefly, then gone on its own.
   useEffect(() => {
@@ -97,6 +109,7 @@ export function ChatView() {
         </div>
       ) : (
         <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto overflow-x-hidden py-3" data-testid="oa-chat-scroll">
+          <div ref={contentRef}>
           {state.messages.map((message, index) => {
             // The action row is absent (not greyed) while a run is in flight: forking then would cut
             // a transcript that is not saved yet.
@@ -178,6 +191,7 @@ export function ChatView() {
               {state.error}
             </div>
           )}
+          </div>
         </div>
       )}
     </div>

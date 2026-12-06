@@ -30,9 +30,10 @@ export interface AgentOptions {
 /** The one rule for a tool name, from any source. Exported so the plugin loader rejects a bad name
  * up front (one file's error) instead of letting it reach runAgent, which fails the whole turn. */
 export const TOOL_NAME_PATTERN = /^[\w.-]{1,128}$/;
-/** Model calls per turn. Python's recursion_limit of 300 graph steps is about 150 calls (audit H2). */
-export const DEFAULT_MAX_STEPS = 100;
-export const MAX_STEPS_LIMIT = 150;
+/** Model calls per turn: the guard against a loop that never ends. 100 stopped long autonomous work (a task of a few
+ * hours), so the default is 400 and the user sets it in Réglages › Contexte, up to MAX_STEPS_LIMIT. */
+export const DEFAULT_MAX_STEPS = 400;
+export const MAX_STEPS_LIMIT = 2000;
 export const TRUNCATED_NOTICE = '[Réponse tronquée : limite de sortie atteinte]';
 export const TRUNCATED_ARGUMENTS = 'arguments tronqués par la limite de sortie — découpe le travail en appels plus petits';
 /** Cut calls in a row after which the turn ends (audit A2): a model that keeps writing too long a call cannot loop. */

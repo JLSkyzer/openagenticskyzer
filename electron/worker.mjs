@@ -1629,7 +1629,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     };
     const result = await runAgent({
       provider: chatProvider, messages: collected, instructions, tools, contextWindow: contextTokens,
-      settings: agentSettings,
+      settings: agentSettings, maxSteps: Number.isInteger(effective.max_steps) ? effective.max_steps : undefined,
       signal: controller.signal, confirm, emit,
     });
     const timing = clock.timing();

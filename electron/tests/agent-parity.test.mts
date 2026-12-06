@@ -100,18 +100,18 @@ test('30 tool calls in one turn complete under the default limit (it was 24)', a
   const { bodies, provider } = await scriptedModel(t, index => index < 30 ? callAnswer(`c${index}`, 'step', JSON.stringify({ n: index + 1 })) : textAnswer('Fini.'));
   const count = { runs: 0 };
   const result = await runAgent({ provider, messages: [{ role: 'user', content: 'travaille' }], instructions: '', tools: [step(count)], settings: auto, confirm: async () => true });
-  assert.equal(DEFAULT_MAX_STEPS, 100);
+  assert.equal(DEFAULT_MAX_STEPS, 400);
   assert.equal(count.runs, 30);
   assert.equal(bodies.length, 31);
   assert.equal(result.at(-1)?.content, 'Fini.');
 });
 
-test('the limit is accepted up to 150, refused at 151, and reaching it says how to resume', async t => {
+test('the limit is accepted up to 2000, refused at 2001, and reaching it says how to resume', async t => {
   const { provider } = await scriptedModel(t, index => callAnswer(`c${index}`, 'step', JSON.stringify({ n: index + 1 })));
   const base = { provider, messages: [{ role: 'user' as const, content: 'x' }], instructions: '', tools: [step({ runs: 0 })], settings: auto, confirm: async () => true };
-  assert.equal(MAX_STEPS_LIMIT, 150);
-  await assert.rejects(runAgent({ ...base, maxSteps: 151 }), { message: 'Limite de tours invalide' });
-  await assert.rejects(runAgent({ ...base, maxSteps: 150 }), /^Error: Limite de tours atteinte \(150 appels au modèle\)/);
+  assert.equal(MAX_STEPS_LIMIT, 2000);
+  await assert.rejects(runAgent({ ...base, maxSteps: 2001 }), { message: 'Limite de tours invalide' });
+  await assert.rejects(runAgent({ ...base, maxSteps: 200 }), /^Error: Limite de tours atteinte \(200 appels au modèle\)/);
   await assert.rejects(runAgent({ ...base, maxSteps: 3 }), { message: 'Limite de tours atteinte (3 appels au modèle). La génération a été arrêtée — réponds « continue » pour reprendre.' });
 });
 

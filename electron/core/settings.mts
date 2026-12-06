@@ -6,7 +6,7 @@ import { validOrder } from './chat-choices.mts';
 
 export const globalDefaults = {
   agent_mode: 'auto', auto_compact: true, compact_threshold: 70,
-  max_tokens: null as number | null, reserved_tokens: 2048, show_context_bar: true,
+  max_tokens: null as number | null, reserved_tokens: 2048, max_steps: 400, show_context_bar: true,
   session_retention_days: 30, animations: true, restore_last_folder: true,
   // Writes (files, git, memory) ask by default since 2026-10-03, as Python's "demander" did; web search does not.
   permission_mode: 'demander', shell_ask: true, files_ask: true, search_ask: false,
@@ -62,7 +62,7 @@ const permissionRules = {
 };
 const globalRules: Record<string, Rule> = {
   agent_mode: choice('ask', 'auto', 'plan'), auto_compact: bool, compact_threshold: integer(40, 95),
-  max_tokens: v => v === null || integer(2048, 2097152)(v), reserved_tokens: integer(1, 65536),
+  max_tokens: v => v === null || integer(2048, 2097152)(v), reserved_tokens: integer(1, 65536), max_steps: integer(20, 2000),
   local_context: choice(16384, 32768, 65536, 131072, 'max'),
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),

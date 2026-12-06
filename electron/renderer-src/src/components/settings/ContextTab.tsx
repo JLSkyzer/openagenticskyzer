@@ -70,6 +70,19 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
           </Row>
+          <Row label="Appels au modèle par réponse" hint="Garde-fou contre une boucle sans fin. Monte-le pour les longues tâches en autonomie (20 à 2000).">
+            <input
+              data-setting="max_steps"
+              type="number"
+              min={20}
+              max={2000}
+              step={20}
+              value={draft.get<number>('max_steps', 400)}
+              onChange={event => draft.set('max_steps', Number(event.target.value))}
+              className="w-24 rounded px-2 py-1 text-xs text-gray-200 outline-none"
+              style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
+            />
+          </Row>
           <Row label="Auto-compact" hint="Compresse l’historique avant d’atteindre la limite">
             <Toggle setting="auto_compact" checked={draft.get('auto_compact', true)} onChange={value => draft.set('auto_compact', value)} />
           </Row>

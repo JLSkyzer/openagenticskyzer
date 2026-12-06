@@ -398,3 +398,22 @@ test('a long file contributes at most 60 chunks, vectors keep 5 decimals, and an
   const rebuilt = JSON.parse(await readFile(await storePath(project), 'utf8'));
   assert.ok(!rebuilt.entries.some((e: any) => e.file === 'ghost.md'));
 });
+
+test('a stopped indexing keeps what it embedded: the next run reuses it instead of starting again from zero', async () => {
+  const { indexFolder } = await import('../core/semantic-index.mts');
+  const root = await mkdtemp(join(tmpdir(), 'oa-index-resume-'));
+  const folder = join(root, 'p');
+  const home = join(root, 'home');
+  try {
+    await mkdir(folder); await mkdir(home);
+    for (let i = 0; i < 6; i++) await writeFile(join(folder, `f${i}.ts`), `export const v${i} = ${i};\n`.repeat(40));
+    const abort = new AbortController();
+    await assert.rejects(indexFolder(folder, home, (current) => { if (current === 4) abort.abort(); }, '', abort.signal));
+    const second = await indexFolder(folder, home);
+    assert.ok(second.reusedFiles >= 2, `reused ${second.reusedFiles}`);
+    assert.equal(second.reusedFiles + second.embeddedFiles, 6);
+    const third = await indexFolder(folder, home);
+    assert.equal(third.embeddedFiles, 0);
+    assert.equal(third.reusedFiles, 6);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

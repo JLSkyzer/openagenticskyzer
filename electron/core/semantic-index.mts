@@ -19,6 +19,8 @@ const INDEXED_EXTENSIONS = new Set(['.py', '.js', '.ts', '.tsx', '.jsx', '.go', 
 const MAX_FILE_BYTES = 256 * 1024;
 /** Chunks embedded per run of the model: the index checks for a cancellation and lets the worker answer between two runs. */
 const EMBED_SLICE = 32;
+/** The index is saved this often while it is built, so that an interrupted run is not started again from zero. */
+export const CHECKPOINT_MS = 30_000;
 /** A file contributes at most this many chunks (~40 KB of text): the rest of a long file is rarely what a search wants. */
 const MAX_CHUNKS_PER_FILE = 60;
 /** The whole index stays under this many chunks: the store is one JSON file read and rewritten whole by the worker, and a
@@ -167,8 +169,40 @@ export async function indexFolder(
   const stamps: Record<string, FileStamp> = {};
   let embeddedFiles = 0;
   let reusedFiles = 0;
+  // Writes the store: at the end, every CHECKPOINT_MS of work, and when stopped (an app closed before the end used to lose
+  // everything). What is not reached yet keeps its old entries, so a partial store is always a valid, complete one.
+  const persist = async () => {
+    const all = [...entries];
+    const allStamps = { ...stamps };
+    for (const [name, old] of previous ?? []) { all.push(...old.entries); allStamps[name] = old.stamp; }
+    // The index is a cache: in a git project it must never show as `?? .openagent/`. A `*` .gitignore in the index
+    // directory (the one storePath validated) hides it, and touches nothing else — not .git/, not the git config, no
+    // other file of .openagent/. It is written BEFORE the store: written after, a `git status` run during the store
+    // write (the git widget's, at folder activation) saw the temp file or codebase.json and showed the repo dirty.
+    // Written once ('wx'): an existing .gitignore, the user's or ours, is left as it is. Like an unreadable file above,
+    // a failure is skipped: it never fails the indexing — the index is still written, git just sees it.
+    // The index directory is checked again here: a junction put in its place while the files were embedded (which can
+    // take minutes) is refused before anything is written through it.
+    // Checked before the directories are created (nothing is created through a link), and after (a link created
+    // between the two).
+    const checked = async () => { if (await storePath(folder) !== file) throw new Error(INDEX_REDIRECTED); };
+    await checked();
+    await mkdir(dirname(dirname(file)), { recursive: true });
+    try { await mkdir(dirname(file)); } catch (e: any) { if (e.code !== 'EEXIST') throw e; }
+    await checked();
+    try {
+      await writeFileFs(join(dirname(file), '.gitignore'), '*\n', { flag: 'wx' });
+    } catch {
+      // EEXIST (already there) or any write error.
+    }
+    const store = new JsonStore({ indent: 0 });
+    await store.update<IndexFile>(file, { version: INDEX_VERSION, entries: [] }, () => ({ version: INDEX_VERSION, entries: all, files: allStamps }), { backup: false });
+    await rm(`${file}.pre-electron.bak`, { force: true }); // what an older build left
+  };
+  let lastSave = Date.now();
   for (let i = 0; i < files.length; i++) {
-    if (signal?.aborted) throw new Error(INDEX_CANCELLED); // nothing is written: the previous store stays as it was
+    if (signal?.aborted) { if (embeddedFiles) await persist(); throw new Error(INDEX_CANCELLED); }
+    if (embeddedFiles && Date.now() - lastSave > CHECKPOINT_MS) { await persist(); lastSave = Date.now(); }
     // Lets the worker's other work (a download, a chat turn) run between two files instead of waiting for the whole index.
     await new Promise<void>(resume => setImmediate(resume));
     const absolute = files[i];
@@ -202,7 +236,7 @@ export async function indexFolder(
     if (!chunks.length) continue;
     const vectors: number[][] = [];
     for (let from = 0; from < chunks.length; from += EMBED_SLICE) {
-      if (signal?.aborted) throw new Error(INDEX_CANCELLED);
+      if (signal?.aborted) { delete stamps[relFile]; if (embeddedFiles > 1) await persist(); throw new Error(INDEX_CANCELLED); }
       vectors.push(...await embed(chunks.slice(from, from + EMBED_SLICE)));
       await new Promise<void>(resume => setImmediate(resume));
     }
@@ -210,29 +244,8 @@ export async function indexFolder(
       entries.push({ id: `${relFile}:${chunkIndex}`, file: relFile, chunk: chunkIndex, text, vector: roundVector(vectors[chunkIndex]) });
     });
   }
-  // The index is a cache: in a git project it must never show as `?? .openagent/`. A `*` .gitignore in the index
-  // directory (the one storePath validated) hides it, and touches nothing else — not .git/, not the git config, no
-  // other file of .openagent/. It is written BEFORE the store: written after, a `git status` run during the store
-  // write (the git widget's, at folder activation) saw the temp file or codebase.json and showed the repo dirty.
-  // Written once ('wx'): an existing .gitignore, the user's or ours, is left as it is. Like an unreadable file above,
-  // a failure is skipped: it never fails the indexing — the index is still written, git just sees it.
-  // The index directory is checked again here: a junction put in its place while the files were embedded (which can
-  // take minutes) is refused before anything is written through it.
-  // Checked before the directories are created (nothing is created through a link), and after (a link created
-  // between the two).
-  const checked = async () => { if (await storePath(folder) !== file) throw new Error(INDEX_REDIRECTED); };
-  await checked();
-  await mkdir(dirname(dirname(file)), { recursive: true });
-  try { await mkdir(dirname(file)); } catch (e: any) { if (e.code !== 'EEXIST') throw e; }
-  await checked();
-  try {
-    await writeFileFs(join(dirname(file), '.gitignore'), '*\n', { flag: 'wx' });
-  } catch {
-    // EEXIST (already there) or any write error.
-  }
-  const store = new JsonStore({ indent: 0 });
-  await store.update<IndexFile>(file, { version: INDEX_VERSION, entries: [] }, () => ({ version: INDEX_VERSION, entries, files: stamps }), { backup: false });
-  await rm(`${file}.pre-electron.bak`, { force: true }); // what an older build left
+  previous?.clear(); // everything left in it belongs to files that no longer exist
+  await persist();
   return { chunks: entries.length, embeddedFiles, reusedFiles };
 }
 

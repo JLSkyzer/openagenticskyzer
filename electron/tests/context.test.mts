@@ -74,3 +74,18 @@ test('buildInstructions: the project context heads the base, a blank line betwee
   const full = await buildInstructions({ folder, home, base: 'Base agent' });
   assert.match(full.instructions, /^\[INSTRUCTIONS PROJET — OPENAGENT\.md\]\nOPENAGENT sentinelle\n[\s\S]*\[MÉMOIRE PROJET\]\nMémoire projet\n\[FIN MÉMOIRE\]\n\nBase agent$/);
 });
+
+test('buildInstructions: the global OPENAGENT.md of the data home comes first, then the project file; absent, nothing changes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-context-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, 'home'); const folder = join(root, 'project');
+  await mkdir(home); await mkdir(folder, { recursive: true });
+  const { buildInstructions } = await import('../core/context.mts');
+  assert.equal((await buildInstructions({ folder, home, base: 'Base' })).instructions, 'Base');
+  await writeFile(join(home, 'OPENAGENT.md'), 'Règle globale');
+  assert.equal((await buildInstructions({ folder, home, base: 'Base' })).instructions,
+    '[INSTRUCTIONS GLOBALES — OPENAGENT.md]\nRègle globale\n[FIN INSTRUCTIONS GLOBALES]\n\nBase');
+  await writeFile(join(folder, 'OPENAGENT.md'), 'Règle projet');
+  const both = (await buildInstructions({ folder, home, base: 'Base' })).instructions;
+  assert.ok(both.indexOf('Règle globale') < both.indexOf('Règle projet'), 'global first, project after');
+});

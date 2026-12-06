@@ -107,8 +107,10 @@ test('modelCard: downloaded and not chosen offers use and remove; chosen is mark
 });
 
 test('modelCard: the recommended badge, and « non essayé » kept on a recommended card', () => {
-  const card = modelCard(view(3), '', 'gemma-4-26b-a4b');
+  // Every model of the catalogue was tried since 2026-12-06: the mark is checked on a model made untried here.
+  const card = modelCard(view(3, { tried: false }), '', 'gemma-4-26b-a4b');
   assert.deepEqual(card.badges, ['Très fort', RECOMMENDED_BADGE, 'non essayé']);
+  assert.deepEqual(modelCard(view(3), '', 'gemma-4-26b-a4b').badges, ['Très fort', RECOMMENDED_BADGE, 'essayé']);
   assert.ok(!modelCard(view(3), '', 'qwen3.5-4b').badges.includes(RECOMMENDED_BADGE));
   assert.ok(!modelCard(view(3), '').badges.includes(RECOMMENDED_BADGE));
 });

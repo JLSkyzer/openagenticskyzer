@@ -49,11 +49,10 @@ test('names, levels, image tokens and tried marks', () => {
     ['Gemma 4 26B-A4B', 'very-strong', 1120],
     ['Qwen3.6 27B', 'very-strong', 2048],
   ]);
-  assert.deepEqual(PERCEPTION_MODELS.filter((m) => m.tried).map((m) => m.id), ['qwen3.5-4b', 'gemma-4-e4b', 'gemma-4-12b-qat']);
+  assert.deepEqual(PERCEPTION_MODELS.filter((m) => m.tried).map((m) => m.id), ['qwen3.5-4b', 'gemma-4-e4b', 'gemma-4-12b-qat', 'gemma-4-26b-a4b', 'qwen3.6-27b']);
 });
 
 test('strengths and weaknesses are the written texts', () => {
-  const unknown = 'Non essayé ici : qualité inconnue.';
   assert.deepEqual(PERCEPTION_MODELS.map((m) => [m.strengths, m.weaknesses]), [
     ['Lit bien le texte d’une capture d’écran (essai du 2026-12-04).',
       'Sur une capture sans défaut, il a signalé un défaut d’affichage qui n’existait pas (essai du 2026-12-04).'],
@@ -61,8 +60,10 @@ test('strengths and weaknesses are the written texts', () => {
       'N’a pas vu les défauts d’affichage des essais du 2026-12-04.'],
     ['A vu le bouton en double d’une capture d’écran, entière ou découpée (essai du 2026-12-06).',
       'Lent : 20 à 50 secondes par image sur 8 Go de mémoire graphique ; n’a pas vu la ligne décalée (essai du 2026-12-06).'],
-    ['Modèle à experts : environ 4 milliards de paramètres actifs par mot, d’après Google.', unknown],
-    ['Le plus grand modèle de la liste.', unknown],
+    ['A vu le bouton en double d’une capture d’écran, entière ou découpée (essai du 2026-12-06). Modèle à experts : environ 4 milliards de paramètres actifs par mot, d’après Google.',
+      'Lent : 46 à 58 secondes par image sur 8 Go de mémoire graphique ; n’a pas vu la ligne décalée et a signalé un texte coupé qui n’existait pas (essai du 2026-12-06).'],
+    ['Le plus grand modèle de la liste. A décrit précisément le bouton en double d’une capture d’écran (essai du 2026-12-06).',
+      'Très lent : 112 secondes pour une seule image sur 8 Go de mémoire graphique, presque le délai de 120 secondes de l’app ; les images suivantes l’ont dépassé et le programme a été arrêté (essai du 2026-12-06).'],
   ]);
 });
 

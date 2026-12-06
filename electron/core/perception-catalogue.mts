@@ -67,8 +67,6 @@ type Entry = Omit<PerceptionModelInfo, 'licence' | 'licenceUrl'>;
 // Every repository below and its base model declared apache-2.0, not gated, on 2026-12-04.
 const entry = (info: Entry): PerceptionModelInfo => ({ ...info, licence: 'Apache 2.0', licenceUrl: `https://huggingface.co/${info.repo}` });
 
-const UNTRIED = 'Non essayé ici : qualité inconnue.';
-
 /** Ordered from the lightest to the strongest. Image tokens of an untried model repeat its tried family: an assumption. */
 export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
   entry({
@@ -103,18 +101,18 @@ export const PERCEPTION_MODELS: readonly PerceptionModelInfo[] = [
     repo: 'ggml-org/gemma-4-26B-A4B-it-GGUF', revision: '1ca99aae748b4b01f609fa51eb23682ee5f00b85',
     model: { path: 'gemma-4-26B-A4B-it-Q4_0.gguf', size: 14_618_145_824, sha256: 'd208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03' },
     mmproj: { path: 'mmproj-gemma-4-26B-A4B-it-Q8_0.gguf', size: 806_408_320, sha256: 'cc4e855736da450bf1e162d8cccfe0ad685727d0c9e04ef7dd8d884f3121039b' },
-    tried: false, imageTokens: 1120,
-    strengths: 'Modèle à experts : environ 4 milliards de paramètres actifs par mot, d’après Google.',
-    weaknesses: UNTRIED,
+    tried: true, imageTokens: 1120,
+    strengths: 'A vu le bouton en double d’une capture d’écran, entière ou découpée (essai du 2026-12-06). Modèle à experts : environ 4 milliards de paramètres actifs par mot, d’après Google.',
+    weaknesses: 'Lent : 46 à 58 secondes par image sur 8 Go de mémoire graphique ; n’a pas vu la ligne décalée et a signalé un texte coupé qui n’existait pas (essai du 2026-12-06).',
   }),
   entry({
     id: 'qwen3.6-27b', name: 'Qwen3.6 27B', level: 'very-strong',
     repo: 'unsloth/Qwen3.6-27B-GGUF', revision: '82d411acf4a06cfb8d9b073a5211bf410bfc29bf',
     model: { path: 'Qwen3.6-27B-Q4_K_M.gguf', size: 16_817_244_384, sha256: '5ed60d0af4650a854b1755bd392f9aef4872643dc25a254bc68043fa638392a0' },
     mmproj: { path: 'mmproj-F16.gguf', size: 927_607_360, sha256: 'eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45' },
-    tried: false, imageTokens: 2048,
-    strengths: 'Le plus grand modèle de la liste.',
-    weaknesses: UNTRIED,
+    tried: true, imageTokens: 2048,
+    strengths: 'Le plus grand modèle de la liste. A décrit précisément le bouton en double d’une capture d’écran (essai du 2026-12-06).',
+    weaknesses: 'Très lent : 112 secondes pour une seule image sur 8 Go de mémoire graphique, presque le délai de 120 secondes de l’app ; les images suivantes l’ont dépassé et le programme a été arrêté (essai du 2026-12-06).',
   }),
 ];
 

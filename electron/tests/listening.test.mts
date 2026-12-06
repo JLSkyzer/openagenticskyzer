@@ -163,6 +163,43 @@ test('a stop closes the session, stops the server and rejects with the reason', 
   await stopAllPerceptionServers();
 });
 
+test('the engine is held before the first server and given back by beforeChatWrites, then again at close', async t => {
+  const calls: string[] = [];
+  const s = await setup(t, {}, {
+    chatLoaded: () => true,
+    hold: async () => { calls.push('hold'); return () => { calls.push('release'); }; },
+  });
+  const session = s.session();
+  await session.transcribeFile({ file: join(s.dir, 'a.mp4'), start: 0, end: 20, context: '' });
+  assert.deepEqual(calls, ['hold'], 'held once for all the slices');
+  assert.equal(session.swapped, true);
+  await session.beforeChatWrites();
+  assert.deepEqual(calls, ['hold', 'release']);
+  await session.transcribeFile({ file: join(s.dir, 'a.mp4'), start: 0, end: 20, context: '' });
+  assert.deepEqual(calls, ['hold', 'release', 'hold'], 'a second listening holds the engine again');
+  await session.close();
+  await session.close();
+  assert.deepEqual(calls, ['hold', 'release', 'hold', 'release'], 'idempotent');
+});
+
+test('a release is given back when the start fails, and a stop during the hold leaves nothing held', async t => {
+  const calls: string[] = [];
+  const s = await setup(t, { FAKE_LLAMA_MODE: 'exit-at-start' }, { hold: async () => { calls.push('hold'); return () => { calls.push('release'); }; } });
+  const session = s.session();
+  const report = await session.transcribeFile({ file: join(s.dir, 'a.mp4'), start: 0, end: 20, context: '' });
+  assert.equal(report.status, 'failed');
+  await session.close();
+  assert.deepEqual(calls, ['hold', 'release']);
+  const late: string[] = [];
+  const s2 = await setup(t, {}, { hold: () => new Promise(resolve => setTimeout(() => resolve(() => { late.push('release'); }), 300)) });
+  const running = s2.session().transcribeFile({ file: join(s2.dir, 'a.mp4'), start: 0, context: '' }).catch(error => error);
+  setTimeout(() => s2.abort.abort(new Error('stop')), 100);
+  assert.equal(((await running) as Error).message, 'stop');
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.deepEqual(late, ['release'], 'a reservation obtained after the stop is given back');
+  assert.equal(s2.starts(), 0);
+});
+
 test('a closed session refuses new work', async t => {
   const s = await setup(t);
   const session = s.session();

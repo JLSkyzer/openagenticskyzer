@@ -36,6 +36,11 @@ export interface ListeningDeps {
   extract(file: string, range: { start: number; duration: number }, signal: AbortSignal): Promise<Buffer>;
   /** The length of the file's media, in seconds. */
   duration(file: string, signal: AbortSignal): Promise<number>;
+  /** Frees the engine of the chat model before a server starts and holds it; its release is called when the server is
+   * stopped (close(), beforeChatWrites()). Absent: nothing is held (tests). */
+  hold?(signal: AbortSignal): Promise<() => void>;
+  /** A chat model was loaded when the engine was freed: it will have to load again. */
+  chatLoaded?(): boolean;
   /** `extra.index` counts from 1 among the slices of this call, `extra.count` is their number. */
   phase(name: 'listening-preparing' | 'listening-loading' | 'listening-transcribing', extra?: { index: number; count: number }): void;
   log(event: { step: 'listen' | 'mic'; file?: string; slices: number; loadMs: number | null; durationMs: number; ok: boolean; message?: string }): void;
@@ -71,6 +76,8 @@ export class ListeningSession {
   readonly #signal: AbortSignal;
   readonly #split: SplitOptions;
   #server: PerceptionServer | null = null;
+  #release: (() => void) | null = null;
+  #swapped = false;
   #closed = false;
 
   constructor(p: { model: PerceptionModelInfo; deps: ListeningDeps; signal: AbortSignal; split?: SplitOptions }) {
@@ -133,12 +140,23 @@ export class ListeningSession {
     }
   }
 
-  /** At the end of the turn, whatever happened: the server stopped. Idempotent. */
+  /** A real unload of the chat model took place in this turn. */
+  get swapped(): boolean { return this.#swapped; }
+
+  /** Before the chat model writes (or another session takes the engine): the server stopped and the engine given back.
+   * The session stays usable: the next listening starts a server again. */
+  async beforeChatWrites(): Promise<void> {
+    const server = this.#server;
+    const release = this.#release;
+    this.#server = null;
+    this.#release = null;
+    try { await server?.stop(); } finally { release?.(); }
+  }
+
+  /** At the end of the turn, whatever happened: the server stopped, the engine given back. Idempotent. */
   async close(): Promise<void> {
     this.#closed = true;
-    const server = this.#server;
-    this.#server = null;
-    await server?.stop();
+    await this.beforeChatWrites();
   }
 
   #open(): void {
@@ -201,6 +219,7 @@ export class ListeningSession {
     return { text: lines.join('\n'), ok, loadMs, slices: slices.length, ...(ok ? {} : { failure: reasons[0] ?? EMPTY_HEARING }) };
   }
 
+  /** A server that died: stopped; the engine stays held, the next start goes on under the same reservation. */
   async #dropServer(): Promise<void> {
     const dead = this.#server;
     this.#server = null;
@@ -211,6 +230,16 @@ export class ListeningSession {
     if (this.#closed) throw new Error(SESSION_CLOSED);
     if (this.#server?.running) return { server: this.#server, loadMs: null };
     await this.#dropServer();
+    if (this.#deps.hold && !this.#release) {
+      const loaded = this.#deps.chatLoaded?.() ?? false;
+      const pendingRelease = this.#deps.hold(this.#signal);
+      let release: () => void;
+      try { release = await untilAborted(pendingRelease, this.#signal); }
+      catch (error) { pendingRelease.then(late => late()).catch(() => undefined); throw error; }
+      if (this.#closed) { release(); throw new Error(SESSION_CLOSED); }
+      this.#release = release;
+      if (loaded) this.#swapped = true;
+    }
     this.#deps.phase('listening-loading');
     const began = this.#deps.now();
     const pending = this.#deps.startServer(this.#signal);

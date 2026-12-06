@@ -152,6 +152,7 @@ import './theme-save.test.mts';
 import './zip-reader.test.mts';
 import './perception-catalogue.test.mts';
 import './perception-runtime.test.mts';
+import './audio-extract.test.mts';
 import './perception-downloads.test.mts';
 import './perception-store.test.mts';
 import './perception-server.test.mts';

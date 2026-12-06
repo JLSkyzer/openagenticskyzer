@@ -1,0 +1,20 @@
+// A stand-in for ffmpeg, run by node in the extraction tests. MODE comes from the environment of the test process:
+// ok (default): writes 1 s of PCM per requested second (capped at 3 s); empty: no sound at all; fail: exits 1;
+// huge: keeps writing; hang: never ends. It prints its arguments as JSON on a file named by FAKE_FFMPEG_ARGS_FILE.
+import { writeFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+if (process.env.FAKE_FFMPEG_ARGS_FILE) writeFileSync(process.env.FAKE_FFMPEG_ARGS_FILE, JSON.stringify(args));
+const mode = process.env.FAKE_FFMPEG_MODE ?? 'ok';
+if (mode === 'fail') { process.stderr.write('secret stderr text\n'); process.exit(1); }
+if (mode === 'empty') process.exit(0);
+if (mode === 'hang') setInterval(() => {}, 1000);
+else if (mode === 'huge') {
+  const block = Buffer.alloc(1_000_000, 1);
+  const pump = () => { while (process.stdout.write(block)) { /* until backpressure */ } process.stdout.once('drain', pump); };
+  pump();
+} else {
+  const t = args.indexOf('-t');
+  const seconds = Math.min(3, t >= 0 ? Number(args[t + 1]) : 3);
+  process.stdout.write(Buffer.alloc(Math.floor(seconds * 16000) * 2, 2), () => process.exit(0));
+}

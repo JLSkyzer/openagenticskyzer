@@ -309,6 +309,22 @@ test('a WebP goes through convert and the server receives PNG bytes', async t =>
   assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: dataUri('image/png', PNG).length, head: 'data:image/png;b' });
 });
 
+test('an SVG file is recognised by its text, goes through convert, and the server receives PNG bytes', async t => {
+  const svg = Buffer.from('<?xml version="1.0"?><!-- x --><svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"/>');
+  assert.equal(imageFromBytes('dessin.svg', svg).mime, 'image/svg+xml');
+  assert.equal(imageFromBytes('faux.svg', Buffer.from('<html>pas un svg</html>')).mime, 'image/svg+xml', 'the name alone claims it: the session refuses it');
+  const h = await harness(t, { vramFree: ENOUGH });
+  const [fake] = await h.session().analyzeAll([imageFromBytes('faux.svg', Buffer.from('<html>pas un svg</html>'))], 'q', '');
+  assert.equal(fake.text, IMAGE_UNREADABLE);
+  assert.equal(h.calls.converts, 0);
+  const [report] = await h.session().analyzeAll([imageFromBytes('dessin.svg', svg)], 'q', '');
+  t.after(() => h.session().close());
+  assert.equal(report.status, 'ok');
+  assert.equal(h.calls.converts, 1);
+  const [request] = await h.requests();
+  assert.deepEqual(request.body.messages[0].content[0].image_url.url, { length: dataUri('image/png', PNG).length, head: 'data:image/png;b' });
+});
+
 test('a WebP the conversion answers as JPEG (its PNG was too large) reaches the server as image/jpeg', async t => {
   const h = await harness(t, { vramFree: ENOUGH });
   h.deps.convert = async image => imageFromBytes(image.name, JPEG);

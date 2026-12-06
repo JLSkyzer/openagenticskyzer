@@ -24,7 +24,7 @@ import { notSeen, reportFor, wireReport, type PerceptionReport, type ReportSourc
 import type { PerceptionServer } from './perception-server.mts';
 import { defineTool } from './tool-kit.mts';
 
-export type ImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type ImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | 'image/svg+xml';
 export interface PerceptionImage { name: string; mime: ImageMime; bytes: Buffer; sha256: string }
 
 export const IMAGE_UNREADABLE = 'image illisible ou format non pris en charge';
@@ -64,8 +64,8 @@ export const ZONE_NOTE = (zone: string) => `Cette image est une découpe agrandi
 
 // ── Images ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-const BY_EXTENSION: Record<string, ImageMime> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml'];
+const BY_EXTENSION: Record<string, ImageMime> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_END = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 
@@ -78,6 +78,8 @@ function sniff(bytes: Buffer): ImageMime | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
   if (bytes.length >= 6 && (ascii(bytes, 0, 6) === 'GIF87a' || ascii(bytes, 0, 6) === 'GIF89a')) return 'image/gif';
   if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 12) === 'WEBP') return 'image/webp';
+  // SVG is text: no NUL byte, and an <svg> tag in the first 64 Kio (an XML prolog, a comment or a doctype may come first).
+  if (bytes.length >= 10 && !bytes.includes(0) && /<svg[\s>/]/i.test(bytes.subarray(0, 65536).toString('utf8'))) return 'image/svg+xml';
   return null;
 }
 
@@ -86,6 +88,7 @@ function whole(mime: ImageMime, bytes: Buffer): boolean {
   if (mime === 'image/png') return bytes.subarray(0, 8).equals(PNG_SIGNATURE) && bytes.length >= 8 + 25 + 12 && bytes.subarray(-12).equals(PNG_END);
   if (mime === 'image/jpeg') return bytes.length >= 4 && bytes.lastIndexOf(Buffer.from([0xff, 0xd9])) >= 2;
   if (mime === 'image/gif') return bytes.length >= 14;
+  if (mime === 'image/svg+xml') return true; // already text-checked by sniff; the rasteriser says if it cannot draw it
   return bytes.length >= 20 && bytes.readUInt32LE(4) + 8 <= bytes.length;
 }
 
@@ -371,7 +374,7 @@ export class PerceptionSession {
    * tool's), or IMAGE_CONVERT_FAILED when it gives none or answers something unusable. */
   async #prepare(image: PerceptionImage, zone?: string): Promise<{ image: PerceptionImage } | { failure: string }> {
     if (!imageReadable(image)) return { failure: IMAGE_UNREADABLE };
-    if (zone === undefined && image.mime !== 'image/webp') return { image };
+    if (zone === undefined && image.mime !== 'image/webp' && image.mime !== 'image/svg+xml') return { image };
     if (zone !== undefined && image.mime === 'image/gif') return { failure: ZONE_ON_GIF };
     const nothing = zone === undefined ? IMAGE_CONVERT_FAILED : ZONE_FAILED;
     let converted: PerceptionImage;
@@ -491,7 +494,7 @@ export class PerceptionSession {
 // ── The `voir` tool ────────────────────────────────────────────────────────────────────────────────────────────────
 
 const SECRET_REFUSED = 'Fichier secret (clé ou identifiants) : lecture et modification refusées';
-const NOT_AN_IMAGE = 'Format d’image non pris en charge (png, jpg, jpeg, webp, gif)';
+const NOT_AN_IMAGE = 'Format d’image non pris en charge (png, jpg, jpeg, webp, gif, svg)';
 const TOO_BIG = 'Fichier non régulier ou trop volumineux (10 Mio maximum)';
 
 /**

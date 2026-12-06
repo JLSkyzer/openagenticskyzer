@@ -16,6 +16,8 @@ const IMAGE_CONVERT_MAX_SIDE = 8192;
 // core/perception.mts::MAX_IMAGE_BYTES: the largest image read, and the largest answer worth sending back.
 const IMAGE_CONVERT_MAX_BYTES = 10 * 1024 * 1024;
 const IMAGE_CONVERT_JPEG_QUALITY = 0.92;
+// The longest side an SVG is drawn at, in pixels.
+const SVG_SIDE = 1536;
 const IMAGE_CONVERT_MS = 15_000;
 const MAX_ACTIVE = 2;
 const MAX_WAITING = 8;
@@ -29,6 +31,7 @@ const NOT_WEBP = 'ce n’est pas une image WebP';
 const UNREADABLE = 'image WebP illisible';
 // The image's own fault: Chromium's decoder refused its content.
 const UNDECODABLE = 'image WebP illisible : son contenu ne se décode pas';
+const UNDECODABLE_SVG = 'image SVG illisible : son contenu ne se dessine pas (XML invalide ?)';
 const TOO_HEAVY = 'image WebP trop volumineuse (10 Mio au plus)';
 const TOO_LARGE = `image trop grande (${IMAGE_CONVERT_MAX_SIDE} pixels par côté au plus)`;
 const OUTPUT_TOO_HEAVY = 'image convertie trop volumineuse (10 Mio au plus)';
@@ -55,6 +58,12 @@ class ConvertError extends Error {}
 
 function isWebp(bytes) {
   return Buffer.isBuffer(bytes) && bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+}
+
+/** Text with an <svg> tag in its first 64 Kio (an XML prolog, a comment or a doctype may come first), and no NUL byte.
+ * core/perception.mts::sniff reads it the same way. */
+function isSvg(bytes) {
+  return Buffer.isBuffer(bytes) && bytes.length >= 10 && !bytes.includes(0) && /<svg[\s>/]/i.test(bytes.subarray(0, 65536).toString('utf8'));
 }
 
 /**
@@ -122,7 +131,10 @@ function announcedSides(bytes) {
 /** Throws unless `bytes` is an image this window may decode: a WebP to convert, or, to cut a zone out of it, a PNG,
  * a JPEG or a WebP — small enough in bytes and in announced pixels. */
 function checkImage(bytes, zone) {
-  if (zone === undefined || isWebp(bytes)) { checkWebp(bytes); }
+  if (isSvg(bytes)) {
+    // Vector: no pixel size is announced to check; the page draws it at a fixed size (SVG_SIDE) whatever it declares.
+    if (bytes.length > IMAGE_CONVERT_MAX_BYTES) throw new ConvertError(TOO_HEAVY.replace(' WebP', ''));
+  } else if (zone === undefined || isWebp(bytes)) { checkWebp(bytes); }
   else {
     if (!Buffer.isBuffer(bytes)) throw new ConvertError(NOT_CROPPABLE);
     if (bytes.length > IMAGE_CONVERT_MAX_BYTES) throw new ConvertError(TOO_HEAVY.replace(' WebP', ''));
@@ -145,13 +157,32 @@ async function chooseEncoding(encode, maxBytes, jpegQuality) {
 }
 
 /** Runs IN THE CONVERSION WINDOW (its source is sent there): it can use nothing of this file. */
-async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose, zone) {
+async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose, zone, svgSide) {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   let bitmap;
-  try { bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/webp' })); }
-  catch { return { refused: 'decode' }; } // the decoder refused the content: the image's fault, not the tool's
+  try {
+    if (svgSide) {
+      // An SVG is drawn through an <img> (no script runs, nothing external loads), longest side svgSide, on white:
+      // transparency would turn black for the perception model. createImageBitmap cannot decode an SVG blob.
+      const image = new Image();
+      image.src = `data:image/svg+xml;base64,${base64}`;
+      await image.decode();
+      const natural = Math.max(image.naturalWidth, image.naturalHeight);
+      const factor = natural > 0 ? svgSide / natural : 1;
+      const width = natural > 0 ? Math.max(1, Math.round(image.naturalWidth * factor)) : svgSide;
+      const height = natural > 0 ? Math.max(1, Math.round(image.naturalHeight * factor)) : svgSide;
+      const paper = new OffscreenCanvas(width, height);
+      const paperContext = paper.getContext('2d');
+      paperContext.fillStyle = '#ffffff';
+      paperContext.fillRect(0, 0, width, height);
+      paperContext.drawImage(image, 0, 0, width, height);
+      bitmap = await createImageBitmap(paper);
+    } else {
+      bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }));
+    }
+  } catch { return { refused: svgSide ? 'decode-svg' : 'decode' }; } // the decoder refused the content: the image's fault, not the tool's
   try {
     if (bitmap.width > maxSide || bitmap.height > maxSide) return { refused: 'side' };
     // With a zone, only its rectangle of the picture is drawn, at the picture's own scale.
@@ -189,12 +220,14 @@ async function decodeInPage(base64, maxSide, maxBytes, jpegQuality, choose, zone
 function pageScript(bytes, zone) {
   // The rectangle is this file's own table's: the zone's name never reaches the script.
   const rectangle = zone === undefined ? 'null' : JSON.stringify(IMAGE_ZONES[zone]);
-  return `(${decodeInPage})(${JSON.stringify(bytes.toString('base64'))}, ${IMAGE_CONVERT_MAX_SIDE}, ${IMAGE_CONVERT_MAX_BYTES}, ${IMAGE_CONVERT_JPEG_QUALITY}, ${chooseEncoding}, ${rectangle})`;
+  const svgSide = isSvg(bytes) ? SVG_SIDE : 0;
+  return `(${decodeInPage})(${JSON.stringify(bytes.toString('base64'))}, ${IMAGE_CONVERT_MAX_SIDE}, ${IMAGE_CONVERT_MAX_BYTES}, ${IMAGE_CONVERT_JPEG_QUALITY}, ${chooseEncoding}, ${rectangle}, ${svgSide})`;
 }
 
 /** The PNG or JPEG the page answered, checked: the renderer that decoded hostile bytes is not trusted. */
 function readResult(result) {
   if (result?.refused === 'decode') throw new ConvertError(UNDECODABLE);
+  if (result?.refused === 'decode-svg') throw new ConvertError(UNDECODABLE_SVG);
   if (result?.refused === 'side') throw new ConvertError(TOO_LARGE);
   if (result?.refused === 'bytes') throw new ConvertError(OUTPUT_TOO_HEAVY);
   const data = result?.data;
@@ -306,7 +339,7 @@ function requestBytes(base64, zone) {
   if (!BASE64.test(base64)) throw new ConvertError(refused);
   const bytes = Buffer.from(base64, 'base64');
   if (bytes.length > IMAGE_CONVERT_MAX_BYTES) throw new ConvertError(TOO_HEAVY);
-  if (zone === undefined && !isWebp(bytes)) throw new ConvertError(NOT_WEBP);
+  if (zone === undefined && !isWebp(bytes) && !isSvg(bytes)) throw new ConvertError(NOT_WEBP);
   return bytes;
 }
 
@@ -316,14 +349,17 @@ async function handleImageConvert(message, convert, reply) {
   const id = message?.id;
   const zone = message?.zone;
   let answer;
+  let webp = zone === undefined;
   try {
-    const image = await convert(requestBytes(message?.base64, zone), zone);
+    const bytes = requestBytes(message?.base64, zone);
+    webp = zone === undefined && isWebp(bytes);
+    const image = await convert(bytes, zone);
     answer = { type: 'image-converted', id, ok: true, base64: image.toString('base64') };
   } catch (error) {
     if (!(error instanceof ConvertError)) console.error(`[perception] ${FAILED} : ${String(error instanceof Error ? error.message : error).slice(0, 300)}`);
     const said = error instanceof ConvertError ? error.message : FAILED;
-    // Cutting a zone out of a PNG or a JPEG converts no WebP: the reason does not claim one.
-    answer = { type: 'image-converted', id, ok: false, error: zone === undefined ? said : said.replaceAll(' WebP', '') };
+    // Cutting a zone out of a PNG or a JPEG, or drawing an SVG, converts no WebP: the reason does not claim one.
+    answer = { type: 'image-converted', id, ok: false, error: webp ? said : said.replaceAll(' WebP', '') };
   }
   try { reply(answer); } catch (error) { console.error(`[perception] réponse de conversion non transmise : ${error instanceof Error ? error.message : error}`); }
 }

@@ -112,6 +112,31 @@ test('a non-WebP input is refused without calling convert', async () => {
   assert.equal(calls, 0);
 });
 
+const SVG = Buffer.from('<?xml version="1.0"?>\n<!-- bonhomme -->\n<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>');
+
+test('an SVG is passed to convert like a WebP, a text that is no SVG is not', async () => {
+  const received: Buffer[] = [];
+  const replies = await answers(request(SVG), async bytes => { received.push(bytes); return PNG; });
+  assert.deepEqual(received, [SVG]);
+  assert.equal(replies[0].ok, true);
+  for (const bytes of [Buffer.from('<html><body>pas un svg</body></html>'), Buffer.concat([SVG, Buffer.from([0])])]) {
+    const refused = await answers(request(bytes), async () => PNG);
+    assert.equal(refused[0].ok, false);
+  }
+});
+
+test('an SVG is checked by size only, then drawn: the page script gets the SVG side, and a refusal says SVG, not WebP', async () => {
+  const subject = converter(never);
+  await assert.rejects(subject.convert(Buffer.concat([SVG, Buffer.alloc(IMAGE_CONVERT_MAX_BYTES, ' ')])), /trop volumineu/);
+  assert.equal(subject.windows.length, 0);
+  let script = '';
+  const drawing = converter(async code => { script = code; return { refused: 'decode-svg' }; });
+  await assert.rejects(drawing.convert(SVG), /SVG illisible/);
+  assert.match(script, /, 1536\)$/, 'the last argument of the page script is the SVG side');
+  const replies = await answers(request(SVG), async () => { throw new Error('image SVG illisible : son contenu ne se dessine pas (XML invalide ?)'); });
+  assert.doesNotMatch(replies[0].error, /WebP/);
+});
+
 test('an input over the size limit is refused from its length, before it is decoded', async () => {
   assert.equal(IMAGE_CONVERT_MAX_BYTES, MAX_IMAGE_BYTES, 'the limit core/perception.mts puts on an image');
   let calls = 0;

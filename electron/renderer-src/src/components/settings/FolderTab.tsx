@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getModelStatus, listGguf, projectModelGet, projectModelSet, type GgufEntry } from '../../ipc/bridge';
+import { getChatChoice, getModelStatus, listGguf, projectModelGet, projectModelSet, setChatChoice, type ChatChoice, type GgufEntry } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
@@ -68,6 +68,8 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
       </div>
 
       <ProjectModelGroup folder={folder} />
+
+      <ProjectCloudGroup folder={folder} />
 
       <div className="flex items-center gap-3">
         <button
@@ -160,6 +162,66 @@ function ProjectModelGroup({ folder }: { folder: string }) {
       )}
       {status && <span data-testid="oa-project-model-status" className="mt-1 block text-xs text-green-500">{status}</span>}
       {error && <span data-testid="oa-project-model-error" className="mt-1 block text-xs text-red-400">{error}</span>}
+    </div>
+  );
+}
+
+const CLOUD_NAMES: Record<string, string> = { anthropic: 'Claude', google: 'Google AI Studio', openrouter: 'OpenRouter' };
+const DEFAULT_CLOUD_ORDER = ['anthropic', 'google', 'openrouter'];
+
+// « Modèles en ligne » for this project: on, the providers answer in the order below and the next one takes over when one
+// has no free quota left; the project's local model comes last. Off, the local model answers alone. Saved at once.
+function ProjectCloudGroup({ folder }: { folder: string }) {
+  const [choice, setChoice] = useState<ChatChoice | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getChatChoice(folder).then(value => { if (alive) setChoice(value); }).catch(reason => { if (alive) setError(cleanIpcError(reason)); });
+    return () => { alive = false; };
+  }, [folder]);
+  const apply = (next: ChatChoice) => {
+    setError(null);
+    setChatChoice(folder, next).then(setChoice).catch(reason => setError(cleanIpcError(reason)));
+  };
+  if (!choice) return error ? <span className="text-xs text-red-400">{error}</span> : null;
+  const on = choice.provider === 'cloud';
+  const order = choice.provider === 'cloud' ? choice.order : DEFAULT_CLOUD_ORDER;
+  const move = (index: number, by: number) => {
+    const next = [...order];
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    apply({ provider: 'cloud', order: next } as ChatChoice);
+  };
+  return (
+    <div>
+      <Group>
+        <Row
+          label="Utiliser les modèles en ligne"
+          hint={choice.provider === 'anthropic' ? 'Ce projet répond avec un modèle Claude précis (barre sous la zone de saisie) : l’activer le remplace par l’ordre ci-dessous.' : 'Active : l’ordre ci-dessous, puis le modèle local en dernier recours. Désactivé : le modèle local répond seul.'}
+          last={!on}
+        >
+          <input
+            data-testid="oa-project-cloud-toggle"
+            type="checkbox"
+            checked={on}
+            onChange={event => apply(event.target.checked ? ({ provider: 'cloud', order } as ChatChoice) : { provider: 'local' })}
+          />
+        </Row>
+        {on && (
+          <Row label="Ordre de repli" hint="Un fournisseur sans clé enregistrée est ignoré. Quand son quota gratuit est épuisé, le suivant prend la suite." last>
+            <ol data-testid="oa-project-cloud-order" className="flex flex-col gap-1">
+              {order.map((id, index) => (
+                <li key={id} className="flex items-center gap-2 text-xs text-gray-300">
+                  <span className="w-36">{index + 1}. {CLOUD_NAMES[id] ?? id}</span>
+                  <button type="button" aria-label="Monter" disabled={index === 0} onClick={() => move(index, -1)} className="rounded border border-gray-700 px-1.5 disabled:opacity-30">↑</button>
+                  <button type="button" aria-label="Descendre" disabled={index === order.length - 1} onClick={() => move(index, 1)} className="rounded border border-gray-700 px-1.5 disabled:opacity-30">↓</button>
+                </li>
+              ))}
+              <li className="text-xs text-gray-500">puis : modèle local</li>
+            </ol>
+          </Row>
+        )}
+      </Group>
+      {error && <span className="mt-1 block text-xs text-red-400">{error}</span>}
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addGguf, cancelEstimate, estimateModel, getModelStatus, listGguf, onEstimateEvent, pickGguf, removeGguf, saveGlobalSettings, type EstimateEvent, type GgufEntry, type ModelStatus } from '../../ipc/bridge';
+import { openSettings } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { Modal } from '../settings/Modal';
 import { memoryLabel, placementLabel } from './placement';
-import { CatalogueSection } from './CatalogueSection';
 
 function formatSize(bytes: number): string {
   const gb = bytes / (1024 * 1024 * 1024);
@@ -14,7 +14,8 @@ function formatSize(bytes: number): string {
 // réveiller si le modèle est sélectionné" — no URL, no API key, no external tool: the app's own engine loads
 // the file. These .gguf files are the only models the app runs.
 // `activeId` is the default model (active_local_model); `version` changes when the catalogue has added a model.
-export function LocalModelsSection({ activeId, onActivate, version }: { activeId: string; onActivate(id: string): void; version: number }) {
+// `manage`: also offers the import and the removal (Réglages › Modèles); the chat's selector only picks an installed model.
+export function LocalModelsSection({ activeId, onActivate, version, manage = false, onManage }: { activeId: string; onActivate(id: string): void; version: number; manage?: boolean; onManage?(): void }) {
   const [entries, setEntries] = useState<GgufEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -86,21 +87,24 @@ export function LocalModelsSection({ activeId, onActivate, version }: { activeId
                 <span className="truncate font-mono text-xs text-gray-200">{entry.name}</span>
                 <span className="ml-auto text-xs text-gray-600">{formatSize(entry.size_bytes)}</span>
               </button>
-              <button
-                type="button"
-                data-testid="oa-local-model-remove"
-                title="Retirer de la bibliothèque"
-                aria-label="Retirer de la bibliothèque"
-                onClick={() => void remove(entry.id)}
-                className="text-xs text-gray-600 hover:text-red-400"
-              >
-                ✕
-              </button>
+              {manage && (
+                <button
+                  type="button"
+                  data-testid="oa-local-model-remove"
+                  title="Retirer de la bibliothèque"
+                  aria-label="Retirer de la bibliothèque"
+                  onClick={() => void remove(entry.id)}
+                  className="text-xs text-gray-600 hover:text-red-400"
+                >
+                  ✕
+                </button>
+              )}
             </div>
           ))
         )}
       </div>
       {activeId && <div className="mt-1.5 text-xs text-gray-600">Chargé en mémoire au premier message envoyé.</div>}
+      {manage ? (
       <button
         type="button"
         id="oa-local-model-import-btn"
@@ -110,6 +114,16 @@ export function LocalModelsSection({ activeId, onActivate, version }: { activeId
       >
         📁 Importer un fichier .gguf
       </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="oa-model-manage-link"
+          onClick={() => { onManage?.(); openSettings('models'); }}
+          className="mt-2 rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300 hover:border-purple-500"
+        >
+          📚 Télécharger ou gérer les modèles (Réglages › Modèles)
+        </button>
+      )}
       {error && <div data-testid="oa-local-model-error" className="mt-2 text-xs text-red-400">{error}</div>}
     </div>
   );
@@ -205,17 +219,12 @@ export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void;
   const [status, setStatus] = useState<ModelStatus | null>(null);
   // The default model (active_local_model), which the library marks: the same as `status` unless the project has its own.
   const [defaultStatus, setDefaultStatus] = useState<ModelStatus | null>(null);
-  const [libraryVersion, setLibraryVersion] = useState(0);
   const refresh = useCallback(() => {
     getModelStatus(activeFolder).then(setStatus).catch(() => {});
     getModelStatus(null).then(setDefaultStatus).catch(() => {});
   }, [activeFolder]);
   useEffect(() => { refresh(); }, [refresh]);
   const estimate = useActiveEstimate(status, refresh);
-  const installed = useCallback(() => {
-    setLibraryVersion(version => version + 1);
-    refresh();
-  }, [refresh]);
 
   const state = status === null ? null : status.missing ? 'missing' : status.name ? 'active' : 'none';
   const defaultId = defaultStatus && !defaultStatus.missing ? defaultStatus.id : '';
@@ -279,7 +288,7 @@ export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void;
           className="mb-4 rounded-lg px-3 py-2 text-xs text-yellow-600"
           style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
         >
-          ⚠ Aucun modèle sélectionné — importe un fichier .gguf.
+          ⚠ Aucun modèle sélectionné — télécharges-en ou importes-en un dans Réglages › Modèles.
         </div>
       )}
 
@@ -294,9 +303,7 @@ export function ModelDialog({ onClose, activeFolder = null }: { onClose(): void;
         </div>
       )}
 
-      <CatalogueSection onInstalled={installed} projectHasModel={status?.project === true} />
-
-      <LocalModelsSection activeId={defaultId} onActivate={refresh} version={libraryVersion} />
+      <LocalModelsSection activeId={defaultId} onActivate={refresh} version={0} onManage={onClose} />
 
       <div className="mt-4 flex items-center gap-2">
         <button id="oa-model-close-btn" onClick={onClose} className="rounded-lg bg-gray-800 px-4 py-2 text-xs text-gray-300 hover:bg-gray-700">

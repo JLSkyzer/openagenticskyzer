@@ -62,7 +62,7 @@ export function ModelsTab({ activeFolder }: { activeFolder: string | null }) {
         {message && <div className="mt-1 text-xs text-gray-500">{message}</div>}
       </div>
       <CatalogueSection onInstalled={installed} projectHasModel={false} />
-      <LocalModelsSection activeId={defaultId} onActivate={refresh} version={version} />
+      <LocalModelsSection activeId={defaultId} onActivate={refresh} version={version} manage />
       {activeFolder && <div className="text-xs text-gray-600">Le modèle propre à ce dossier se règle dans l’onglet du dossier.</div>}
     </div>
   );

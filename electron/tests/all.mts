@@ -164,6 +164,7 @@ import './openai-compatible-provider.test.mts';
 import './provider-chain.test.mts';
 import './cloud-keys.test.mts';
 import './audio-extract.test.mts';
+import './audio-chunks.test.mts';
 import './perception-downloads.test.mts';
 import './perception-store.test.mts';
 import './perception-server.test.mts';

@@ -1,9 +1,9 @@
 import { cpus } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
-/** ONNX threads for the indexing: most of the processor, two cores left to the app and the system. */
+/** ONNX threads for the indexing: half of the processor (a live, a game, the app itself keep the rest). */
 export function indexThreads(cores = cpus().length): number {
-  return Math.max(2, cores - 2);
+  return Math.max(2, Math.floor(cores / 2));
 }
 
 export interface IndexJob { folder: string; home: string; ignoredPatterns: string; modelsDir: string; threads?: number }

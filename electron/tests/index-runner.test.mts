@@ -14,9 +14,10 @@ async function project() {
   return { root, folder, home: join(root, 'home') };
 }
 
-test('indexThreads keeps two cores free, and at least two threads', () => {
-  assert.equal(indexThreads(16), 14);
+test('indexThreads uses half of the cores, and at least two threads', () => {
+  assert.equal(indexThreads(16), 8);
   assert.equal(indexThreads(4), 2);
+  assert.equal(indexThreads(12), 6);
   assert.equal(indexThreads(2), 2);
 });
 

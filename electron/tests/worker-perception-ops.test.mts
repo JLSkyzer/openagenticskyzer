@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { DOWNLOAD_SUSPENDED } from '../core/catalogue-service.mts';
-import { PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionMemory, type RuntimeAsset } from '../core/perception-catalogue.mts';
+import { FFMPEG_FOLDER, FFMPEG_RUNTIME, PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionMemory, type RuntimeAsset } from '../core/perception-catalogue.mts';
 import { RUNTIME_BUSY, RUNTIME_URL_REFUSED } from '../core/perception-runtime.mts';
 import { NOT_READY_TEXT } from '../core/perception-store.mts';
 import { startFakePackServer } from './support/fake-pack-server.mts';
@@ -402,4 +402,43 @@ test('the perception seam is refused at start unless its URL is loopback and its
   // The real fake script is accepted: the worker answers.
   const accepted = startWorker(t, home, { testPerception: { serverScript: FAKE_SERVER_SCRIPT } });
   assert.equal((await callWorker(accepted, 'perception-status', {})).runtime.state, 'absent');
+});
+
+test('FFmpeg installs, reports and uninstalls through the media-runtime ops, apart from the llama.cpp program', { timeout: 60_000 }, async t => {
+  const { root, home } = await roots(t);
+  const entries = [
+    { name: `${FFMPEG_FOLDER}/bin/ffmpeg.exe`, data: randomBytes(90_000) },
+    { name: `${FFMPEG_FOLDER}/bin/ffprobe.exe`, data: randomBytes(30_000) },
+  ];
+  const zip = buildZip(entries);
+  const dir = join(root, 'media-release');
+  await mkdir(dir);
+  const fileName = 'ffmpeg-test-win64-lgpl-shared.zip';
+  await writeFile(join(dir, fileName), zip);
+  const mediaAsset: RuntimeAsset = {
+    build: 'm-test', commit: '0'.repeat(10), url: FFMPEG_RUNTIME.url, fileName, size: zip.length,
+    sha256: createHash('sha256').update(zip).digest('hex'), files: entries.length,
+    extractedBytes: entries.reduce((sum, entry) => sum + entry.data.length, 0),
+  };
+  const server = await startFakePackServer(dir, { bytesPerTick: 16_384 });
+  t.after(() => server.close());
+  const worker = startWorker(t, home, { testPerception: { mediaBaseUrl: server.url, mediaAsset } });
+  const seen = (() => {
+    const list: any[] = [];
+    worker.on('message', (m: any) => { if (m?.type === 'event' && m.event === 'media-runtime') list.push(m); });
+    return list;
+  })();
+  const before = await callWorker(worker, 'perception-status', {});
+  assert.equal(before.media.state, 'absent');
+  const { installId } = await callWorker(worker, 'media-runtime-install');
+  await until('media install ends', () => seen.some(e => e.state === 'done' || e.state === 'error'));
+  assert.equal(seen.at(-1).state, 'done', JSON.stringify(seen.at(-1)));
+  assert.equal(seen.at(-1).installId, installId);
+  const status = await callWorker(worker, 'perception-status', {});
+  assert.equal(status.media.state, 'installed');
+  assert.equal(status.runtime.state, 'absent', 'the llama.cpp program is not touched');
+  assert.ok(existsSync(join(home, 'perception', 'media', 'current', FFMPEG_FOLDER, 'bin', 'ffmpeg.exe')));
+  const removed = await callWorker(worker, 'media-runtime-uninstall');
+  assert.equal(removed.state, 'absent');
+  assert.equal(existsSync(join(home, 'perception', 'media', 'current')), false);
 });

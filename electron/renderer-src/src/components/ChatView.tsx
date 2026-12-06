@@ -9,6 +9,7 @@ import { AssistantBubble, ReplyTiming, UserBubble } from './MessageBubble';
 import { ToolMessage } from './ToolMessage';
 import { EmptyState } from './EmptyState';
 import { PermissionBanner } from './PermissionBanner';
+import { QuestionCard } from './QuestionCard';
 import { BranchSelector } from './BranchSelector';
 import { ProjectTrustBanner } from './ProjectTrustBanner';
 import { UpdateBanner } from './UpdateBanner';
@@ -55,6 +56,7 @@ export function ChatView() {
   // Always brought back into view: the message just sent, a permission request, an error (the banner is the last
   // thing in the list: a failed compaction or a refused send must not land below the fold), another conversation.
   useEffect(() => { if (state.runId) follow('send'); }, [state.runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (state.pendingQuestion) follow('permission'); }, [state.pendingQuestion?.requestId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state.pendingPermission) follow('permission'); }, [state.pendingPermission?.requestId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state.error) follow('error'); }, [state.error]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => follow('conversation'), [activeFolder, state.currentBranchId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -81,7 +83,7 @@ export function ChatView() {
   const pendingTools = Object.entries(state.liveToolStarts);
   // The status line replaces the typing dots for the whole turn. During a permission prompt the banner speaks, as the
   // dots let it, except once Stop is clicked: « Arrêt en cours… » shows at once whatever is pending (ruling S9).
-  const showTurnStatus = state.agentRunning && (!state.pendingPermission || state.stopping);
+  const showTurnStatus = state.agentRunning && ((!state.pendingPermission && !state.pendingQuestion) || state.stopping);
   // An error on an otherwise empty view must still be shown, not hidden behind the welcome screen.
   const hasContent = state.messages.length > 0 || state.agentRunning || state.error !== null;
 
@@ -176,6 +178,7 @@ export function ChatView() {
           )}
           {showTurnStatus && <TurnStatus />}
           <PermissionBanner />
+          <QuestionCard />
           {state.perceptionNotice && (
             <div role="status" data-testid="oa-perception-unseen" className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded border border-yellow-900 bg-yellow-950/30 px-3 py-2 text-xs text-yellow-600">
               <span data-testid="oa-perception-unseen-text">{state.perceptionNotice.text}</span>

@@ -321,6 +321,7 @@ export type AgentEvent = { seq?: number } & (
       tool: string;
       category?: string;
     }
+  | ({ type: 'event'; event: 'agent'; runId: string; kind: 'question-request'; folder?: string } & QuestionRequest)
   | {
       type: 'event';
       event: 'agent';
@@ -371,6 +372,7 @@ export type FolderRun =
       phase: { phase: TurnPhaseName; progress?: number; tool?: string; attempt?: LoadAttempt; index?: number; count?: number } | null;
       stopping: boolean;
       pendingPermission: { requestId: string; tool: string; category?: string; arguments: Record<string, unknown> } | null;
+      pendingQuestion?: QuestionRequest | null;
     }
   | { kind: 'compact'; runId: string; branchId: string; messages: ChatMessage[] };
 
@@ -420,3 +422,10 @@ declare global {
     openagent: OpenAgentBridge;
   }
 }
+
+/** The questions of ask_questions (worker.mjs question-request): each with its options, answered in the chat. */
+export interface QuestionRequest {
+  requestId: string;
+  questions: Array<{ question: string; header?: string; multiple?: boolean; options: Array<{ label: string; description?: string }> }>;
+}
+export interface QuestionAnswer { selected: string[]; other?: string }

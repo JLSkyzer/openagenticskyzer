@@ -24,6 +24,11 @@ export interface PendingPermission {
   arguments: Record<string, unknown>;
 }
 
+export interface PendingQuestion {
+  requestId: string;
+  questions: Array<{ question: string; header?: string; multiple?: boolean; options: Array<{ label: string; description?: string }> }>;
+}
+
 export interface ChatState {
   messages: RenderedMessage[];
   liveToolStarts: Record<string, ToolMeta>;
@@ -34,6 +39,8 @@ export interface ChatState {
   runId: string | null;
   error: string | null;
   pendingPermission: PendingPermission | null;
+  // The questions the agent put to the user (ask_questions), waiting for the answers.
+  pendingQuestion: PendingQuestion | null;
   // The folder's saved branches (main first) and the one whose messages are on screen. Empty /
   // 'main' until a folder is opened; the selector only shows once a fork exists.
   branches: BranchInfo[];
@@ -93,7 +100,7 @@ export const initialChatState: ChatState = {
   agentRunning: false,
   runId: null,
   error: null,
-  pendingPermission: null,
+  pendingPermission: null, pendingQuestion: null,
   branches: [],
   currentBranchId: 'main',
   notice: null,
@@ -134,6 +141,7 @@ export type ChatAction =
   | { type: 'send-failed'; error: string }
   | { type: 'agent-event'; event: AgentEvent }
   | { type: 'permission-decided' }
+  | { type: 'question-answered' }
   | { type: 'clear-error' }
   | { type: 'reasoning-toggled'; index: number; open: boolean };
 
@@ -185,6 +193,7 @@ function attached(state: ChatState, run: FolderRun): ChatState {
     streamingReasoning: run.streamingReasoning,
     liveToolStarts,
     pendingPermission: run.pendingPermission,
+    pendingQuestion: run.pendingQuestion ?? null,
     phase: run.phase ?? { phase: 'preparing' },
     turnStartedAt: run.startedAt,
     stopping: run.stopping,
@@ -239,7 +248,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         streamingText: '',
         streamingReasoning: '',
         liveToolStarts: {},
-        pendingPermission: null,
+        pendingPermission: null, pendingQuestion: null,
         error: null,
         notice: null,
         perceptionNotice: null,
@@ -324,8 +333,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'artifact-closed':
       return { ...state, artifact: null };
 
+    case 'question-answered':
+      return { ...state, pendingQuestion: null };
     case 'permission-decided':
-      return { ...state, pendingPermission: null };
+      return { ...state, pendingPermission: null, pendingQuestion: null };
 
     case 'agent-event': {
       const event = action.event;
@@ -401,6 +412,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             streamingReasoning: message.role === 'assistant' ? '' : state.streamingReasoning,
           };
         }
+        case 'question-request':
+          return { ...state, pendingQuestion: { requestId: event.requestId, questions: event.questions } };
         case 'permission-request':
           return {
             ...state,
@@ -418,7 +431,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           const reply = lastAssistantIndex(state.messages);
           const found = reply < 0 ? null : extractArtifact(state.messages[reply].content);
           return {
-            ...state, agentRunning: false, runId: null, streamingText: '', liveToolStarts: {}, pendingPermission: null,
+            ...state, agentRunning: false, runId: null, streamingText: '', liveToolStarts: {}, pendingPermission: null, pendingQuestion: null,
             ...turnEnded, messages: withRunTiming(state.messages, event.timing, state.runStartIndex),
             completedTurns: state.completedTurns + 1,
             artifact: found ?? state.artifact,
@@ -430,7 +443,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           // (agent.mts re-throws the abort before building one), so without this a
           // "pending" tool card or a stale permission banner would stay stuck forever.
           return {
-            ...state, agentRunning: false, runId: null, streamingText: '', liveToolStarts: {}, pendingPermission: null,
+            ...state, agentRunning: false, runId: null, streamingText: '', liveToolStarts: {}, pendingPermission: null, pendingQuestion: null,
             ...turnEnded, messages: withRunTiming(state.messages, event.timing, state.runStartIndex),
           };
         case 'error':
@@ -442,7 +455,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             runId: null,
             streamingText: '',
             liveToolStarts: {},
-            pendingPermission: null,
+            pendingPermission: null, pendingQuestion: null,
             error: event.message,
           };
         default:

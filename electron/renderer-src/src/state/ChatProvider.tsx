@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 import {
   compactConversation,
   decidePermission,
+  answerQuestions,
   folderRuns,
   forkBranch,
   getGlobalSettings,
@@ -74,6 +75,8 @@ interface ChatContextValue {
   send(text: string, attachments?: Attachment[]): Promise<void>;
   stopRun(): Promise<void>;
   decide(allow: boolean, always: boolean): Promise<void>;
+  // Answers the agent's questions (null: skipped).
+  answer(answers: Array<{ selected: string[]; other?: string }> | null): Promise<void>;
   // Branch off the current view right after the user message at `index` (chat.py::_fork_from).
   forkFrom(index: number): Promise<void>;
   switchBranch(id: string): Promise<void>;
@@ -449,9 +452,18 @@ export function ChatProvider({ activeFolder, initialMessages, onBranchChange: on
     [state.runId, state.pendingPermission],
   );
 
+  const answer = useCallback(
+    async (answers: Array<{ selected: string[]; other?: string }> | null) => {
+      if (!state.runId || !state.pendingQuestion) return;
+      await answerQuestions(state.runId, state.pendingQuestion.requestId, answers);
+      dispatch({ type: 'question-answered' });
+    },
+    [state.runId, state.pendingQuestion],
+  );
+
   return (
     <ChatContext.Provider
-      value={{ state, activeFolder, context: { usage, settings: contextSettings }, indexStatus, compact, send, stopRun, decide, forkFrom, switchBranch, editMessage, draft, unsentVersion, takeUnsent, regenerate, closeArtifact, dismissNotice, chooseReasoning }}
+      value={{ state, activeFolder, context: { usage, settings: contextSettings }, indexStatus, compact, send, stopRun, decide, answer, forkFrom, switchBranch, editMessage, draft, unsentVersion, takeUnsent, regenerate, closeArtifact, dismissNotice, chooseReasoning }}
     >
       {children}
     </ChatContext.Provider>

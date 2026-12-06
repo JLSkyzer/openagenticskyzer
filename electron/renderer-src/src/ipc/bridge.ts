@@ -75,6 +75,10 @@ export function decidePermission(
   return request('permission-decision', { runId, requestId, allow, always });
 }
 
+export function answerQuestions(runId: string, requestId: string, answers: Array<{ selected: string[]; other?: string }> | null): Promise<{ ok: boolean }> {
+  return request('question-answer', { runId, requestId, answers });
+}
+
 // The turns and compactions still running in `folder` (worker.mjs::folderRuns): what the chat re-attaches to when the
 // folder is opened again.
 export function folderRuns(folder: string): Promise<FolderRun[]> {

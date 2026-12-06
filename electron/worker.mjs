@@ -24,6 +24,7 @@ import { basePrompt } from './core/system-prompt.mts';
 import { appendCompactionSummary } from './core/memory-tools.mts';
 import { builtInTools } from './core/builtin-tools.mts';
 import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
+import { askQuestionsTool } from './core/ask-questions-tool.mts';
 import { buildInstructions, ensureInstructionFile } from './core/context.mts';
 import { compactMessages, planCompaction, SUMMARY_PREFIX } from './core/compact.mts';
 import { PromptLibrary } from './core/prompts.mts';
@@ -373,6 +374,8 @@ const active = new Map();
 // requestId -> { resolve(allow), folder, tool } — filled by the confirm() callback passed to
 // runAgent, drained by the 'permission-decision' op below.
 const pendingPermissions = new Map();
+// requestId -> { resolve(answers | null), folder, runId, request } — the questions the agent put to the user (ask_questions).
+const pendingQuestions = new Map();
 // "Toujours" (any tool: write, shell, network, extension) is remembered for this worker's lifetime
 // only — folder + tool, until the app closes — and never written to a settings file (decision of
 // 2026-10-03: it used to save files_ask/search_ask:false for the whole project, i.e. every git and
@@ -396,7 +399,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -1242,6 +1245,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       liveTools: [...liveTools].map(([id, tool]) => ({ id, ...tool })),
       phase: postedPhase, stopping,
       pendingPermission: waiting ? waiting.request : null,
+      pendingQuestion: [...pendingQuestions.values()].find(pending => pending.runId === runId)?.request ?? null,
     };
   };
   // The project is in use: the retention (core/cleanup.mts) must not take it for abandoned (C2). Never awaited by
@@ -1344,6 +1348,16 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
         attachedImages: () => conversationImages(collected), context: () => contextExcerpt(collected, text),
       })];
     }
+    // The agent can put questions to the user (choices and « Autre »); the page answers through op question-answer. The
+    // run's tools are listed here, after the extensions: a plugin or an MCP tool of that name does not shadow it.
+    tools = [...tools.filter(tool => tool.name !== 'ask_questions'), askQuestionsTool((questions, signal) => new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      const requestId = randomUUID();
+      const request = { requestId, questions };
+      pendingQuestions.set(requestId, { resolve, folder, runId, request });
+      signal.addEventListener('abort', () => { pendingQuestions.delete(requestId); reject(signal.reason); }, { once: true });
+      post({ kind: 'question-request', folder, ...request });
+    }))];
     const toolCategory = new Map(tools.map(tool => [tool.name, tool.category]));
     const agentSettings = agentSettingsOf(effective);
     // The prompt names exactly the tools offered this turn, adds the mode's instruction and, under
@@ -2219,6 +2233,14 @@ async function handle(message) {
         pendingPermissions.delete(payload.requestId);
         if (payload.always && payload.allow) sessionAllowed.add(allowKey(pending.folder, pending.tool));
         pending.resolve(payload.allow);
+      }
+      result = { ok: true };
+    }
+    if (op === 'question-answer') {
+      const pending = pendingQuestions.get(payload.requestId);
+      if (pending) {
+        pendingQuestions.delete(payload.requestId);
+        pending.resolve(Array.isArray(payload.answers) ? payload.answers : null);
       }
       result = { ok: true };
     }

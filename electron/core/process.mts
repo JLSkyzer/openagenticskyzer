@@ -8,6 +8,8 @@ export interface RunOptions {
   /** Per stream; anything beyond is drained and dropped so the child never blocks on a full pipe. */
   maxBytes?: number;
   shell?: boolean;
+  /** Written to the child's standard input, then closed. Absent: no input at all (stdin ignored), as before. */
+  input?: string;
 }
 export interface RunResult {
   stdout: string;
@@ -40,12 +42,17 @@ export function killTree(child: ChildProcess): Promise<void> {
  * (ENOENT) and an abort reject. The whole process tree is killed on timeout and on abort.
  */
 export function runProcess(command: string, args: string[], options: RunOptions): Promise<RunResult> {
-  const { cwd, env, timeout, signal, maxBytes = 1024 * 1024, shell = false } = options;
+  const { cwd, env, timeout, signal, maxBytes = 1024 * 1024, shell = false, input } = options;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(signal.reason); return; }
     const child = spawn(command, args, {
-      cwd, env, shell, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'],
+      cwd, env, shell, windowsHide: true, detached: process.platform !== 'win32', stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
+    if (input !== undefined) {
+      // A child that does not read its input closes the pipe: that is an EPIPE here, never a failure of the run.
+      child.stdin!.on('error', () => {});
+      child.stdin!.end(input);
+    }
     const chunks: Record<'stdout' | 'stderr', Buffer[]> = { stdout: [], stderr: [] };
     const sizes = { stdout: 0, stderr: 0 };
     let truncated = false;

@@ -106,6 +106,7 @@ import './worker-git-tools.test.mts';
 import './worker-index-status.test.mts';
 import './worker-knowledge.test.mts';
 import './knowledge-ops.test.mts';
+import './todo-commits.test.mts';
 import './plugin-loader.test.mts';
 import './worker-plugin.test.mts';
 import './settings-relaxations.test.mts';

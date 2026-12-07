@@ -1,7 +1,7 @@
 # P-005 — Architecture, dette et suivi documentaire
 
 - **Date** : 2026-12-04
-- **Statut** : brouillon
+- **Statut** : fait en partie (2026-12-07) — idée 29 faite (lot A) ; idée 20 : test `todo-commits.test.mts`, limité aux bilans datés du 2026-12-07 ; idée 21 : un seul domaine extrait (`core/knowledge-ops.mts`, 3 opérations), les 78 autres opérations restent dans `worker.mjs`
 - **Question posée** : quels points d'architecture, de dette et de suivi doivent être revus dans l'appli Electron ?
 - **Périmètre** : `electron/` et `tasks/`.
 

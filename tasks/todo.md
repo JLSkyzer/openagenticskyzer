@@ -3935,3 +3935,10 @@ Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-0
 - Idée 7 : ligne [placement] VRAM après chargement (variation de la carte entière, autres programmes compris). Journal seulement, aucune correction de marge.
 - Idée 8 : déjà faite (hashed exposé, variante sans SHA-256 non installable ni choisie) ; test ajouté.
 - Idée 28 : déjà faite (tout est marqué estimé dans l interface).
+
+
+## Bilan — lot E de P-005, architecture et suivi (2026-12-07)
+- Idée 29 : faite avec le lot A (e5cf1bf).
+- Idée 21 : un seul domaine extrait, comme décidé (2f34e60) : les 3 opérations de la base de connaissances sont dans core/knowledge-ops.mts. Noms d'opérations inchangés ; le refus d'un déplacement pendant un ajout est conservé (knowledge.busy). 40 tests voisins verts. Les 78 autres opérations restent dans worker.mjs (2724 lignes).
+- Idée 20 : 	ests/todo-commits.test.mts exige qu'un « Bilan » daté du 2026-12-07 ou après cite au moins un commit existant dans git. Les anciens bilans ne sont pas contrôlés.
+**Non vérifié** : suite complète non relancée ; pas d'essai dans la vraie app.

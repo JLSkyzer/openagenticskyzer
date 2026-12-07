@@ -3921,3 +3921,9 @@ Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-0
 **Fait depuis** : lecteur vidéo dans la bulle, send_file sans limite de taille, sauvegarde de la conversation pendant le tour, P-010 (lots 1 à 5, idée 35 laissée de côté), find_skill. **P-011 sauté pour l'instant.** Build « au cas où » sauté.
 **Abandonné (décision utilisateur)** : les quatre tests de fenêtre, l'app fonctionne déjà. **Reste** : tests utilisateur (Installer FFmpeg, undo_edit, use_skill/find_skill, sauvegarde pendant tour).
 
+
+### Documents de préparation, P-001 et P-004 (2026-12-07)
+**Lot A (P-001/P-002) FAIT** : idée 2 (modèle libéré même si context.dispose échoue, test qui échoue sur l'ancien code), idées 42/41/33 faites avec P-010, idée 29 sans objet (plus de fournisseur ollama/lmstudio/llamacpp).
+**Lot B (P-004)** : idée 16 faite (garde de processus, logs/process-errors.jsonl) ; idée 25, 39, 38, 40 déjà faites ; idée 3 faite (relance du worker avec backoff 1/5/15/60/60 s, 5 tentatives par session) ; idée 17 faite en ciblé (lectures de réglages et choix du modèle de projet journalisés par [repli], pas les 62) ; idées 9 et 10 sautées sur décision utilisateur.
+**Non vérifié** : aucune des relances en vrai crash d'app ; suite complète non relancée.
+

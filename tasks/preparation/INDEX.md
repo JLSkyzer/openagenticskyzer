@@ -14,7 +14,7 @@ Une ligne par note. Statut : « brouillon » (pas encore relue par l'utilisateur
 | P-008 | Source externe : Strata | 2026-12-04 | fait (idées reprises dans P-002, P-006) | Ce qu'on retient de Strata (MIT), faits vérifiés et non vérifiés |
 | P-009 | Source externe : hermes-agent | 2026-12-04 | fait (idée 25 faite, 11 documentée ; 9 et 10 sautées) | Ce qu'on retient de hermes-agent (MIT), faits vérifiés et non vérifiés |
 | P-010 | Ce que `~/.claude` a et que `~/.openagent` devrait avoir | 2026-12-04 | fait | Systèmes et fonctionnalités de `.claude` à reprendre pour les données de l'appli ; idées 30 à 44 : 13 retenues, 2 écartées |
-| P-011 | Compatibilité des plugins Claude et synchronisation avec `~/.claude` | 2026-12-04 | brouillon | Ce qui est portable (skills, MCP), règle de conflit sûre, contexte partagé ; idées 45 à 56 : 10 retenues, 2 écartées |
+| P-011 | Compatibilité des plugins Claude et synchronisation avec `~/.claude` | 2026-12-04 | fait (plugins repris par P-014) | Ce qui est portable (skills, MCP), règle de conflit sûre, contexte partagé ; idées 45 à 56 : 10 retenues, 2 écartées |
 | P-012 | Moteurs d'inférence : choix utilisateur, faisabilité et règle `.gguf` | 2026-12-05 | abandonné | Quels moteurs sont compatibles, quels gains sont vérifiés, quelle page de choix ; idées 57 à 60 : 3 retenues, 1 écartée |
 | P-014 | Compatibilité des plugins Claude | 2026-12-07 | fait (lots 1 à 6 ; lot 7 écarté) | Analyse des 7 plugins de `~/.claude/plugins`, 13 idées (56 à 68), 7 lots : skills, MCP, crochets, commandes, agents |
 | P-013 | Passage complet en mode bilingue (fr/en) | 2026-12-06 | brouillon | Interface, menus, erreurs, rapports, textes du modèle, installeur ; module `t()` maison, garde-fous de parité et cliquet, 8 lots |

@@ -1,7 +1,7 @@
 # P-011 — Compatibilité avec le système de plugins de Claude, et synchronisation avec `~/.claude`
 
 - **Date** : 2026-12-04
-- **Statut** : brouillon
+- **Statut** : fait (skills, notes, conversations, MCP et crochets importés ; plugins repris par P-014)
 - **Question posée** : peut-on rendre le système de plugins de Claude compatible avec openagent ; synchroniser `~/.claude` vers openagent à chaque lancement ; et partager les conversations entre Claude Desktop et openagent dans les deux sens ? Sinon, quoi de possible à la place ?
 - **Périmètre** : lecture seule de `~/.claude`, de `%APPDATA%\Claude` et de la documentation publique. Aucun fichier modifié.
 

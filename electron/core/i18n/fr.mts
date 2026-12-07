@@ -86,4 +86,8 @@ export const fr: Record<string, string> = {
   'sent.sizeMb': '{n} Mo',
   'tool.badge': 'OUTIL',
   'tool.unnamed': 'outil',
+  'perception.summaryOk': 'Rapport de perception · indicatif · {model} · {duration}',
+  'perception.summaryFailed': 'Perception échouée · {model}',
+  'perception.unseen': 'Images non vues : {reason}.',
+  'perception.open': 'Ouvrir Perception',
 };

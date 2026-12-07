@@ -84,4 +84,8 @@ export const en: Record<string, string> = {
   'sent.sizeMb': '{n} MB',
   'tool.badge': 'TOOL',
   'tool.unnamed': 'tool',
+  'perception.summaryOk': 'Perception report · indicative · {model} · {duration}',
+  'perception.summaryFailed': 'Perception failed · {model}',
+  'perception.unseen': 'Images not seen: {reason}.',
+  'perception.open': 'Open Perception',
 };

@@ -5,14 +5,15 @@ import type { ChatMessage } from '../ipc/bridge';
 // Explicit extensions: the unit tests load this file with Node itself (type stripping).
 import { readReport, reportSourceName, type PerceptionReport } from '../../../core/perception-report.mts';
 import { formatDuration } from './turn-status.ts';
+import { t } from '../../../core/i18n/index.mts';
 
 export type { PerceptionReport };
 
 /** A report's folded line. */
 export function reportSummary(report: PerceptionReport): string {
   return report.status === 'ok'
-    ? `Rapport de perception · indicatif · ${report.model.name} · ${formatDuration(report.durationMs)}`
-    : `Perception échouée · ${report.model.name}`;
+    ? t('perception.summaryOk', { model: report.model.name, duration: formatDuration(report.durationMs) })
+    : t('perception.summaryFailed', { model: report.model.name });
 }
 
 /** The image a report is about: an attachment's name, or a project file's path (`look_at_image`). */
@@ -47,5 +48,5 @@ export interface PerceptionNotice {
 
 /** The notice of a message whose images went to the chat model unseen; `reason`: the worker's sentence (NOT_READY_TEXT). */
 export function unseenNotice(reason: string): PerceptionNotice {
-  return { text: `Images non vues : ${reason}.`, action: { label: 'Ouvrir Perception', tab: 'perception' } };
+  return { text: t('perception.unseen', { reason }), action: { label: t('perception.open'), tab: 'perception' } };
 }

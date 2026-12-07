@@ -1,7 +1,7 @@
 # P-010 — Ce que `~/.claude` a et que `~/.openagent` devrait avoir
 
 - **Date** : 2026-12-04
-- **Statut** : brouillon
+- **Statut** : fait (2026-12-07) — idées 32, 33, 34, 36, 37, 38, 39, 40, 41, 42, 43, 44 implémentées ; idée 35 (crochets) laissée de côté
 - **Question posée** : en comparant le dossier `~/.claude` (Claude Code) au dossier `~/.openagent` (données de l'appli), quels systèmes et fonctionnalités de `.claude` devraient exister côté `.openagent` ?
 - **Hypothèse de lecture** : « chez .openagent » est lu comme « chez l'appli », c'est-à-dire la façon dont l'appli stocke et entretient ses données. Lecture seule ; aucun fichier modifié.
 - **Note de sécurité** : `~/.openagent/config.json` contient un jeton Hugging Face en clair. Sa valeur n'est pas reproduite ici.

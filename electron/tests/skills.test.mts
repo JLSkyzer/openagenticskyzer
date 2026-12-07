@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildInstructions } from '../core/context.mts';
-import { listSkills, loadSkill, parseSkill, skillsBlock } from '../core/skills.mts';
+import { listSkills, loadSkill, parseSkill, searchSkills, skillsBlock } from '../core/skills.mts';
 import { skillTools } from '../core/skills-tools.mts';
 
 async function setup() {
@@ -48,7 +48,7 @@ test('use_skill returns the body, journals the run without content, and refuses 
   const { root, home, folder, metadata } = await setup();
   try {
     await skill(metadata, 'release', 'publier', 'ETAPE-SECRETE-1');
-    const [tool] = skillTools(folder, home);
+    const tool = skillTools(folder, home).find(item => item.name === 'use_skill')!;
     assert.equal(tool.name, 'use_skill');
     assert.equal(tool.category, 'read');
     const ok = await tool.execute({ name: 'release' }, new AbortController().signal);
@@ -58,6 +58,33 @@ test('use_skill returns the body, journals the run without content, and refuses 
     const journal = (await readFile(join(home, 'logs', 'skill-runs.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     assert.deepEqual(journal.map(line => [line.name, line.ok]), [['release', true], ['absent', false], ['../../etc', false]]);
     assert.doesNotMatch(JSON.stringify(journal), /ETAPE-SECRETE/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('searchSkills ranks by name and description, ignores accents and case, and drops skills with no hit', () => {
+  const list = [
+    { name: 'release-notes', description: 'Rédiger les notes de version', scope: 'global' as const, file: '' },
+    { name: 'deploy', description: 'Publier une release en production', scope: 'projet' as const, file: '' },
+    { name: 'tests', description: 'Lancer la suite de tests', scope: 'global' as const, file: '' },
+  ];
+  assert.deepEqual(searchSkills(list, 'REDIGER les notes').map(item => item.name), ['release-notes']);
+  assert.equal(searchSkills(list, 'publier release')[0].name, 'deploy');
+  assert.deepEqual(searchSkills(list, 'cuisine italienne'), []);
+  assert.deepEqual(searchSkills(list, ''), []);
+  assert.equal(searchSkills(list, 'release', 1).length, 1);
+});
+
+test('find_skill answers from the real skills folders, even beyond the prompt cap, and is read-only', async () => {
+  const { root, home, folder, metadata } = await setup();
+  try {
+    for (let i = 0; i < 35; i++) await skill(home, `filler-${String(i).padStart(2, '0')}`, `procédure banale ${i}`, 'x');
+    await skill(metadata, 'zz-migration', 'Migrer la base de données', 'CORPS-MIGRATION');
+    const tool = skillTools(folder, home).find(item => item.name === 'find_skill')!;
+    assert.equal(tool.category, 'read');
+    const found = String(await tool.execute({ query: 'migrer la base' }, new AbortController().signal));
+    assert.match(found, /zz-migration \(projet\)/);
+    assert.doesNotMatch(found, /CORPS-MIGRATION/);
+    assert.match(String(await tool.execute({ query: 'astronomie' }, new AbortController().signal)), /Aucune compétence ne correspond/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

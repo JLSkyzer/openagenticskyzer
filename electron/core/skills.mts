@@ -57,12 +57,35 @@ export async function listSkills(home: string, metadata: string): Promise<Skill[
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const words = (text: string) => [...new Set(fold(text).split(/[^a-z0-9]+/).filter(word => word.length >= 2))];
+
+/** Ranks every skill (the prompt lists at most SKILLS_LISTED_MAX) against a free-text request: accents and case ignored,
+ *  a name hit weighs more than a description hit, a prefix counts less than a whole word. Skills with no hit are left out. */
+export function searchSkills(skills: readonly Skill[], query: string, limit = 5): Skill[] {
+  const terms = words(query);
+  if (!terms.length) return [];
+  const scored = skills.map(skill => {
+    const nameWords = words(skill.name);
+    const descWords = words(skill.description);
+    let score = 0;
+    for (const term of terms) {
+      if (nameWords.includes(term)) score += 3;
+      else if (nameWords.some(word => word.startsWith(term) || term.startsWith(word))) score += 2;
+      if (descWords.includes(term)) score += 2;
+      else if (term.length >= 4 && descWords.some(word => word.startsWith(term) || term.startsWith(word))) score += 1;
+    }
+    return { skill, score };
+  });
+  return scored.filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name)).slice(0, limit).map(item => item.skill);
+}
+
 /** The prompt block: a short catalogue, never the bodies. Empty when there is no skill. */
 export function skillsBlock(skills: readonly Skill[]): string {
   if (!skills.length) return '';
   const lines = skills.slice(0, SKILLS_LISTED_MAX).map(skill => `- ${skill.name} : ${skill.description}`);
   const more = skills.length > SKILLS_LISTED_MAX ? `\n(+ ${skills.length - SKILLS_LISTED_MAX} autres non listées)` : '';
-  return `[COMPÉTENCES DISPONIBLES]\nProcédures prêtes à l’emploi. Quand l’une correspond à la demande, charge-la avec l’outil use_skill (paramètre name) puis suis-la.\n${lines.join('\n')}${more}\n[FIN COMPÉTENCES]`;
+  return `[COMPÉTENCES DISPONIBLES]\nProcédures prêtes à l’emploi. Avant une tâche, vérifie si l’une correspond : sinon cherche avec find_skill (paramètre query), puis charge-la avec use_skill (paramètre name) et suis-la.\n${lines.join('\n')}${more}\n[FIN COMPÉTENCES]`;
 }
 
 export type SkillLoad = { ok: true; skill: Skill; body: string } | { ok: false; reason: string };

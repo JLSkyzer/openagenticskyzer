@@ -3,11 +3,27 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { AgentTool } from './agent.mts';
-import { loadSkill, recordSkillRun } from './skills.mts';
+import { listSkills, loadSkill, recordSkillRun, searchSkills } from './skills.mts';
 import { defineTool } from './tool-kit.mts';
 
 export function skillTools(folder: string, dataHome: string): AgentTool[] {
   return [
+    defineTool({
+      name: 'find_skill',
+      description: 'Chercher une compétence adaptée à la demande.',
+      category: 'read',
+      properties: { query: { type: 'string', maxLength: 300 } },
+      required: ['query'],
+      execute: async args => {
+        if (!isAbsolute(folder)) throw new Error('Dossier projet absolu requis');
+        const metadata = join(await realpath(folder), '.openagent');
+        const all = await listSkills(dataHome, metadata);
+        if (!all.length) return 'Aucune compétence installée.';
+        const found = searchSkills(all, String(args.query));
+        if (!found.length) return `Aucune compétence ne correspond. Disponibles : ${all.map(skill => skill.name).join(', ')}.`;
+        return `${found.map(skill => `- ${skill.name} (${skill.scope}) : ${skill.description}`).join('\n')}\nCharge la bonne avec use_skill.`;
+      },
+    }),
     defineTool({
       name: 'use_skill',
       description: 'Charger une compétence listée.',

@@ -2,23 +2,17 @@
 import type { SyncAction, SyncItem as SyncItemView, SyncReport as SyncReportView } from '../../../../core/skills-sync.mts';
 export type { SyncAction, SyncItemView, SyncReportView };
 
-const LABELS: Record<SyncAction, string> = {
-  'copier': 'à copier',
-  'mettre-a-jour': 'à mettre à jour',
-  'inchange': 'à jour',
-  'garder-la-copie': 'ta copie est gardée',
-  'conflit': 'conflit',
-};
+import { t } from '../../../../core/i18n/index.mts';
 
-export const syncActionLabel = (action: SyncAction): string => LABELS[action];
+export const syncActionLabel = (action: SyncAction): string => t(`sync.action.${action}`);
 
 /** One line for the result: what was (or would be) done. */
 export function syncSummary(report: SyncReportView | null): string {
   if (!report) return '';
   if (report.error) return report.error;
-  if (!report.items.length) return 'Aucune compétence trouvée dans le dossier de Claude.';
-  const verb = report.dryRun ? 'seraient copiée(s)' : 'copiée(s)';
-  const conflicts = report.conflicts ? `, ${report.conflicts} conflit(s) laissé(s) tel(s) quel(s)` : '';
+  if (!report.items.length) return t('sync.none');
+  const verb = report.dryRun ? t('sync.verbDry') : t('sync.verbDone');
+  const conflicts = report.conflicts ? t('sync.conflicts', { count: report.conflicts }) : '';
   return `${report.copied} ${verb}${conflicts}.`;
 }
 

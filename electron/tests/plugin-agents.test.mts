@@ -43,10 +43,30 @@ test('tool names of a front matter are translated; none means every read tool', 
   assert.equal(agentToolNames(''), null);
 });
 
-test('a sub-agent gets read tools only: never write, shell, extension or run_agent', () => {
+test('a sub-agent gets the tools it names, else every read tool; never run_agent', () => {
   const parent = [tool('read_file', 'read'), tool('grep_file', 'read'), tool('run_agent', 'read'), tool('run_command', 'shell'), tool('edit_file', 'write'), tool('mcp_x', 'extension')];
   assert.deepEqual(subAgentTools(parent, []).map(t => t.name), ['read_file', 'grep_file']);
-  assert.deepEqual(subAgentTools(parent, ['read_file', 'run_command', 'edit_file']).map(t => t.name), ['read_file']);
+  assert.deepEqual(subAgentTools(parent, ['read_file', 'run_command', 'edit_file', 'run_agent']).map(t => t.name), ['read_file', 'run_command', 'edit_file']);
+});
+
+test('a sub-agent write goes through the turn permission prompt: refused when the user refuses, run when accepted', async () => {
+  for (const answer of [false, true]) {
+    const asked: string[] = [];
+    let ran = 0;
+    const model = scripted([
+      { content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'edit_file', arguments: '{}' } }] },
+      { content: 'fini' },
+    ]);
+    const parentTools = [tool('edit_file', 'write', () => { ran++; return 'ok'; })];
+    const [run] = agentTools([{ id: 'general', plugin: '', name: 'general', description: '', file: '', tools: ['edit_file'] }], () => ({
+      provider: model.provider, settings: { mode: 'auto', permission_mode: 'demander' }, parentTools, confirm: async request => { asked.push(request.tool); return answer; },
+    }));
+    const args = { agent: 'general', task: 'modifie' };
+    run.validate(args);
+    assert.equal(await run.execute(args, new AbortController().signal), 'fini');
+    assert.deepEqual(asked, ['edit_file']);
+    assert.equal(ran, answer ? 1 : 0);
+  }
 });
 
 test('only enabled plugins offer agents', async () => {
@@ -69,7 +89,7 @@ test('run_agent runs a separate turn with the agent prompt, reads, and returns o
       { content: 'Tout va bien.' },
     ]);
     const parentTools = [tool('read_file', 'read', () => 'contenu du fichier'), tool('run_command', 'shell')];
-    const [run] = agentTools(agents, () => ({ provider: model.provider, settings, parentTools }));
+    const [run] = agentTools(agents, () => ({ provider: model.provider, settings, parentTools, confirm: async () => false }));
     assert.equal(run.category, 'read');
     const args = { agent: 'rev:reviewer', task: 'relis a.txt' };
     run.validate(args);

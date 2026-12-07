@@ -1,11 +1,12 @@
 // P-014 idea 63: the sub-agents of the Claude plugins the user enabled (`<plugin>/agents/*.md`) and the `run_agent` tool.
 // An agent is a markdown file: a front matter (`name`, `description`, `tools`) and a body that is its system prompt. `run_agent`
 // runs ONE separate turn (a second runAgent) with that prompt and the task, and returns its final answer to the main agent.
-// Safety: a sub-agent only ever gets READ tools (never write, shell, network or extension ones, whatever its `tools` line asks),
-// never `run_agent` itself (no recursion), it cannot answer a permission prompt, and it stops after SUB_AGENT_MAX_STEPS calls.
+// Safety: a sub-agent gets the tools its `tools` line names (every read tool when it names none), never `run_agent` itself (no
+// recursion). Its calls use the main turn's own permission prompt and hooks, so a write is asked, allowed or refused exactly as for
+// the main agent (in « Auto » mode it is allowed, as for the main agent). It stops after SUB_AGENT_MAX_STEPS calls.
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentSettings, AgentTool } from './agent.mts';
+import type { AgentOptions, AgentSettings, AgentTool } from './agent.mts';
 import { runAgent } from './agent.mts';
 import type { ChatMessage, ModelProvider } from './model-types.mts';
 import { CLAUDE_TO_OPENAGENT, translateToolNames } from './claude-tool-names.mts';
@@ -65,13 +66,16 @@ export async function enabledAgents(claudeHome: string, enabled: readonly string
   return out.slice(0, AGENTS_MAX);
 }
 
-/** The read tools a sub-agent may use: its `tools` line (every read tool when it names none), minus `run_agent`. Never a non-read tool. */
+/** The tools a sub-agent may use: those its `tools` line names (any category: its calls go through the turn's own permission
+ * prompt and hooks), or every read tool when it names none. Never `run_agent` itself (no recursion). */
 export function subAgentTools(parentTools: readonly AgentTool[], wanted: readonly string[]): AgentTool[] {
-  return parentTools.filter(tool => tool.category === 'read' && tool.name !== 'run_agent' && (wanted.length === 0 || wanted.includes(tool.name)));
+  return parentTools.filter(tool => tool.name !== 'run_agent' && (wanted.length === 0 ? tool.category === 'read' : wanted.includes(tool.name)));
 }
 
 export interface SubAgentContext {
   provider: ModelProvider; contextWindow?: number; settings: AgentSettings; parentTools: readonly AgentTool[];
+  // The turn's own permission prompt and hooks: a sub-agent's call is asked, refused or allowed exactly like the main agent's.
+  confirm: AgentOptions['confirm']; beforeTool?: AgentOptions['beforeTool']; afterTool?: AgentOptions['afterTool'];
 }
 
 /** The last assistant text of a finished sub-turn. */
@@ -89,7 +93,7 @@ export function agentTools(agents: readonly PluginAgent[], context: () => SubAge
   const list = agents.slice(0, 40).map(agent => `${agent.id}${agent.description ? ` : ${agent.description}` : ''}`).join(' | ').slice(0, 3000);
   return [defineTool({
     name: 'run_agent',
-    description: `Confier une tâche à un sous-agent en lecture seule (il lit, cherche, puis répond). Agents : ${list}`,
+    description: `Confier une tâche à un sous-agent (il lit, cherche, puis répond ; il n’écrit que si l’agent déclare ces outils, avec les mêmes validations). Agents : ${list}`,
     category: 'read',
     properties: { agent: { type: 'string', maxLength: 120 }, task: { type: 'string', maxLength: 8000 } },
     required: ['agent', 'task'],
@@ -107,9 +111,9 @@ export function agentTools(agents: readonly PluginAgent[], context: () => SubAge
       const tools = subAgentTools(live.parentTools, agent.tools);
       const messages = await runAgent({
         provider: live.provider, messages: [{ role: 'user', content: String(args.task) }],
-        instructions: `${body}\n\nTu es un sous-agent en lecture seule : tu ne peux pas modifier de fichier ni lancer de commande. Réponds à la tâche, brièvement.`,
-        tools, settings: { ...live.settings, mode: 'ask', permission_mode: 'strict' }, maxSteps: SUB_AGENT_MAX_STEPS, signal,
-        contextWindow: live.contextWindow, confirm: async () => false,
+        instructions: `${body}\n\nTu es un sous-agent : tu n’as que les outils fournis, et chaque modification passe par la validation de l’utilisateur. Réponds à la tâche, brièvement.`,
+        tools, settings: live.settings, maxSteps: SUB_AGENT_MAX_STEPS, signal,
+        contextWindow: live.contextWindow, confirm: live.confirm, beforeTool: live.beforeTool, afterTool: live.afterTool,
       });
       return finalAnswer(messages);
     },

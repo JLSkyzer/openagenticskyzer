@@ -1842,7 +1842,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
         if (started.context.length) pluginContext = `\n\n## Contexte ajouté par les plugins\n${started.context.join('\n\n')}`;
       }
     }
-    subAgentContext = { provider: chatProvider, contextWindow: contextTokens, settings: agentSettings, parentTools: tools };
+    subAgentContext = { provider: chatProvider, contextWindow: contextTokens, settings: agentSettings, parentTools: tools, confirm, beforeTool, afterTool };
     const result = await runAgent({
       provider: chatProvider, messages: collected, instructions: instructions + pluginContext, tools, contextWindow: contextTokens,
       settings: agentSettings, maxSteps: Number.isInteger(effective.max_steps) ? effective.max_steps : undefined,

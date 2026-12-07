@@ -1,5 +1,19 @@
 // P-014: how the Claude plugins are shown. Pure, so it is tested without a window.
-import type { ClaudePluginView } from '../../ipc/bridge';
+import type { ClaudePluginView, PluginMcpView } from '../../ipc/bridge';
+
+/** What is asked before a plugin's MCP server is added: the command or URL, the secrets to retype, the OAuth warning. */
+export function pluginMcpConfirmation(server: PluginMcpView): string {
+  const secrets = server.secretKeys.length ? ` Les valeurs secrètes (${server.secretKeys.join(', ')}) ne sont pas copiées : à ressaisir dans openagent.` : '';
+  const oauth = server.mayNeedOAuth ? ' Ce serveur demande une connexion (OAuth) : openagent ne sait pas la faire, il risque de répondre « non autorisé ».' : '';
+  return `Ajouter le serveur « ${server.label} » (${server.summary}) à openagent ? Il pourra lancer cette commande ou joindre cette adresse.${secrets}${oauth}`;
+}
+
+/** The note under a server: why it may not work, or why it cannot be added at all. */
+export function pluginMcpNote(server: PluginMcpView): string {
+  if (server.needsPluginVariables) return 'utilise des variables de plugin (${CLAUDE_PLUGIN_ROOT}…) : non géré, ne peut pas être ajouté';
+  if (server.mayNeedOAuth) return 'demande une connexion OAuth : non gérée par openagent';
+  return '';
+}
 
 /** What the user is told about a plugin's licence before copying anything from it (P-014 idea 68). */
 export function licenseLabel(plugin: Pick<ClaudePluginView, 'license'>): string {

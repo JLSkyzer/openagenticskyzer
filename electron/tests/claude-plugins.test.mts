@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isInside, licenseOf, listClaudePlugins, listPluginSkills, namespacedSkill, syncPluginSkills } from '../core/claude-plugins.mts';
+import { isInside, licenseOf, listClaudePlugins, listPluginSkills, namespacedSkill, pluginMcpPlan, syncPluginSkills } from '../core/claude-plugins.mts';
 
 const skill = (name: string) => `---\nname: ${name}\ndescription: Skill ${name}\n---\nCorps ${name}\n`;
 
@@ -93,6 +93,31 @@ test('licence : déclarée, reconnue dans LICENSE, ou absente', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('MCP de plugin : seulement les plugins activés, variables et OAuth signalés, aucune valeur secrète', async () => {
+  const { root, claude, plugins, put, register } = await setup();
+  try {
+    const a = join(plugins, 'cache', 'm', 'alpha', '1');
+    const b = join(plugins, 'cache', 'm', 'beta', '1');
+    await put(join(a, '.mcp.json'), JSON.stringify({ mcpServers: {
+      web: { type: 'http', url: 'https://exemple.test', note: 'Uses OAuth', headers: { Authorization: 'Bearer SECRET123' } },
+      local: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/srv.js'], env: { TOKEN: 'SECRET456' } },
+      simple: { command: 'npx', args: ['-y', 'paquet'] },
+    } }));
+    await put(join(b, '.mcp.json'), JSON.stringify({ autre: { command: 'node', args: ['x.js'] } }));
+    await register({ 'alpha@m': a, 'beta@m': b }, null);
+    assert.deepEqual(await pluginMcpPlan(claude, []), []);
+    const plan = await pluginMcpPlan(claude, ['alpha@m']);
+    assert.deepEqual(plan.map(s => s.name).sort(), ['local', 'simple', 'web']);
+    assert.equal(plan.find(s => s.name === 'web')!.mayNeedOAuth, true);
+    assert.equal(plan.find(s => s.name === 'local')!.needsPluginVariables, true);
+    assert.equal(plan.find(s => s.name === 'simple')!.needsPluginVariables, false);
+    assert.deepEqual(plan.find(s => s.name === 'web')!.secretKeys, ['Authorization']);
+    assert.equal(JSON.stringify(plan).includes('SECRET'), false, 'aucune valeur secrète ne sort du plan');
+    const both = await pluginMcpPlan(claude, ['alpha@m', 'beta@m']);
+    assert.equal(both.find(s => s.name === 'autre')!.plugin, 'beta@m', 'le format sans mcpServers est lu aussi');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('synchronisation : seuls les plugins activés sont copiés, un plugin bloqué jamais, le dossier de Claude intact', async () => {
   const { root, claude, home, plugins, put, register } = await setup();
   try {
@@ -115,3 +140,4 @@ test('synchronisation : seuls les plugins activés sont copiés, un plugin bloqu
     assert.equal(await readFile(join(plugins, 'installed_plugins.json'), 'utf8'), before, 'le dossier de Claude n’est pas modifié');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+

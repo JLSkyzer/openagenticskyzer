@@ -6,6 +6,7 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { SKILL_MAX_BYTES, SKILL_NAME } from './skills.mts';
 import { syncSkillSources, type SkillSource, type SyncReport } from './skills-sync.mts';
+import { mcpCandidates, type McpCandidate } from './claude-import-plan.mts';
 
 export const PLUGIN_SKILLS_MAX = 600;
 const MANIFEST_MAX_BYTES = 256 * 1024;
@@ -102,6 +103,42 @@ export async function syncPluginSkills(home: string, claudeHome: string, enabled
     sources.push(...(await listPluginSkills(plugin)).map(skill => ({ name: skill.name, file: skill.file })));
   }
   return { ...(await syncSkillSources(home, 'plugins de Claude', sources, opts)), skipped };
+}
+
+// ── P-014 lot 2 (idea 58): the MCP servers a plugin declares ──────────────────────
+export interface PluginMcpCandidate extends McpCandidate {
+  plugin: string; label: string;
+  /** `${CLAUDE_PLUGIN_ROOT}` or another plugin variable is in the command: openagent does not resolve it, so the server is listed but cannot be added. */
+  needsPluginVariables: boolean;
+  /** The plugin says the server needs a sign-in (OAuth): openagent has no such flow, the server will answer 401. */
+  mayNeedOAuth: boolean;
+}
+
+/** The `.mcp.json` of a plugin: either `{ mcpServers: {…} }` or the servers directly. Read-only, size-capped. */
+export async function pluginMcpServers(plugin: ClaudePlugin): Promise<PluginMcpCandidate[]> {
+  const raw = await readJson(join(plugin.installPath, '.mcp.json'));
+  if (!raw || typeof raw !== 'object') return [];
+  const servers = raw.mcpServers && typeof raw.mcpServers === 'object' ? raw.mcpServers : raw;
+  return mcpCandidates(servers).map(candidate => {
+    const original = (servers as Record<string, any>)[candidate.name] ?? {};
+    const text = JSON.stringify(original);
+    // `name` stays the server's own name (the key the renderer sends back, with the plugin id); `label` is what is displayed.
+    return {
+      ...candidate, label: `${plugin.name} › ${candidate.name}`, plugin: plugin.id,
+      needsPluginVariables: /\$\{(CLAUDE_PLUGIN_[A-Z_]+|user_config\.[\w.]+)\}/.test(text),
+      mayNeedOAuth: /oauth/i.test(String(original.note ?? '')) || original.oauth !== undefined || original.type === 'oauth',
+    };
+  });
+}
+
+/** Every MCP candidate of the plugins the user enabled (a blocked plugin is left out). Names only: secrets are never read out. */
+export async function pluginMcpPlan(claudeHome: string, enabled: readonly string[]): Promise<PluginMcpCandidate[]> {
+  const out: PluginMcpCandidate[] = [];
+  for (const plugin of await listClaudePlugins(claudeHome)) {
+    if (!enabled.includes(plugin.id) || plugin.blocked) continue;
+    out.push(...await pluginMcpServers(plugin));
+  }
+  return out;
 }
 
 /** The name a plugin's skill takes in openagent: `plugin--skill` (a colon is refused by the skill-name rule and by Windows). */

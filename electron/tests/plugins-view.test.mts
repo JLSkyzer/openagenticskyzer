@@ -1,6 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { canEnable, licenseLabel, pluginsSummary, togglePlugin } from '../renderer-src/src/components/settings/plugins-view.ts';
+import { canEnable, licenseLabel, pluginMcpConfirmation, pluginMcpNote, pluginsSummary, togglePlugin } from '../renderer-src/src/components/settings/plugins-view.ts';
+
+const server = (extra: object = {}) => ({ name: 'web', label: 'alpha › web', plugin: 'alpha@m', kind: 'remote' as const, summary: 'http https://exemple.test', secretKeys: [], needsPluginVariables: false, mayNeedOAuth: false, ...extra });
+
+test('MCP de plugin : la confirmation montre l’adresse, les secrets à ressaisir et l’avertissement OAuth', () => {
+  const text = pluginMcpConfirmation(server({ secretKeys: ['Authorization'], mayNeedOAuth: true }));
+  assert.match(text, /alpha › web/);
+  assert.match(text, /https:\/\/exemple\.test/);
+  assert.match(text, /Authorization/);
+  assert.match(text, /OAuth/);
+  assert.doesNotMatch(pluginMcpConfirmation(server()), /OAuth|secrètes/);
+});
+
+test('MCP de plugin : la note explique pourquoi un serveur ne marchera pas', () => {
+  assert.match(pluginMcpNote(server({ needsPluginVariables: true })), /ne peut pas être ajouté/);
+  assert.match(pluginMcpNote(server({ mayNeedOAuth: true })), /OAuth/);
+  assert.equal(pluginMcpNote(server()), '');
+});
 
 const plugin = (id: string, extra: object = {}) => ({ id, name: id, marketplace: 'm', version: '1', scope: 'user', projectPath: null, description: '', license: 'MIT', blocked: null, ...extra });
 

@@ -377,6 +377,18 @@ export function claudePluginsList(): Promise<ClaudePluginView[]> {
 export function claudePluginsSync(dryRun: boolean): Promise<PluginSyncReportView> {
   return request('claude-plugins-sync', { dryRun });
 }
+/** What the engine sends for a plugin's MCP server: the summary (command or URL) but never `env` or header values. */
+export interface PluginMcpView {
+  name: string; label: string; plugin: string; kind: 'stdio' | 'remote'; summary: string; secretKeys: string[];
+  needsPluginVariables: boolean; mayNeedOAuth: boolean;
+}
+export function claudePluginsMcp(): Promise<PluginMcpView[]> {
+  return request('claude-plugins-mcp', {});
+}
+/** Adds ONE server by (plugin id, name): the engine re-reads the plugin's file, the command never comes from the page. */
+export function claudePluginsMcpAdd(plugin: string, name: string): Promise<unknown> {
+  return request('claude-plugins-mcp-add', { plugin, name });
+}
 
 // P-011: the other categories of the synchronisation with Claude. Read-only on Claude's side; dryRun true writes nothing.
 export type { ImportPlan, McpCandidate };

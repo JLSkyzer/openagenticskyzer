@@ -32,7 +32,7 @@ import { readSentFile, sentFileTools } from './core/sent-files.mts';
 import { undoTools } from './core/file-history-tools.mts';
 import { skillTools } from './core/skills-tools.mts';
 import { syncSkills } from './core/skills-sync.mts';
-import { listClaudePlugins, syncPluginSkills } from './core/claude-plugins.mts';
+import { listClaudePlugins, pluginMcpPlan, syncPluginSkills } from './core/claude-plugins.mts';
 import { syncClaudeFiles } from './core/claude-files-sync.mts';
 import { claudeImportPlan } from './core/claude-import-plan.mts';
 import { backupTranscripts, listTranscripts } from './core/claude-transcripts.mts';
@@ -488,7 +488,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'claude-plugins-list', 'claude-plugins-sync', 'claude-files-sync', 'claude-transcripts-backup', 'claude-transcripts-list', 'claude-import-plan', 'claude-import-mcp', 'maintenance-status', 'performance-summary', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'claude-plugins-list', 'claude-plugins-sync', 'claude-plugins-mcp', 'claude-plugins-mcp-add', 'claude-files-sync', 'claude-transcripts-backup', 'claude-transcripts-list', 'claude-import-plan', 'claude-import-mcp', 'maintenance-status', 'performance-summary', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -2647,6 +2647,14 @@ async function handle(message) {
     if (op === 'maintenance-status') result = await readMaintenance(dataHome);
     if (op === 'hooks-status') result = await hooksStatus(dataHome, typeof payload.folder === 'string' && payload.folder ? payload.folder : null);
     if (op === 'claude-plugins-list') result = (await listClaudePlugins(claudeHome)).map(({ installPath, ...plugin }) => plugin);
+    if (op === 'claude-plugins-mcp') result = (await pluginMcpPlan(claudeHome, (await settings.global()).claude_plugins ?? [])).map(({ commandLine, url, ...safe }) => safe);
+    // One server at a time, only one a plugin that is turned on really declares, and never one that needs variables openagent does not resolve.
+    if (op === 'claude-plugins-mcp-add') {
+      const candidate = (await pluginMcpPlan(claudeHome, (await settings.global()).claude_plugins ?? [])).find(server => server.plugin === payload.plugin && server.name === payload.name);
+      if (!candidate) throw new Error('Serveur introuvable dans les plugins activés.');
+      if (candidate.needsPluginVariables) throw new Error('Ce serveur utilise des variables de plugin (${CLAUDE_PLUGIN_ROOT}…) qu’openagent ne sait pas remplacer : il ne peut pas être ajouté.');
+      result = redactSecrets(candidate.kind === 'remote' ? await mcpConfig.addRemote(candidate.url, candidate.remoteType) : await mcpConfig.add(candidate.commandLine));
+    }
     if (op === 'claude-plugins-sync') result = await syncPluginSkills(dataHome, claudeHome, (await settings.global()).claude_plugins ?? [], { dryRun: payload.dryRun !== false });
     if (op === 'skills-sync') result = await syncSkills(dataHome, claudeSkillsDir, { dryRun: payload.dryRun !== false });
     // P-011: the other categories. Each is read-only on Claude's side; `dryRun` (the default) writes nothing.

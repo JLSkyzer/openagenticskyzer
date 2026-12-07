@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Section, Toggle } from './parts';
-import { claudePluginsList, claudePluginsSync, type ClaudePluginView, type PluginSyncReportView } from '../../ipc/bridge';
+import { claudePluginsList, claudePluginsMcp, claudePluginsMcpAdd, claudePluginsSync, type ClaudePluginView, type PluginMcpView, type PluginSyncReportView } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { syncActionLabel, syncRows, syncSummary } from './sync-view';
-import { canEnable, licenseLabel, pluginsSummary, togglePlugin } from './plugins-view';
+import { canEnable, licenseLabel, pluginMcpConfirmation, pluginMcpNote, pluginsSummary, togglePlugin } from './plugins-view';
 
 const button = 'self-start rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300 disabled:cursor-not-allowed disabled:opacity-60';
 
@@ -15,12 +15,14 @@ export function PluginsSection({ draft }: { draft: SettingsDraft }) {
   const [report, setReport] = useState<PluginSyncReportView | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [servers, setServers] = useState<PluginMcpView[] | null>(null);
+  const [addedServers, setAddedServers] = useState<string[]>([]);
   const enabled = draft.get<string[]>('claude_plugins', []);
   useEffect(() => { claudePluginsList().then(setPlugins).catch(error => setFailure(cleanIpcError(error))); }, []);
-  const run = async (dryRun: boolean) => {
+  const run = async (action: boolean | (() => Promise<void>)) => {
     setBusy(true);
     setFailure(null);
-    try { setReport(await claudePluginsSync(dryRun)); }
+    try { if (typeof action === 'boolean') setReport(await claudePluginsSync(action)); else await action(); }
     catch (error) { setFailure(cleanIpcError(error)); }
     finally { setBusy(false); }
   };
@@ -61,6 +63,20 @@ export function PluginsSection({ draft }: { draft: SettingsDraft }) {
             </div>
           ))}
           {rows.length > 80 && <span className="text-gray-600">… et {rows.length - 80} autres.</span>}
+          <button data-testid="oa-plugins-mcp-list" className={button} disabled={busy} onClick={() => void run(async () => setServers(await claudePluginsMcp()))}>Voir les serveurs MCP des plugins activés</button>
+          {servers && !servers.length && <span className="text-gray-500">Aucun serveur MCP dans les plugins activés (enregistre d’abord les réglages).</span>}
+          {servers?.map(server => {
+            const key = `${server.plugin}/${server.name}`;
+            const note = pluginMcpNote(server);
+            return (
+              <div key={key} data-testid="oa-plugin-mcp" className="flex items-center justify-between gap-2 text-gray-500">
+                <span><span className="font-mono">{server.label}</span> — {server.summary}{note && <span className="text-yellow-600"> ({note})</span>}</span>
+                {addedServers.includes(key) ? <span className="text-green-500">ajouté</span>
+                  : <button className={button} disabled={busy || server.needsPluginVariables}
+                      onClick={() => { if (window.confirm(pluginMcpConfirmation(server))) void run(async () => { await claudePluginsMcpAdd(server.plugin, server.name); setAddedServers(current => [...current, key]); }); }}>Ajouter</button>}
+              </div>
+            );
+          })}
         </div>
       </Group>
     </div>

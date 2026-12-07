@@ -164,6 +164,8 @@ import './plugin-hook-run.test.mts';
 import './plugin-trust.test.mts';
 import './plugin-hook-host.test.mts';
 import './worker-claude-plugins.test.mts';
+import './plugin-commands.test.mts';
+import './slash-commands.test.mts';
 import './sync-view.test.mts';
 import './worker-skills-sync.test.mts';
 import './claude-sync.test.mts';

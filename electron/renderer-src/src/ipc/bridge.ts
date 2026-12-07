@@ -377,6 +377,15 @@ export function claudePluginsList(): Promise<ClaudePluginView[]> {
 export function claudePluginsSync(dryRun: boolean): Promise<PluginSyncReportView> {
   return request('claude-plugins-sync', { dryRun });
 }
+/** P-014 idea 62: a slash command of an enabled plugin. The file path never reaches the page. */
+export interface PluginCommandView { name: string; plugin: string; description: string; argumentHint: string }
+export function pluginCommandsList(): Promise<PluginCommandView[]> {
+  return request('plugin-commands-list', {});
+}
+/** The command's text with the arguments filled in; the engine rejects a name that is not an enabled plugin's command. */
+export function pluginCommandExpand(name: string, args: string): Promise<{ text: string }> {
+  return request('plugin-command-expand', { name, arguments: args });
+}
 /** What the engine sends for a plugin's MCP server: the summary (command or URL) but never `env` or header values. */
 export interface PluginMcpView {
   name: string; label: string; plugin: string; kind: 'stdio' | 'remote'; summary: string; secretKeys: string[];

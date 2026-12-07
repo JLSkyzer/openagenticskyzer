@@ -33,6 +33,7 @@ import { undoTools } from './core/file-history-tools.mts';
 import { skillTools } from './core/skills-tools.mts';
 import { syncSkills } from './core/skills-sync.mts';
 import { listClaudePlugins, pluginMcpPlan, syncPluginSkills } from './core/claude-plugins.mts';
+import { enabledCommands, resolveCommand } from './core/plugin-commands.mts';
 import { loadPluginHooks, pluginHookHost } from './core/plugin-hook-host.mts';
 import { trustPlugin } from './core/plugin-trust.mts';
 import { syncClaudeFiles } from './core/claude-files-sync.mts';
@@ -490,7 +491,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'claude-plugins-list', 'claude-plugins-sync', 'claude-plugins-mcp', 'claude-plugins-mcp-add', 'claude-files-sync', 'claude-transcripts-backup', 'claude-transcripts-list', 'claude-import-plan', 'claude-import-mcp', 'maintenance-status', 'performance-summary', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'claude-plugins-list','plugin-commands-list','plugin-command-expand', 'claude-plugins-sync', 'claude-plugins-mcp', 'claude-plugins-mcp-add', 'claude-files-sync', 'claude-transcripts-backup', 'claude-transcripts-list', 'claude-import-plan', 'claude-import-mcp', 'maintenance-status', 'performance-summary', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -2695,6 +2696,12 @@ async function handle(message) {
     if (op === 'transcribe-mic') result = await transcribeMic(payload);
     if (op === 'maintenance-status') result = await readMaintenance(dataHome);
     if (op === 'hooks-status') result = await hooksStatus(dataHome, typeof payload.folder === 'string' && payload.folder ? payload.folder : null);
+    if (op === 'plugin-commands-list') result = (await enabledCommands(claudeHome, (await settings.global()).claude_plugins ?? [])).map(({ file, ...command }) => command);
+    if (op === 'plugin-command-expand') {
+      const text = await resolveCommand(claudeHome, (await settings.global()).claude_plugins ?? [], String(payload.name ?? ''), String(payload.arguments ?? '').slice(0, 20000));
+      if (text === null) throw new Error('Commande inconnue ou plugin non activé.');
+      result = { text };
+    }
     if (op === 'claude-plugins-list') result = (await listClaudePlugins(claudeHome)).map(({ installPath, ...plugin }) => plugin);
     if (op === 'claude-plugins-mcp') result = (await pluginMcpPlan(claudeHome, (await settings.global()).claude_plugins ?? [])).map(({ commandLine, url, ...safe }) => safe);
     // One server at a time, only one a plugin that is turned on really declares, and never one that needs variables openagent does not resolve.

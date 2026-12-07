@@ -11,7 +11,8 @@ import { ACCEPT_ATTRIBUTE, isMediaFile, processMediaUpload, processUpload } from
 import { withUnsent } from '../state/unsent';
 import { editCancelledBy } from '../state/editing';
 import { sendBlock } from '../state/send-gate';
-import type { Attachment } from '../ipc/bridge';
+import { pluginCommandExpand, pluginCommandsList, type Attachment, type PluginCommandView } from '../ipc/bridge';
+import { matchedCommand, slashSuggestions } from '../state/slash-commands';
 
 // Uncontrolled textarea (ref, not useState) — matches input_bar.py's intent (plain text
 // box, no per-keystroke React state) and avoids re-rendering the whole bar on every key.
@@ -29,6 +30,25 @@ export function InputBar() {
   const holdQueue = useRef(false);
   const [queueTick, setQueueTick] = useState(0);
   const { notify } = useToast();
+
+  // P-014 idea 62: slash commands of the plugins the user enabled. Empty (the usual case) leaves the box as it was.
+  const [slashCommands, setSlashCommands] = useState<PluginCommandView[]>([]);
+  const [suggestions, setSuggestions] = useState<PluginCommandView[]>([]);
+  const slashRef = useRef<PluginCommandView[]>([]);
+  slashRef.current = slashCommands;
+  const refreshCommands = useCallback(() => { pluginCommandsList().then(setSlashCommands).catch(() => setSlashCommands([])); }, []);
+  useEffect(() => { refreshCommands(); }, [refreshCommands, activeFolder]);
+  const updateSuggestions = useCallback(() => {
+    setSuggestions(slashSuggestions(textRef.current?.value ?? '', slashRef.current));
+  }, []);
+  const pickSuggestion = useCallback((name: string) => {
+    const el = textRef.current;
+    if (!el) return;
+    el.value = `/${name} `;
+    setSuggestions([]);
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   // ✏️ hands a message back: like a prompt from the library it REPLACES what was typed, takes the focus and
   // puts the caret at the end. Keyed on the nonce, so editing the same message twice refills the box again. Its
@@ -151,17 +171,28 @@ export function InputBar() {
       return;
     }
     if (block !== null) return;
-    const text = el.value;
+    let text = el.value;
+    // A known plugin command is replaced by its prompt text (arguments filled in) before leaving; a refusal keeps the typed text.
+    const slash = matchedCommand(text, slashRef.current);
+    if (slash) {
+      try {
+        text = (await pluginCommandExpand(slash.command.name, slash.args)).text;
+      } catch (error) {
+        notify(`Commande /${slash.command.name} : ${error instanceof Error ? error.message : String(error)}`, 'negative');
+        return;
+      }
+    }
     const files = attachments;
     sendingRef.current = true;
     el.value = '';
+    setSuggestions([]);
     setAttachments([]); // the files leave with the message (state.attached_files.clear()); a refusal gives both back
     try {
       await send(text, files);
     } finally {
       sendingRef.current = false;
     }
-  }, [send, state.agentRunning, state.compacting, attachments, readingFiles]);
+  }, [send, state.agentRunning, state.compacting, attachments, readingFiles, notify]);
 
   useEffect(() => { if (state.agentRunning) holdQueue.current = false; }, [state.agentRunning]);
   // The turn ended by itself: the first waiting message goes out.
@@ -213,7 +244,14 @@ export function InputBar() {
       // "/" as the very first character of an empty box opens the prompt library. Unlike the NiceGUI
       // version the slash is NOT typed into the box (a stray "/" stayed behind when the picker was
       // closed). Shift is allowed: on an AZERTY keyboard "/" is Shift+":".
-      if (event.key === '/' && !event.ctrlKey && !event.altKey && !event.metaKey && event.currentTarget.value === '') {
+      // With plugin commands enabled the slash is typed instead, and the menu below the box suggests them (the ✦ button still opens the library).
+      if (event.key === 'Tab' && suggestions.length > 0) {
+        event.preventDefault();
+        pickSuggestion(suggestions[0].name);
+        return;
+      }
+      if (event.key === 'Escape' && suggestions.length > 0) { setSuggestions([]); return; }
+      if (event.key === '/' && !event.ctrlKey && !event.altKey && !event.metaKey && event.currentTarget.value === '' && slashRef.current.length === 0) {
         event.preventDefault();
         setPickerOpen(true);
         return;
@@ -225,7 +263,7 @@ export function InputBar() {
         void handleSend();
       }
     },
-    [handleSend],
+    [handleSend, suggestions, pickSuggestion],
   );
 
   return (
@@ -245,6 +283,7 @@ export function InputBar() {
           rows={2}
           placeholder="Un message…"
           onKeyDown={handleKeyDown}
+          onKeyUp={updateSuggestions}
           onPaste={handlePaste}
           className="oa-input-ta min-h-[40px] flex-1 resize-y rounded-lg px-3 py-2 text-xs outline-none"
           style={{ background: '#1a1a1a', border: '1px solid #2a2a2a', color: '#e0e0e0' }}
@@ -301,6 +340,19 @@ export function InputBar() {
           {state.agentRunning ? '■' : '➤'}
         </button>
       </div>
+      {suggestions.length > 0 && (
+        <div data-testid="oa-slash-menu" role="listbox" className="flex flex-col rounded-lg text-xs" style={{ background: '#111827', border: '1px solid #1f2937' }}>
+          {suggestions.map(command => (
+            <button key={command.name} type="button" role="option" aria-selected={false} onClick={() => pickSuggestion(command.name)}
+              className="flex items-baseline gap-2 px-3 py-1.5 text-left text-gray-200 hover:bg-gray-800">
+              <span className="text-purple-300">/{command.name}</span>
+              {command.argumentHint && <span className="text-gray-500">{command.argumentHint}</span>}
+              <span className="min-w-0 flex-1 truncate text-gray-500">{command.description}</span>
+            </button>
+          ))}
+          <span className="px-3 py-1 text-[10px] text-gray-600">Tab : compléter · Échap : fermer</span>
+        </div>
+      )}
       {queue.length > 0 && (
         <div data-testid="oa-queue" className="flex flex-col gap-1">
           {queue.map(entry => (

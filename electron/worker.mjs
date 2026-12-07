@@ -33,6 +33,8 @@ import { undoTools } from './core/file-history-tools.mts';
 import { skillTools } from './core/skills-tools.mts';
 import { syncSkills } from './core/skills-sync.mts';
 import { listClaudePlugins, pluginMcpPlan, syncPluginSkills } from './core/claude-plugins.mts';
+import { loadPluginHooks, pluginHookHost } from './core/plugin-hook-host.mts';
+import { trustPlugin } from './core/plugin-trust.mts';
 import { syncClaudeFiles } from './core/claude-files-sync.mts';
 import { claudeImportPlan } from './core/claude-import-plan.mts';
 import { backupTranscripts, listTranscripts } from './core/claude-transcripts.mts';
@@ -1741,9 +1743,38 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       }
       return hooks;
     };
+    // P-014 (idea 64): a Claude plugin's hooks, for the plugins the user turned on and accepted. The banner shows every command of a
+    // plugin that is not accepted yet; a refusal skips it for this turn. It can only restrict or add context, never grant.
+    let pluginHooks = null;
+    const loadPluginHost = async signal => {
+      const global = await settings.global().catch(() => ({}));
+      if (global.hooks_enabled === false) return null;
+      const loaded = await loadPluginHooks(dataHome, claudeHome, Array.isArray(global.claude_plugins) ? global.claude_plugins : []);
+      for (const error of loaded.errors) console.error(`[crochets de plugin] ${error}`);
+      for (const plugin of loaded.untrusted) {
+        let approved = false;
+        try { approved = await askUser({ tool: 'crochets-du-projet', arguments: { fichier: `plugin ${plugin.id}`, commandes: plugin.commands } }, signal); }
+        catch (error) { if (signal.aborted) throw error; }
+        if (!approved) continue;
+        await trustPlugin(dataHome, plugin.id, plugin.fingerprint).catch(() => {});
+      }
+      // Accepted just now: read again so the new plugins are part of the host.
+      return pluginHookHost(loaded.untrusted.length ? await loadPluginHooks(dataHome, claudeHome, loaded.plugins.map(p => p.id).concat(loaded.untrusted.map(p => p.id))) : loaded, folder, dataHome);
+    };
+    const pluginHost = async signal => (pluginHooks ??= { host: await loadPluginHost(signal) }).host;
+    const offeredNames = () => tools.map(tool => tool.name);
     const beforeTool = async (call, signal) => {
       hookList ??= await loadHooks(signal);
-      return hookList.length ? runBeforeToolHooks(hookList, { folder, ...call }, signal) : { warnings: [] };
+      const own = hookList.length ? await runBeforeToolHooks(hookList, { folder, ...call }, signal) : { warnings: [] };
+      if (own.block) return own;
+      const host = await pluginHost(signal);
+      if (!host) return own;
+      const theirs = await host.before(call, offeredNames(), signal);
+      return { ...(theirs.block ? { block: theirs.block } : {}), warnings: [...own.warnings, ...theirs.warnings] };
+    };
+    const afterTool = async (call, signal) => {
+      const host = await pluginHost(signal);
+      return host ? host.after(call, offeredNames(), signal) : { context: [], warnings: [] };
     };
     let messageReports = [];
     if (session && images.length) {
@@ -1791,15 +1822,33 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
         });
       },
     };
+    // P-014 (idea 62): what the plugins' SessionStart / UserPromptSubmit hooks answer is added to the instructions of THIS turn only
+    // (never saved in the conversation). A hook that refuses the prompt (exit 2) ends the turn with its message.
+    let pluginContext = '';
+    {
+      const host = await pluginHost(controller.signal);
+      if (host) {
+        const started = await host.start(text, controller.signal);
+        if (started.block) throw new Error(`Refusé par un crochet de plugin : ${started.block}`);
+        for (const warning of started.warnings) { log({ event: 'notice', text: warning }); post({ kind: 'notice', text: warning }); }
+        if (started.context.length) pluginContext = `\n\n## Contexte ajouté par les plugins\n${started.context.join('\n\n')}`;
+      }
+    }
     const result = await runAgent({
-      provider: chatProvider, messages: collected, instructions, tools, contextWindow: contextTokens,
+      provider: chatProvider, messages: collected, instructions: instructions + pluginContext, tools, contextWindow: contextTokens,
       settings: agentSettings, maxSteps: Number.isInteger(effective.max_steps) ? effective.max_steps : undefined,
-      signal: controller.signal, confirm, emit, beforeTool,
+      signal: controller.signal, confirm, emit, beforeTool, afterTool,
     });
     const timing = clock.timing();
     withTiming(result, collected.length, timing);
     await checkpointChain;
     await conversations.save(folder, branchId, result);
+    // P-014: SessionEnd hooks, after the conversation is saved. They cannot change the reply; a failure is only a notice.
+    await (async () => {
+      const host = await pluginHost(controller.signal);
+      if (!host) return;
+      for (const warning of (await host.end(controller.signal)).warnings) { log({ event: 'notice', text: warning }); post({ kind: 'notice', text: warning }); }
+    })().catch(() => {});
     await endPerception();
     await endLog({ event: 'end', kind: 'done', timing });
     finish('done', { summary: lastAssistantSummary(result), timing });

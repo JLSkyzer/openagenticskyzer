@@ -28,6 +28,9 @@ export interface AgentOptions {
   // P-010 idea 35: asked before a validated call runs (and before its permission prompt). It can only restrict: a `block`
   // refuses the call with that reason; `warnings` are appended to the result. It never grants anything.
   beforeTool?: (call: { tool: string; category: string; arguments: Record<string, unknown> }, signal: AbortSignal) => Promise<{ block?: string; warnings: string[] }>;
+  // P-014 (PostToolUse): asked after a tool ran, with its result. It cannot undo the call: `context` and `warnings` are appended to the
+  // result the model reads. A failure inside it never fails the turn.
+  afterTool?: (call: { tool: string; category: string; arguments: Record<string, unknown>; result: string }, signal: AbortSignal) => Promise<{ context: string[]; warnings: string[] }>;
 }
 
 /** The one rule for a tool name, from any source. Exported so the plugin loader rejects a bad name
@@ -205,6 +208,13 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         if (typeof returned === 'object' && returned !== null && typeof (returned as ToolOutput).content === 'string') {
           output = (returned as ToolOutput).content; perception = (returned as ToolOutput).saved?.perception; sent = (returned as ToolOutput).saved?.sent;
         } else output = resultText(returned);
+        if (options.afterTool) {
+          try {
+            const after = await options.afterTool({ tool: tool.name, category: tool.category, arguments: structuredClone(args), result: output }, signal);
+            const extra = [...after.context, ...after.warnings].filter(Boolean);
+            if (extra.length) warning = [warning, ...extra].filter(Boolean).join('\n');
+          } catch (error) { signal.throwIfAborted(); /* a hook that fails never fails the call it follows */ }
+        }
       } catch (e: any) {
         signal.throwIfAborted();
         output = `Erreur : ${e instanceof Error ? e.message : 'échec de l’outil'}`;

@@ -57,6 +57,7 @@ export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = 
   { name: 'logs/skill-runs.jsonl', role: 'Le journal des compétences chargées : date, nom, portée et réussite, jamais le contenu. Il garde les 500 dernières lignes.' },
   { name: 'hooks.json', role: 'Vos crochets globaux : des commandes lancées avant un outil de l’agent (une liste « hooks » ; event before_tool, tool, command, timeout). Le code de sortie 2 refuse l’appel, tout autre résultat le laisse passer. L’app ne l’écrit jamais ; chaque projet peut avoir le sien dans .openagent/hooks.json, qui ne tourne qu’après votre accord.' },
   { name: 'hooks-approved.json', role: 'Les crochets de projet que vous avez acceptés : le chemin du projet et l’empreinte du fichier. Modifier le fichier du projet annule l’accord.' },
+  { name: 'plugin-trust.json', role: 'Les plugins de Claude dont vous avez accepté les crochets : l’identifiant du plugin et l’empreinte de ses commandes. Une mise à jour du plugin qui change une commande annule l’accord.' },
   { name: 'skills-sync.json', role: 'La mémoire de la synchronisation des compétences de Claude (Réglages › Général › Synchronisation) : pour chaque compétence copiée, l’empreinte de la version synchronisée. Elle sert à repérer ce que vous avez modifié. Sans ce fichier, les compétences de même nom sont signalées en conflit et jamais écrasées.' },
   { name: 'claude-import.json', role: 'La mémoire de la copie de CLAUDE.md et des notes memory/ de Claude : pour chaque fichier copié, l’empreinte de la version synchronisée. Sans lui, un fichier déjà présent est signalé en conflit et jamais écrasé.' },
   { name: 'claude-import/', role: 'Les copies de CLAUDE.md et des notes memory/ de Claude (Réglages › Général › Synchronisation). Ce sont des notes à lire, pas des instructions : elles ne sont jamais envoyées au modèle toutes seules. Le dossier de Claude n’est jamais modifié.' },
@@ -78,7 +79,7 @@ export type DataCategory = typeof DATA_CATEGORIES[number]['id'];
 
 const CATEGORY_OF: Readonly<Record<string, DataCategory>> = {
   'config.json': 'reglages', 'backups/': 'reglages', '*.pre-electron.bak': 'reglages', 'folders.json': 'reglages',
-  'gguf-library.json': 'reglages', 'mcp.json': 'reglages', 'prompts.json': 'reglages', 'trusted-projects.json': 'reglages', 'hooks.json': 'reglages', 'hooks-approved.json': 'reglages', 'skills-sync.json': 'reglages', 'claude-import.json': 'reglages', 'claude-import/': 'donnees', 'claude-transcripts/': 'donnees',
+  'gguf-library.json': 'reglages', 'mcp.json': 'reglages', 'prompts.json': 'reglages', 'trusted-projects.json': 'reglages', 'hooks.json': 'reglages', 'hooks-approved.json': 'reglages', 'plugin-trust.json': 'reglages', 'skills-sync.json': 'reglages', 'claude-import.json': 'reglages', 'claude-import/': 'donnees', 'claude-transcripts/': 'donnees',
   'project-models.json': 'reglages', 'perception-models.json': 'reglages', 'project-perception.json': 'reglages', 'redirect.json': 'reglages',
   'memory.md': 'donnees', 'learnings.jsonl': 'donnees', 'skills/': 'donnees', 'logs/skill-runs.jsonl': 'journaux', 'logs/process-errors.jsonl': 'journaux', 'knowledge/': 'donnees', 'tools/': 'donnees', 'models/': 'donnees',
   'models/perception/': 'donnees', 'project-memory/': 'donnees', 'retention-archive/': 'donnees', '<projet>/.openagent/': 'donnees',

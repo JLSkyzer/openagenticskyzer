@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Markdown } from '../markdown/Markdown';
 import { ImageLightbox } from './ImageLightbox';
+import { AttachedMedia } from './AttachedMedia';
 import type { Attachment, TurnTiming } from '../ipc/bridge';
 import { attachmentIcon } from '../state/upload';
 import { timingLine } from '../state/turn-status';
@@ -16,7 +17,8 @@ import { ReasoningBlock } from './ReasoningBlock';
 // rather than greying it out): the ⑂ button is absent, not disabled.
 export function UserBubble({ content, attachments, reports, onFork, onEdit }: { content: string; attachments?: readonly Attachment[]; reports?: readonly PerceptionReport[]; onFork?: () => void; onEdit?: () => void }) {
   const images = attachments?.filter(attachment => attachment.content_type === 'image') ?? [];
-  const files = attachments?.filter(attachment => attachment.content_type !== 'image') ?? [];
+  const medias = attachments?.filter(attachment => attachment.content_type === 'media') ?? [];
+  const files = attachments?.filter(attachment => attachment.content_type !== 'image' && attachment.content_type !== 'media') ?? [];
   const [zoomed, setZoomed] = useState<Attachment | null>(null);
   return (
     <div className="group flex flex-col items-end gap-1 px-4 py-1">
@@ -37,6 +39,11 @@ export function UserBubble({ content, attachments, reports, onFork, onEdit }: { 
               style={{ maxWidth: 220, maxHeight: 160 }}
             />
           ))}
+        </div>
+      )}
+      {medias.length > 0 && (
+        <div className="flex flex-wrap justify-end gap-2">
+          {medias.map((media, index) => <AttachedMedia key={index} attachment={media} />)}
         </div>
       )}
       {files.length > 0 && (

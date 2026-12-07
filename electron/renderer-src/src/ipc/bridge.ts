@@ -362,6 +362,12 @@ export function putArtifact(kind: 'html' | 'static', html: string): Promise<{ ur
   return request('artifact-put', { kind, html });
 }
 
+// A sound or video attached by its path: the main process answers the `oa-media:` URL a <video>/<audio> can play
+// (with seeking). Rejects when the file moved or is not a sound/video.
+export function mediaUrl(path: string): Promise<{ url: string; mime: string }> {
+  return request('media-url', { path });
+}
+
 // The prompt library (✦): the defaults or the user's prompts.json, read again on every call so a hand
 // edit is seen without restarting.
 export function listPrompts(): Promise<PromptEntry[]> {

@@ -1,0 +1,32 @@
+import { useEffect, useState } from 'react';
+import { mediaUrl } from '../ipc/bridge';
+import type { Attachment } from '../ipc/bridge';
+
+const AUDIO = /\.(wav|mp3|flac|ogg|opus|m4a|aac|wma)$/i;
+
+// Un son ou une vidéo joint(e) par son chemin : lu directement depuis le disque (protocole oa-media:, avec avance
+// rapide), jamais copié dans la conversation. Si le fichier a été déplacé ou supprimé, le nom reste affiché avec la raison.
+export function AttachedMedia({ attachment }: { attachment: Attachment }) {
+  const [source, setSource] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setSource(null);
+    setError(null);
+    mediaUrl(attachment.content)
+      .then(data => { if (alive) setSource(data.url); })
+      .catch(() => { if (alive) setError('fichier déplacé ou supprimé'); });
+    return () => { alive = false; };
+  }, [attachment.content]);
+
+  if (error) {
+    return <span data-testid="oa-message-media-error" className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-red-400" title={attachment.content}>🎞️ {attachment.name} : {error}</span>;
+  }
+  if (!source) {
+    return <span data-testid="oa-message-media-loading" className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-500">🎞️ {attachment.name} — chargement…</span>;
+  }
+  return AUDIO.test(attachment.name)
+    ? <audio data-testid="oa-message-audio" src={source} controls preload="metadata" title={attachment.name} className="block" />
+    : <video data-testid="oa-message-video" src={source} controls preload="metadata" title={attachment.name} className="block rounded-lg bg-black" style={{ maxWidth: 360, maxHeight: 240 }} />;
+}

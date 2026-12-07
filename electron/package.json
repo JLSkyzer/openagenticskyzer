@@ -94,6 +94,7 @@
       "main.cjs",
       "preload.cjs",
       "artifact-protocol.cjs",
+      "media-protocol.cjs",
       "tray-icon.cjs",
       "updater.cjs",
       "image-convert.cjs",

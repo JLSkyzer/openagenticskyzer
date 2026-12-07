@@ -5,6 +5,7 @@ const { writeFileSync, readFileSync } = require('node:fs');
 const { mkdir } = require('node:fs/promises');
 const { Worker } = require('node:worker_threads');
 const artifactProtocol = require('./artifact-protocol.cjs');
+const mediaProtocol = require('./media-protocol.cjs');
 const { buildDiamondIconPng, trayMenuTemplate } = require('./tray-icon.cjs');
 const { createUpdater, createInstallNow, canInstallNow, NOT_READY } = require('./updater.cjs');
 const { resolveHomes } = require('./core/data-home.cjs');
@@ -17,6 +18,8 @@ const { handleImageConvert, convertWebpToPng, closeImageConversions, ConvertErro
 
 // What "artifact-put" (below) fills and the oa-artifact: protocol serves — see artifact-protocol.cjs.
 const artifacts = artifactProtocol.createArtifactStore();
+// What "media-url" fills and the oa-media: protocol serves — see media-protocol.cjs.
+const mediaFiles = mediaProtocol.createMediaStore();
 
 let mainWindow;
 let tray;
@@ -51,7 +54,7 @@ function buildCsp(isPackaged) {
   const scriptSrc = isPackaged ? "'self'" : "'self' 'unsafe-eval'";
   const connectSrc = isPackaged ? "'self'" : "'self' ws://localhost:5173 http://localhost:5173";
   // frame-src: only the artifact preview may be framed (its own document carries its own, stricter policy).
-  return `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data:; connect-src ${connectSrc}; frame-src ${artifactProtocol.SCHEME}:; object-src 'none'`;
+  return `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src data: ${mediaProtocol.SCHEME}:; connect-src ${connectSrc}; frame-src ${artifactProtocol.SCHEME}:; object-src 'none'`;
 }
 
 /**
@@ -596,6 +599,8 @@ async function handleBackendRequest(event, request) {
   // Hands the page's preview document to the protocol handler and answers the URL to frame. The store checks the
   // kind, the type and the size; nothing here reads or writes the disk.
   if (request.op === 'artifact-put') return artifacts.put(request.payload?.kind, request.payload?.html);
+  // A sound or video the user attached by path: answers the oa-media: URL that plays it (media-protocol.cjs).
+  if (request.op === 'media-url') return mediaFiles.register(request.payload?.path);
   // Updates live in the main process (electron-updater must run there); the worker never sees them.
   if (request.op === 'update-status') {
     return updater ? updater.status() : { enabled: false, packaged: app.isPackaged, currentVersion: app.getVersion(), status: 'idle', at: null };
@@ -666,9 +671,11 @@ if (launchedAsEntry()) {
   } else {
     app.on('second-instance', showMainWindow);
     artifactProtocol.registerScheme(protocol); // before ready, or the scheme is not privileged
+    mediaProtocol.registerScheme(protocol);
     ipcMain.handle('backend-request', handleBackendRequest);
     app.whenReady().then(async () => {
       artifactProtocol.installHandler(protocol, artifacts);
+      mediaProtocol.installHandler(protocol, mediaFiles);
       installCsp();
       try {
         // The data home is resolved before anything opens: a broken redirect.json stops the start here, with the file to fix.

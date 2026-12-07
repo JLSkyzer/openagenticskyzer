@@ -3,6 +3,7 @@ import { JsonStore, metadataDirectory, object } from './json-store.mts';
 import { perceptionModel } from './perception-catalogue.mts';
 import type { TurnLogLevel } from './turn-log.mts';
 import { validOrder } from './chat-choices.mts';
+import { backupConfig } from './config-backup.mts';
 
 export const globalDefaults = {
   agent_mode: 'auto', auto_compact: true, compact_threshold: 70,
@@ -182,6 +183,7 @@ export class SettingsService {
   }
   async saveGlobal(patch: Config) {
     validatePatch(patch, globalRules);
+    await backupConfig(this.home).catch(() => {}); // P-010 idea 39: a backup that fails never stops the save
     await this.store.update<Config>(join(this.home, 'config.json'), {}, saved => {
       object(saved);
       const result = { ...saved, ...patch };
@@ -192,6 +194,7 @@ export class SettingsService {
   }
   /** Drops every custom global value (secrets included) so all defaults apply again. */
   async resetGlobal() {
+    await backupConfig(this.home).catch(() => {});
     await this.store.update<Config>(join(this.home, 'config.json'), {}, () => ({}));
     return this.publicGlobal();
   }

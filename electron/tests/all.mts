@@ -140,6 +140,7 @@ import './turn-window.test.mts';
 import './worker-turn-phases.test.mts';
 import './turn-log.test.mts';
 import './data-maintenance.test.mts';
+import './config-backup.test.mts';
 import './worker-turn-log.test.mts';
 import './turn-status.test.mts';
 import './data-folders.test.mts';

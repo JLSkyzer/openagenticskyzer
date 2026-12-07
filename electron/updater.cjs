@@ -99,7 +99,7 @@ function createInstallNow({ canInstall, stop, install, restart }) {
  * The app's updater. `send(status)` pushes every status change to the renderer. Nothing restarts
  * the app except installNow(), which the user triggers; otherwise a downloaded update installs at quit.
  */
-function createUpdater({ app, send, env = process.env }) {
+function createUpdater({ app, send, env = process.env, record = null }) {
   const enabled = updatesEnabled({ isPackaged: app.isPackaged, env });
   let last = { status: 'idle', at: null };
   let autoUpdater = null;
@@ -108,6 +108,10 @@ function createUpdater({ app, send, env = process.env }) {
   const status = () => ({ enabled, packaged: Boolean(app.isPackaged), currentVersion: app.getVersion(), ...last });
   const publish = next => {
     last = { ...next, at: new Date().toISOString() };
+    // P-010 idea 38: the update journal hears the outcomes (ready, error); a failing journal never disturbs the updater.
+    if (record && (next.status === 'ready' || next.status === 'error')) {
+      try { Promise.resolve(record({ from: app.getVersion(), to: next.version ?? null, outcome: next.status, message: next.message })).catch(() => {}); } catch { /* ignored */ }
+    }
     send(status());
   };
 

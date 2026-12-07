@@ -8,6 +8,7 @@ const artifactProtocol = require('./artifact-protocol.cjs');
 const mediaProtocol = require('./media-protocol.cjs');
 const { buildDiamondIconPng, trayMenuTemplate } = require('./tray-icon.cjs');
 const { createUpdater, createInstallNow, canInstallNow, NOT_READY } = require('./updater.cjs');
+const { appendUpdateLog, noteInstalledVersion } = require('./core/update-log.cjs');
 const { resolveHomes } = require('./core/data-home.cjs');
 const { realLogDir } = require('./core/log-dir.cjs');
 const { killRecordedServers } = require('./core/perception-orphans.cjs');
@@ -709,7 +710,10 @@ if (launchedAsEntry()) {
       updater = createUpdater({
         app,
         send: status => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', status); },
+        record: entry => appendUpdateLog(startupDataHome, entry),
       });
+      // The version now running: an update recorded as « ready » that matches it went through (logged once).
+      noteInstalledVersion(startupDataHome, app.getVersion()).catch(error => console.error('[updater] journal des mises à jour :', error instanceof Error ? error.message : error));
       updater.start();
       installUpdateNow = createInstallNow({
         canInstall: () => canInstallNow(updater.status()),

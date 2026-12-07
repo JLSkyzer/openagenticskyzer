@@ -25,6 +25,8 @@ export const globalDefaults = {
   idle_unload_minutes: 0,
   // « Crochets » (Réglages › Permissions, P-010 idea 35): the user's hooks.json files run before tool calls. false cuts them all.
   hooks_enabled: true,
+  // « Langue » (P-013): auto follows the system language (core/i18n); fr | en forces it. Texts sent to the model follow it.
+  language: 'auto' as 'auto' | 'fr' | 'en',
   // « Synchronisation » (P-011 ideas 45-47): copy the skills of ~/.claude/skills into the data home at each start. Off by default.
   sync_claude_skills: false,
   // P-011 ideas 46, 48, 53, 55: the same, per category (each off by default): CLAUDE.md, the `memory/` notes, and a copy of the
@@ -78,7 +80,7 @@ const globalRules: Record<string, Rule> = {
   max_tokens: v => v === null || integer(2048, 2097152)(v), reserved_tokens: integer(1, 65536), max_steps: integer(20, 2000),
   local_context: choice(16384, 32768, 65536, 131072, 'max'),
   idle_unload_minutes: choice(0, 5, 15, 30, 60),
-  hooks_enabled: bool,
+  hooks_enabled: bool, language: choice('auto', 'fr', 'en'),
   sync_claude_skills: bool, sync_claude_md: bool, sync_claude_memory: bool, backup_claude_transcripts: bool,
   claude_plugins: v => Array.isArray(v) && v.length <= 200 && v.every(id => typeof id === 'string' && /^[\w.-]{1,100}@[\w.-]{1,100}$/.test(id)),
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),

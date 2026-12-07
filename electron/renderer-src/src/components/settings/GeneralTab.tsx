@@ -8,6 +8,8 @@ import { PluginsSection } from './PluginsSection';
 import { ClaudeImportSection } from './ClaudeImportSection';
 import { checkForUpdates, getUpdateStatus, maintenanceStatus, migrateDataDir, onUpdateStatus, openTurnLogs, performanceSummary, pickDataDir, restartApp, testHfToken, type MaintenanceStatus, type PerformanceSummary, type UpdateStatus } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
+import { chooseLanguage, useT } from '../../i18n/useT';
+import type { LanguageSetting } from '../../../../core/i18n/index.mts';
 import { TURN_LOG_OPTIONS, lastCleanupText, performanceRows } from './general-view';
 import { useToast } from '../../state/ToastProvider';
 import { migrationSummary } from '../../state/data-dir';
@@ -147,12 +149,36 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
     }
   };
   const agentMode = draft.get<string>('agent_mode', 'auto');
+  const t = useT();
+  // The language applies at once and is saved by itself (not with the dialog's Enregistrer), like the theme.
+  const savedLanguage = draft.get<string>('language', 'auto');
+  const [pickedLanguage, setPickedLanguage] = useState<LanguageSetting | null>(null);
+  const language: LanguageSetting = pickedLanguage ?? (savedLanguage === 'fr' || savedLanguage === 'en' ? savedLanguage : 'auto');
+  const changeLanguage = async (next: LanguageSetting) => {
+    const before = language;
+    setPickedLanguage(next);
+    try { await chooseLanguage(next); }
+    catch (error) { setPickedLanguage(before); notify(cleanIpcError(error), 'negative'); }
+  };
 
   return (
     <div className="flex flex-col gap-5">
       <div>
         <Section title="Général" badge="GLOBAL" />
         <Group>
+          <Row label={t('language.label')} hint={t('language.hint')}>
+            <select
+              data-setting="language"
+              value={language}
+              onChange={event => void changeLanguage(event.target.value as LanguageSetting)}
+              className="w-40 rounded px-2 py-1 text-xs text-gray-200 outline-none"
+              style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
+            >
+              {(['auto', 'fr', 'en'] as const).map(value => (
+                <option key={value} value={value}>{t(`language.${value}`)}</option>
+              ))}
+            </select>
+          </Row>
           <Row label="Mode agent par défaut" hint="Mode utilisé à l’ouverture de chaque dossier">
             <div className="flex gap-3 text-xs text-gray-300">
               {['ask', 'auto', 'plan'].map(mode => (

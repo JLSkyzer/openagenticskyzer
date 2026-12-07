@@ -6,7 +6,9 @@ import App from './App';
 import { ToastProvider } from './state/ToastProvider';
 import { ActionRegistryProvider } from './state/ActionRegistry';
 import { BackendStoppedBanner } from './components/BackendStoppedBanner';
+import { loadLanguage } from './i18n/useT';
 
+void loadLanguage();
 const container = document.getElementById('root');
 if (!container) throw new Error('Élément racine #root introuvable');
 

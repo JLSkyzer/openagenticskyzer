@@ -12,6 +12,7 @@ import { GgufLibrary } from './core/gguf-library.mts';
 import { assertGgufHeader } from './core/gguf-header.mts';
 import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath, isEngineLoaded } from './core/local-engine.mts';
 import { IdleUnloader } from './core/idle-unload.mts';
+import { resolveLanguage, setLanguage } from './core/i18n/index.mts';
 import { TurnLog, pruneTurnLogs, pruneTurnLogsBySize, mcpSecretValues } from './core/turn-log.mts';
 import { removeObsoleteSettings, readMaintenance, recordMaintenance } from './core/data-maintenance.mts';
 import { McpStatusCache } from './core/mcp-status-cache.mts';
@@ -125,6 +126,9 @@ const testSeam = typeof workerData?.testProviderModule === 'string' && workerDat
   ? await import(pathToFileURL(workerData.testProviderModule).href)
   : null;
 const settings = new SettingsService(dataHome);
+// P-013: one current language for this worker, from the `language` setting (auto: the system locale; fr if unknown).
+const applyLanguage = (config) => setLanguage(resolveLanguage(config?.language, Intl.DateTimeFormat().resolvedOptions().locale));
+await settings.global().then(applyLanguage).catch(() => {}); // unreadable settings: French, the default
 // The CUDA pack (hardware and offload, Task 10). Its manifest is the copy shipped with the app (main.cjs passes
 // where it lives; a worker started without it, in tests, uses the repository's resources/). Its parts come from the
 // app's own GitHub release. TEST SEAM: only a test passes workerData.cudaPackBaseUrl, a loopback URL; anything else
@@ -2675,6 +2679,7 @@ async function handle(message) {
       // Picking a default local model (without saying who answers) means the local model answers.
       const patch = payload.patch?.active_local_model && payload.patch.chat_provider === undefined ? { ...payload.patch, chat_provider: 'local' } : payload.patch;
       await settings.saveGlobal(patch); result = await settings.publicGlobal();
+      if (patch && Object.hasOwn(patch, 'language')) applyLanguage(result);
     }
     if (op === 'save-project-settings') {
       result = await settings.saveProject(payload.folder, payload.patch);
@@ -2691,7 +2696,7 @@ async function handle(message) {
       indexAborts.get(resolve(String(payload.folder)))?.abort(); // closing a folder stops its indexing
       result = await folders.remove(payload.folder);
     }
-    if (op === 'reset-global-settings') result = await settings.resetGlobal();
+    if (op === 'reset-global-settings') { result = await settings.resetGlobal(); applyLanguage(result); }
     if (op === 'list-prompts') result = await promptLibrary.list();
     if (op === 'read-project-memory') result = await readProjectMemory(payload.folder);
     if (op === 'export-conversation') result = await exportConversation(payload.folder, payload.branchId || 'main', payload.format);

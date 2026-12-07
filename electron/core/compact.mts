@@ -63,23 +63,53 @@ export async function compactMessages<T extends Stored>(options: {
   messages: readonly T[]; contextWindow?: number; signal?: AbortSignal;
 }): Promise<Array<T | Stored>> {
   const { head, tail } = planCompaction(options.messages);
-  const prompt = buildSummaryPrompt(buildHistoryText(head));
-  const request: ChatMessage[] = [{ role: 'user', content: prompt }];
-  let maxTokens: number | undefined;
-  if (options.contextWindow !== undefined) {
-    const room = options.contextWindow - estimateRequestTokens('', [], request);
-    if (room <= 0) throw new Error(TOO_LONG_TO_COMPACT);
-    const cap = options.provider.outputCap();
-    if (cap !== undefined) maxTokens = Math.max(1, Math.min(cap, room));
+  const historyText = buildHistoryText(head);
+  const ask = async (prompt: string): Promise<string> => {
+    const request: ChatMessage[] = [{ role: 'user', content: prompt }];
+    let maxTokens: number | undefined;
+    if (options.contextWindow !== undefined) {
+      const room = options.contextWindow - estimateRequestTokens('', [], request);
+      if (room <= 0) throw new Error(TOO_LONG_TO_COMPACT);
+      const cap = options.provider.outputCap();
+      if (cap !== undefined) maxTokens = Math.max(1, Math.min(cap, room));
+    }
+    const answer = await options.provider.complete({ messages: request, signal: options.signal, ...(maxTokens === undefined ? {} : { maxTokens }) });
+    // A summary cut by the output limit would replace the head of the conversation with half a summary.
+    if (answer.truncated) throw new Error('Le résumé a été tronqué par la limite de sortie — contexte inchangé.');
+    const summary = answer.content.trim();
+    if (!summary) throw new Error('Le modèle n’a renvoyé aucun résumé — contexte inchangé.');
+    return summary;
+  };
+  const pieces = options.contextWindow === undefined ? [historyText] : historyPieces(historyText, options.contextWindow);
+  let summary = '';
+  for (const piece of pieces) {
+    options.signal?.throwIfAborted();
+    summary = await ask(buildSummaryPrompt(summary ? `[RÉSUMÉ DE CE QUI PRÉCÈDE]: ${summary}${SEPARATOR}${piece}` : piece));
   }
-  const answer = await options.provider.complete({
-    messages: request,
-    signal: options.signal,
-    ...(maxTokens === undefined ? {} : { maxTokens }),
-  });
-  // A summary cut by the output limit would replace the head of the conversation with half a summary.
-  if (answer.truncated) throw new Error('Le résumé a été tronqué par la limite de sortie — contexte inchangé.');
-  const summary = answer.content.trim();
-  if (!summary) throw new Error('Le modèle n’a renvoyé aucun résumé — contexte inchangé.');
   return [{ role: 'assistant', content: SUMMARY_PREFIX + summary }, ...tail];
+}
+
+/**
+ * The history cut at message boundaries into pieces that each fit `contextWindow` with the summary prompt, the summary
+ * carried from the piece before (about 400 words) and room for the answer. One piece when it all fits. A conversation
+ * held by a 1M online model is summarised this way by a 32k local one, piece after piece (2026-12-07: the user had no
+ * online tokens left to compact before switching). A single message is already cut at MAX_CHARS_PER_MESSAGE.
+ */
+const SEPARATOR = String.fromCharCode(10, 10);
+const ENTRY_BOUNDARY = new RegExp(String.raw`\n\n(?=\[(?:USER|AI)\]: )`);
+export function historyPieces(historyText: string, contextWindow: number): string[] {
+  const reserve = Math.min(4096, Math.floor(contextWindow / 4)) + 1200; // the answer, the carried summary
+  const fits = (text: string) => estimateRequestTokens('', [], [{ role: 'user', content: buildSummaryPrompt(text) }]) + reserve <= contextWindow;
+  // All of it in one request as before when it fits the window at all (the answer then gets what is left).
+  if (estimateRequestTokens('', [], [{ role: 'user', content: buildSummaryPrompt(historyText) }]) < contextWindow) return [historyText];
+  const entries = historyText.split(ENTRY_BOUNDARY);
+  const pieces: string[] = [];
+  let current = '';
+  for (const entry of entries) {
+    const next = current ? current + SEPARATOR + entry : entry;
+    if (!fits(entry)) throw new Error(TOO_LONG_TO_COMPACT); // even one message leaves no room: nothing is asked
+    if (current && !fits(next)) { pieces.push(current); current = entry; } else current = next;
+  }
+  if (current) pieces.push(current);
+  return pieces;
 }

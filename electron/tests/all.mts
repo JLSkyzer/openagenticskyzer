@@ -114,6 +114,7 @@ import './plugin-loader.test.mts';
 import './worker-plugin.test.mts';
 import './settings-relaxations.test.mts';
 import './settings-folder-context.test.mts';
+import './compact-pieces.test.mts';
 import './project-trust.test.mts';
 import './worker-trust.test.mts';
 import './updater.test.mts';

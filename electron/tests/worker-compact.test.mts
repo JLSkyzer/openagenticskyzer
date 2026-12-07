@@ -261,17 +261,13 @@ test('worker::compact sends no max_tokens to a provider with no output cap, what
   assert.equal(Object.hasOwn(model.requests[0], 'max_tokens'), false);
 });
 
-test('worker::compact refuses, without calling the provider, a conversation too long for the window; the transcript is byte-identical', async t => {
-  const { worker, project, model, seed, compact } = await setup(t);
+test('worker::compact summarises a conversation too long for the window in several passes, each within the window', async t => {
+  const { worker, model, seed, compact } = await setup(t);
   await callWorker(worker, 'save-global-settings', { patch: { max_tokens: 8000 } });
   await seed(longExchanges(30));
-  const file = join(project, '.openagent', 'conversations.json');
-  const before = await readFile(file);
   const done = await (await compact('main', { ...model.testModel, contextWindow: 32_000, outputCap: 16_384 })).outcome;
-  assert.equal(done.kind, 'compact-failed');
-  assert.match(done.message, /Contexte plein : la conversation est trop longue pour être compactée avec ce modèle/);
-  assert.equal(model.requests.length, 0, 'no request reached the provider');
-  assert.deepEqual(await readFile(file), before, 'the saved transcript is byte-identical');
+  assert.equal(done.kind, 'compacted', JSON.stringify(done));
+  assert.ok(model.requests.length > 1, `${model.requests.length} passes`);
 });
 
 test('worker::send and worker::compact size with the same window, the global one, whatever a project config.json ships', async t => {

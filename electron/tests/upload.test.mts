@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACCEPT_ATTRIBUTE, attachmentIcon, processUpload } from '../renderer-src/src/state/upload.ts';
+import { ACCEPT_ATTRIBUTE, attachmentIcon, isMediaFile, MAX_MEDIA_BYTES, processMediaUpload, processUpload } from '../renderer-src/src/state/upload.ts';
 
 // Expected values come from the REAL Python `process_upload` (file_processor.py), run on the same bytes.
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -109,3 +109,13 @@ test('the file picker accepts exactly what processUpload supports', () => {
   }
   assert.equal(ACCEPT_ATTRIBUTE.split(',').includes('.exe'), false);
 });
+
+test('a sound or video is attached by its path, up to 500 Mo, never read into the page', () => {
+  for (const name of ['a.mp4', 'A.MKV', 'voix.wav', 'x.webm']) assert.ok(isMediaFile(name), name);
+  for (const name of ['a.txt', 'a.png', 'mp4']) assert.ok(!isMediaFile(name), name);
+  for (const extension of ['.mp4', '.mkv', '.mp3', '.wav']) assert.ok(ACCEPT_ATTRIBUTE.split(',').includes(extension), extension);
+  assert.deepEqual(processMediaUpload('film.mp4', 'C:\\v\\film.mp4', 400 * 1024 * 1024), { name: 'film.mp4', content_type: 'media', content: 'C:\\v\\film.mp4', size_kb: 400 * 1024 });
+  assert.throws(() => processMediaUpload('film.mp4', 'C:\\v\\film.mp4', MAX_MEDIA_BYTES + 1), /500 Mo/);
+  assert.throws(() => processMediaUpload('film.mp4', '', 1000), /emplacement/);
+});
+ 

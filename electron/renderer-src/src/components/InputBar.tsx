@@ -7,7 +7,7 @@ import { AttachmentChips } from './AttachmentChips';
 import { MicButton } from './MicButton';
 import { useRegisterAction } from '../state/ActionRegistry';
 import { useToast } from '../state/ToastProvider';
-import { ACCEPT_ATTRIBUTE, processUpload } from '../state/upload';
+import { ACCEPT_ATTRIBUTE, isMediaFile, processMediaUpload, processUpload } from '../state/upload';
 import { withUnsent } from '../state/unsent';
 import { editCancelledBy } from '../state/editing';
 import { sendBlock } from '../state/send-gate';
@@ -89,7 +89,9 @@ export function InputBar() {
     setReadingFiles(readingRef.current);
     for (const file of files) {
       try {
-        const attachment = await processUpload(file.name, new Uint8Array(await file.arrayBuffer()));
+        const attachment = isMediaFile(file.name)
+          ? processMediaUpload(file.name, window.openagent.pathForFile(file), file.size)
+          : await processUpload(file.name, new Uint8Array(await file.arrayBuffer()));
         if (attachment) {
           setAttachments(current => [...current, attachment]);
           notify(`📎 ${file.name} ajouté`, 'positive');

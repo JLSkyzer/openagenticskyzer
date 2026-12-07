@@ -14,8 +14,25 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 const IMAGE_MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 
-/** The `accept` of the file picker: exactly what `processUpload` supports (input_bar.py's own list). */
-export const ACCEPT_ATTRIBUTE = [...TEXT_EXTENSIONS, '.pdf', '.csv', ...Object.keys(IMAGE_MIME)].join(',');
+// Sounds and videos are attached by their path on disk (the engine reads them with FFmpeg): nothing is copied into the
+// conversation, so the limit is far above the one of the other files.
+const SOUND_EXTENSIONS = ['.wav', '.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wma'];
+const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.webm', '.mov', '.avi'];
+export const MEDIA_EXTENSIONS: readonly string[] = [...SOUND_EXTENSIONS, ...VIDEO_EXTENSIONS];
+export const MAX_MEDIA_BYTES = 500 * 1024 * 1024;
+
+/** The `accept` of the file picker: what `processUpload` supports (input_bar.py's own list), plus sounds and videos. */
+export const ACCEPT_ATTRIBUTE = [...TEXT_EXTENSIONS, '.pdf', '.csv', ...Object.keys(IMAGE_MIME), ...MEDIA_EXTENSIONS].join(',');
+
+/** Whether a file name is a sound or a video. */
+export const isMediaFile = (name: string): boolean => MEDIA_EXTENSIONS.includes(suffixOf(name));
+
+/** A sound or video attachment from its path on disk; throws over MAX_MEDIA_BYTES or without a path. */
+export function processMediaUpload(name: string, path: string, sizeBytes: number): Attachment {
+  if (!path) throw new Error(`${name} : colle-le depuis l’explorateur ou choisis-le avec 📎 (un son ou une vidéo se joint par son emplacement)`);
+  if (sizeBytes > MAX_MEDIA_BYTES) throw new Error(`${name} dépasse la limite de 500 Mo`);
+  return { name, content_type: 'media', content: path, size_kb: Math.max(1, Math.floor(sizeBytes / 1024)) };
+}
 
 const MAX_TEXT_CHARS = 50_000;
 const MAX_CSV_ROWS = 50;

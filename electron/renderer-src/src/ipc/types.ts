@@ -412,6 +412,8 @@ export interface UpdateStatus {
 
 export interface OpenAgentBridge {
   request(request: { op: string; payload?: Record<string, unknown> }): Promise<unknown>;
+  /** Absolute path of a picked or dropped file; '' when it has none (pasted). */
+  pathForFile(file: File): string;
   onAgentEvent(callback: (event: AgentEvent) => void): () => void;
   onIndexEvent(callback: (event: IndexEvent) => void): () => void;
   onModelEvent(callback: (status: ModelStatus & { type: 'event'; event: 'model' }) => void): () => void;

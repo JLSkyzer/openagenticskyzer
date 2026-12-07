@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Closed surface: `request` for the existing request/response ops, and a single typed,
 // filtered event subscription for agent runs (streaming deltas, tool calls, permission
@@ -6,6 +6,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 // carries request/response bookkeeping messages the renderer has no business seeing).
 contextBridge.exposeInMainWorld('openagent', {
   request: (request) => ipcRenderer.invoke('backend-request', request),
+  // The real path of a file the user picked or dropped (empty for a pasted one): a sound or video is attached by path,
+  // never read into the page.
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   onAgentEvent: (callback) => {
     const listener = (_event, message) => {
       if (message?.type === 'event' && message.event === 'agent') callback(message);

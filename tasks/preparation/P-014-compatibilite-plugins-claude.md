@@ -61,6 +61,18 @@ Ils ne marcheront pas tels quels sous Windows sans bash : à mesurer avant de pr
 
 Ordre conseillé : 1, 2, 3, 4, puis décision sur 5 à 7 selon l'usage réel.
 
+### État au 2026-12-07 (soir)
+
+- **Lots 1 à 4 : faits.** Lecteur de plugins, skills, MCP, crochets (5 événements), noms d'outils, confiance par empreinte.
+- **Lot 5 : fait.** Menu des commandes au « / » dans le chat quand un plugin activé en a. Le texte de la commande (`$ARGUMENTS`, `$1`…)
+  remplace le message au moment de l'envoi. Rien n'est exécuté : les lignes `!bash` d'une commande restent du texte.
+- **Lot 6 : fait.** Outil `run_agent` (lecture seule) : un second tour avec le prompt de l'agent et ses outils de lecture seulement
+  (jamais d'écriture, de shell, d'extension ni `run_agent`), 30 appels au plus, aucune demande de permission possible.
+  Il n'est offert que si un plugin activé a des agents.
+- **Lot 7 : écarté** (décision de l'utilisateur) : l'OAuth MCP et les marketplaces ne sont pas faits ; un avertissement reste affiché.
+- **Test de bout en bout** (`worker-plugin-turn.test.mts`) : vrai worker + faux serveur Claude. La bannière demande l'accord, le contexte du crochet
+  arrive au modèle sans être enregistré dans la conversation, `run_agent` est offert, un refus empêche le crochet.
+
 ## 5. Règles à tenir
 
 - Rien n'est écrit dans `~/.claude`. Aucune activation automatique : tout est désactivé par défaut.

@@ -34,6 +34,7 @@ import { skillTools } from './core/skills-tools.mts';
 import { syncSkills } from './core/skills-sync.mts';
 import { listClaudePlugins, pluginMcpPlan, syncPluginSkills } from './core/claude-plugins.mts';
 import { enabledCommands, resolveCommand } from './core/plugin-commands.mts';
+import { agentTools, enabledAgents } from './core/plugin-agents.mts';
 import { loadPluginHooks, pluginHookHost } from './core/plugin-hook-host.mts';
 import { trustPlugin } from './core/plugin-trust.mts';
 import { syncClaudeFiles } from './core/claude-files-sync.mts';
@@ -1636,6 +1637,10 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       signal.addEventListener('abort', () => { pendingQuestions.delete(requestId); reject(signal.reason); }, { once: true });
       post({ kind: 'question-request', folder, ...request });
     }))];
+    // P-014 (idea 63): `run_agent` offers the sub-agents of the enabled Claude plugins. Its model context is set just before runAgent.
+    let subAgentContext = null;
+    const pluginAgents = await enabledAgents(claudeHome, globalConfig?.claude_plugins ?? []).catch(() => []);
+    tools = [...tools.filter(tool => tool.name !== 'run_agent'), ...agentTools(pluginAgents, () => subAgentContext)];
     const toolCategory = new Map(tools.map(tool => [tool.name, tool.category]));
     const agentSettings = agentSettingsOf(effective);
     // The prompt names exactly the tools offered this turn, adds the mode's instruction and, under
@@ -1835,6 +1840,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
         if (started.context.length) pluginContext = `\n\n## Contexte ajouté par les plugins\n${started.context.join('\n\n')}`;
       }
     }
+    subAgentContext = { provider: chatProvider, contextWindow: contextTokens, settings: agentSettings, parentTools: tools };
     const result = await runAgent({
       provider: chatProvider, messages: collected, instructions: instructions + pluginContext, tools, contextWindow: contextTokens,
       settings: agentSettings, maxSteps: Number.isInteger(effective.max_steps) ? effective.max_steps : undefined,

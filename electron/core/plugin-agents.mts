@@ -1,0 +1,110 @@
+// P-014 idea 63: the sub-agents of the Claude plugins the user enabled (`<plugin>/agents/*.md`) and the `run_agent` tool.
+// An agent is a markdown file: a front matter (`name`, `description`, `tools`) and a body that is its system prompt. `run_agent`
+// runs ONE separate turn (a second runAgent) with that prompt and the task, and returns its final answer to the main agent.
+// Safety: a sub-agent only ever gets READ tools (never write, shell, network or extension ones, whatever its `tools` line asks),
+// never `run_agent` itself (no recursion), it cannot answer a permission prompt, and it stops after SUB_AGENT_MAX_STEPS calls.
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { AgentSettings, AgentTool } from './agent.mts';
+import { runAgent } from './agent.mts';
+import type { ChatMessage, ModelProvider } from './model-types.mts';
+import { CLAUDE_TO_OPENAGENT } from './claude-tool-names.mts';
+import { isInside, listClaudePlugins } from './claude-plugins.mts';
+import { parseFrontMatter } from './plugin-commands.mts';
+import { defineTool } from './tool-kit.mts';
+
+export const AGENT_MAX_BYTES = 64 * 1024;
+export const AGENTS_MAX = 200;
+export const SUB_AGENT_MAX_STEPS = 30;
+export const SUB_AGENT_ANSWER_MAX = 20_000;
+
+export interface PluginAgent { id: string; plugin: string; name: string; description: string; tools: string[]; file: string }
+
+/** The tools a front matter `tools` value names (`Read, Grep` or `["Read","Grep"]`), as openagent tool names. Empty line: null (= every read tool). */
+export function agentToolNames(value: string | undefined): string[] | null {
+  const words = (value ?? '').replace(/[\[\]"']/g, '').split(',').map(word => word.trim()).filter(Boolean);
+  if (words.length === 0) return null;
+  const names = new Set<string>();
+  for (const word of words) for (const mapped of CLAUDE_TO_OPENAGENT[word] ?? [word]) names.add(mapped);
+  return [...names];
+}
+
+export async function listPluginAgents(plugin: { id: string; name: string; installPath: string }): Promise<PluginAgent[]> {
+  const root = join(plugin.installPath, 'agents');
+  let entries: string[];
+  try { entries = (await readdir(root)).filter(entry => /\.md$/i.test(entry)).sort(); } catch { return []; }
+  const found: PluginAgent[] = [];
+  for (const entry of entries) {
+    const file = join(root, entry);
+    try {
+      const info = await lstat(file);
+      if (!info.isFile() || info.isSymbolicLink() || info.size > AGENT_MAX_BYTES || !isInside(plugin.installPath, file)) continue;
+      const { meta } = parseFrontMatter(await readFile(file, 'utf8'));
+      const name = (meta.name || entry.replace(/\.md$/i, '')).toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
+      if (!name) continue;
+      found.push({ id: `${plugin.name.toLowerCase()}:${name}`, plugin: plugin.id, name, description: (meta.description ?? '').slice(0, 300), tools: agentToolNames(meta.tools) ?? [], file });
+    } catch { /* an unreadable file is skipped */ }
+  }
+  return found;
+}
+
+/** The agents of the enabled plugins (blocked ones never). */
+export async function enabledAgents(claudeHome: string, enabled: readonly string[]): Promise<PluginAgent[]> {
+  const out: PluginAgent[] = [];
+  for (const plugin of (await listClaudePlugins(claudeHome)).filter(candidate => enabled.includes(candidate.id) && !candidate.blocked)) {
+    out.push(...await listPluginAgents(plugin));
+    if (out.length >= AGENTS_MAX) break;
+  }
+  return out.slice(0, AGENTS_MAX);
+}
+
+/** The read tools a sub-agent may use: its `tools` line (every read tool when it names none), minus `run_agent`. Never a non-read tool. */
+export function subAgentTools(parentTools: readonly AgentTool[], wanted: readonly string[]): AgentTool[] {
+  return parentTools.filter(tool => tool.category === 'read' && tool.name !== 'run_agent' && (wanted.length === 0 || wanted.includes(tool.name)));
+}
+
+export interface SubAgentContext {
+  provider: ModelProvider; contextWindow?: number; settings: AgentSettings; parentTools: readonly AgentTool[];
+}
+
+/** The last assistant text of a finished sub-turn. */
+export function finalAnswer(messages: readonly ChatMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === 'assistant' && typeof message.content === 'string' && message.content.trim()) return message.content.trim().slice(0, SUB_AGENT_ANSWER_MAX);
+  }
+  return '(le sous-agent n’a rien répondu)';
+}
+
+/** `run_agent`: category `read`, since the sub-turn can only read. `context()` gives the live model of the turn (it is set once the model is ready). */
+export function agentTools(agents: readonly PluginAgent[], context: () => SubAgentContext | null): AgentTool[] {
+  if (agents.length === 0) return [];
+  const list = agents.slice(0, 40).map(agent => `${agent.id}${agent.description ? ` : ${agent.description}` : ''}`).join(' | ').slice(0, 3000);
+  return [defineTool({
+    name: 'run_agent',
+    description: `Confier une tâche à un sous-agent en lecture seule (il lit, cherche, puis répond). Agents : ${list}`,
+    category: 'read',
+    properties: { agent: { type: 'string', maxLength: 120 }, task: { type: 'string', maxLength: 8000 } },
+    required: ['agent', 'task'],
+    execute: async (args, signal) => {
+      const agent = agents.find(candidate => candidate.id === String(args.agent).toLowerCase());
+      if (!agent) return `Agent inconnu : ${String(args.agent).slice(0, 120)}. Disponibles : ${agents.map(candidate => candidate.id).join(', ').slice(0, 1000)}.`;
+      const live = context();
+      if (!live) return 'Le modèle n’est pas encore prêt pour un sous-agent.';
+      let body: string;
+      try {
+        const info = await lstat(agent.file);
+        if (!info.isFile() || info.isSymbolicLink() || info.size > AGENT_MAX_BYTES) return 'Fichier d’agent illisible.';
+        body = parseFrontMatter(await readFile(agent.file, 'utf8')).body.trim();
+      } catch { return 'Fichier d’agent introuvable.'; }
+      const tools = subAgentTools(live.parentTools, agent.tools);
+      const messages = await runAgent({
+        provider: live.provider, messages: [{ role: 'user', content: String(args.task) }],
+        instructions: `${body}\n\nTu es un sous-agent en lecture seule : tu ne peux pas modifier de fichier ni lancer de commande. Réponds à la tâche, brièvement.`,
+        tools, settings: { ...live.settings, mode: 'ask', permission_mode: 'strict' }, maxSteps: SUB_AGENT_MAX_STEPS, signal,
+        contextWindow: live.contextWindow, confirm: async () => false,
+      });
+      return finalAnswer(messages);
+    },
+  })];
+}

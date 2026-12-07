@@ -57,6 +57,8 @@ export interface ChatState {
   // closing event will carry. It rewrites the branch on screen, so branch operations wait for it.
   compacting: boolean;
   compactionId: string | null;
+  /** The pass in progress of a compaction in several passes (core/compact.mts), null before the first. */
+  compactProgress: { pass: number; passes: number } | null;
   // Turns that ended normally since the folder was opened (not Stop, not error): what the automatic
   // compaction reacts to, as input_bar.py only checks the gauge after a successful turn.
   completedTurns: number;
@@ -108,6 +110,7 @@ export const initialChatState: ChatState = {
   turnNotices: [],
   compacting: false,
   compactionId: null,
+  compactProgress: null,
   completedTurns: 0,
   truncatedTo: null,
   editCancels: 0,
@@ -342,11 +345,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const event = action.event;
       // The end of a compaction carries the compaction's id, not the run's: a stale one (another
       // folder, an older request) matches nothing we wait for and changes nothing.
+      if (event.kind === 'compact-progress') {
+        if (!state.compacting || event.runId !== state.compactionId) return state;
+        return { ...state, compactProgress: { pass: event.pass, passes: event.passes } };
+      }
       if (event.kind === 'compacted' || event.kind === 'compact-failed') {
         if (!state.compacting || event.runId !== state.compactionId) return state;
-        if (event.kind === 'compact-failed') return { ...state, compacting: false, compactionId: null, error: event.message };
+        if (event.kind === 'compact-failed') return { ...state, compacting: false, compactionId: null, compactProgress: null, error: event.message };
         return {
-          ...state, compacting: false, compactionId: null, messages: withToolCards(event.messages), reasoningChoices: {}, error: null, notice: 'Contexte compressé avec résumé IA.',
+          ...state, compacting: false, compactionId: null, compactProgress: null, messages: withToolCards(event.messages), reasoningChoices: {}, error: null, notice: 'Contexte compressé avec résumé IA.',
           truncatedTo: null, editCancels: state.editCancels + (editCancelledBy(state) ? 1 : 0),
         };
       }

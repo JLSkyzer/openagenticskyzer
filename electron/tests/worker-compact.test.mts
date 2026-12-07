@@ -262,12 +262,23 @@ test('worker::compact sends no max_tokens to a provider with no output cap, what
 });
 
 test('worker::compact summarises a conversation too long for the window in several passes, each within the window', async t => {
-  const { worker, model, seed, compact } = await setup(t);
+  const { worker, home, model, seed, compact } = await setup(t);
   await callWorker(worker, 'save-global-settings', { patch: { max_tokens: 8000 } });
   await seed(longExchanges(30));
+  const progress: Array<{ pass: number; passes: number }> = [];
+  worker.on('message', (message: any) => { if (message?.kind === 'compact-progress') progress.push({ pass: message.pass, passes: message.passes }); });
   const done = await (await compact('main', { ...model.testModel, contextWindow: 32_000, outputCap: 16_384 })).outcome;
   assert.equal(done.kind, 'compacted', JSON.stringify(done));
   assert.ok(model.requests.length > 1, `${model.requests.length} passes`);
+  // The screen saw each pass (« Compression : passe 2 / 5 »), in order.
+  assert.deepEqual(progress.map(p => p.pass), Array.from({ length: model.requests.length }, (_, i) => i + 1));
+  assert.ok(progress.every(p => p.passes === model.requests.length));
+  // The turn log says it too: start, each pass, end.
+  const { readdir, readFile: read } = await import('node:fs/promises');
+  const dir = join(home, 'logs', 'turns');
+  const lines = (await Promise.all((await readdir(dir)).map(name => read(join(dir, name), 'utf8')))).join('').split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)).filter(line => line.event === 'compaction');
+  assert.deepEqual(lines.map(line => line.step), ['start', ...progress.map(() => 'pass'), 'end']);
+  assert.equal(lines.at(-1).ok, true);
 });
 
 test('worker::send and worker::compact size with the same window, the global one, whatever a project config.json ships', async t => {

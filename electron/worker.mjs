@@ -659,12 +659,20 @@ async function runCompaction(compactionId, folder, branchId, before, { provider,
   const post = message => parentPort.postMessage({ type: 'event', event: 'agent', runId: compactionId, ...message });
   touchFolder(folder);
   let outcome;
+  let log = null;
+  const startedAt = Date.now();
   try {
     // max_tokens is a global setting only (core/settings.mts), so the global config is the whole answer here.
     const { signal } = active.get(compactionId).controller;
     const window = await windowFor(provider, (await settings.global()).max_tokens, { signal });
     postModelStatus(model, folder, compactionId, cloud);
-    const after = await compactMessages({ provider, messages: before, contextWindow: window, signal });
+    // Each pass is said to the screen (« Compression : passe 2 / 5 ») and written to the turn log (figures only).
+    log = turnLog.begin({ runId: compactionId, folder, level: (await settings.global()).turn_log, secrets: [], isProtected: () => true });
+    const after = await compactMessages({ provider, messages: before, contextWindow: window, signal, onPass: (pass, passes, historyChars) => {
+      if (pass === 1) log.write({ event: 'compaction', step: 'start', passes, historyChars, window });
+      log.write({ event: 'compaction', step: 'pass', pass, passes });
+      post({ kind: 'compact-progress', pass, passes });
+    } });
     await conversations.replaceIfUnchanged(folder, branchId, before, after);
     // context_bar.py::trigger_compact parity: persist the summary itself into the project's
     // memory so it survives a later clear-history/re-compaction. Awaited (not fire-and-forget)
@@ -677,6 +685,8 @@ async function runCompaction(compactionId, folder, branchId, before, { provider,
     const aborted = error?.name === 'AbortError';
     outcome = { kind: 'compact-failed', message: aborted ? 'Compaction interrompue.' : error instanceof Error ? error.message : 'Erreur interne' };
   }
+  log?.write({ event: 'compaction', step: 'end', ok: outcome.kind === 'compacted', durationMs: Date.now() - startedAt, ...(outcome.kind === 'compacted' ? {} : { message: outcome.message }) });
+  await log?.flush();
   // Release the folder BEFORE announcing the end, so whoever reacts to the event finds it free.
   active.delete(compactionId);
   post(outcome);

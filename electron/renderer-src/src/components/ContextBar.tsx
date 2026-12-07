@@ -56,7 +56,7 @@ export function ContextBar() {
       )}
       {state.compacting && (
         <span data-testid="oa-context-compacting" className="ml-2 text-xs text-gray-500">
-          Compression en cours…
+          {state.compactProgress ? `Compression : passe ${state.compactProgress.pass} / ${state.compactProgress.passes}…` : 'Compression en cours…'}
         </span>
       )}
       {shouldCompact(usage.pct, settings.compact_threshold) && (

@@ -157,6 +157,8 @@ export type TurnLogEvent =
   | { event: 'generation'; step: number; inputTokens: number; outputTokens: number; generationMs: number; promptMs?: number | null; reuse?: ReuseFigures; generationId?: string }
   | { event: 'tool'; tool: string; category?: string; arguments: unknown; durationMs?: number; ok: boolean; result: string }
   | { event: 'reply'; step: number; reasoning?: string; text: string; toolCalls: number }
+  // A compaction (core/compact.mts): its start (history size, window, passes), each pass, its end. Figures only.
+  | { event: 'compaction'; step: 'start' | 'pass' | 'end'; pass?: number; passes?: number; historyChars?: number; window?: number; durationMs?: number; ok?: boolean; message?: string }
   | { event: 'end'; kind: 'done' | 'stopped' | 'error'; timing: TurnTiming; stopLatencyMs?: number; message?: string };
 
 /** A turn's writer. `write` never throws; lines are appended in the order written; `flush` resolves (never rejects)

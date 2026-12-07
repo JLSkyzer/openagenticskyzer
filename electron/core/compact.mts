@@ -31,10 +31,14 @@ export function planCompaction<T extends Stored>(messages: readonly T[]): { head
 
 // context_bar.py::_build_compact_history_text: only user and AI text, each cut at 800 characters. Tool
 // outputs are left out (the summariser must not read web pages or file contents).
+/** The whole history text is kept under this many characters (about 60 000 tokens): each message is cut shorter on a
+ * long conversation, so that a local model reading ~100 tokens/s summarises it in minutes, not hours (2026-12-07). */
+export const HISTORY_MAX_CHARS = 200_000;
 export function buildHistoryText(head: readonly Stored[]): string {
-  return head
-    .filter(message => (message.role === 'user' || message.role === 'human' || message.role === 'assistant' || message.role === 'ai') && message.content.trim())
-    .map(message => `[${message.role === 'user' || message.role === 'human' ? 'USER' : 'AI'}]: ${[...message.content].slice(0, MAX_CHARS_PER_MESSAGE).join('')}`)
+  const kept = head.filter(message => (message.role === 'user' || message.role === 'human' || message.role === 'assistant' || message.role === 'ai') && message.content.trim());
+  const perMessage = Math.max(160, Math.min(MAX_CHARS_PER_MESSAGE, Math.floor(HISTORY_MAX_CHARS / Math.max(1, kept.length))));
+  return kept
+    .map(message => `[${message.role === 'user' || message.role === 'human' ? 'USER' : 'AI'}]: ${[...message.content].slice(0, perMessage).join('')}`)
     .join('\n\n');
 }
 
@@ -61,6 +65,8 @@ export function buildSummaryPrompt(historyText: string): string {
 export async function compactMessages<T extends Stored>(options: {
   provider: Pick<ModelProvider, 'complete' | 'outputCap'>;
   messages: readonly T[]; contextWindow?: number; signal?: AbortSignal;
+  /** Before each pass: its number (from 1), the number of passes, the size of the history text. */
+  onPass?: (pass: number, passes: number, historyChars: number) => void;
 }): Promise<Array<T | Stored>> {
   const { head, tail } = planCompaction(options.messages);
   const historyText = buildHistoryText(head);
@@ -82,8 +88,9 @@ export async function compactMessages<T extends Stored>(options: {
   };
   const pieces = options.contextWindow === undefined ? [historyText] : historyPieces(historyText, options.contextWindow);
   let summary = '';
-  for (const piece of pieces) {
+  for (const [index, piece] of pieces.entries()) {
     options.signal?.throwIfAborted();
+    options.onPass?.(index + 1, pieces.length, historyText.length);
     summary = await ask(buildSummaryPrompt(summary ? `[RÉSUMÉ DE CE QUI PRÉCÈDE]: ${summary}${SEPARATOR}${piece}` : piece));
   }
   return [{ role: 'assistant', content: SUMMARY_PREFIX + summary }, ...tail];

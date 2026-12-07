@@ -359,6 +359,7 @@ export type AgentEvent = { seq?: number } & (
   // conversation as saved, summary first.
   | { type: 'event'; event: 'agent'; runId: string; kind: 'compacted'; messages: ChatMessage[] }
   | { type: 'event'; event: 'agent'; runId: string; kind: 'compact-failed'; message: string }
+  | { type: 'event'; event: 'agent'; runId: string; kind: 'compact-progress'; pass: number; passes: number }
 );
 
 // Mirrors worker.mjs::folderRuns: a turn or a compaction still running in a folder, for the page that opened another

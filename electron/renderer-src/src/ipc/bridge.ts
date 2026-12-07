@@ -365,6 +365,19 @@ export function skillsSync(dryRun: boolean): Promise<SyncReportView> {
   return request('skills-sync', { dryRun });
 }
 
+// P-014: the plugins Claude installed (read-only), and the copy of the skills of those the user turned on.
+export interface ClaudePluginView {
+  id: string; name: string; marketplace: string; version: string; scope: string; projectPath: string | null;
+  description: string; license: string | null; blocked: string | null;
+}
+export type PluginSyncReportView = SyncReportView & { skipped: Array<{ id: string; reason: string }> };
+export function claudePluginsList(): Promise<ClaudePluginView[]> {
+  return request('claude-plugins-list', {});
+}
+export function claudePluginsSync(dryRun: boolean): Promise<PluginSyncReportView> {
+  return request('claude-plugins-sync', { dryRun });
+}
+
 // P-011: the other categories of the synchronisation with Claude. Read-only on Claude's side; dryRun true writes nothing.
 export type { ImportPlan, McpCandidate };
 export type { FilesSyncReport, TranscriptsReport, TranscriptSummary };

@@ -47,18 +47,26 @@ export function decide(source: string, dest: string | undefined, synced: string 
   return { action: 'inchange', reason: 'à jour' };
 }
 
+/** One skill to bring over: its name in openagent and the SKILL.md it comes from. */
+export interface SkillSource { name: string; file: string }
+
 /** `dryRun` computes the plan and writes nothing (the « voir ce qui sera copié » button). */
 export async function syncSkills(home: string, claudeSkillsDir: string, opts: { dryRun?: boolean } = {}): Promise<SyncReport> {
-  const dryRun = opts.dryRun === true;
-  const report: SyncReport = { source: claudeSkillsDir, dryRun, items: [], copied: 0, conflicts: 0 };
   let names: string[];
   try { names = (await readdir(claudeSkillsDir)).sort(); }
-  catch { report.error = 'Dossier des compétences de Claude introuvable.'; return report; }
+  catch { return { source: claudeSkillsDir, dryRun: opts.dryRun === true, items: [], copied: 0, conflicts: 0, error: 'Dossier des compétences de Claude introuvable.' }; }
+  return syncSkillSources(home, claudeSkillsDir, names.filter(name => SKILL_NAME.test(name)).map(name => ({ name, file: join(claudeSkillsDir, name, 'SKILL.md') })), opts);
+}
+
+/** The shared core: the same three-hash rule for any list of sources (Claude's own skills, a plugin's skills). */
+export async function syncSkillSources(home: string, label: string, sources: readonly SkillSource[], opts: { dryRun?: boolean } = {}): Promise<SyncReport> {
+  const dryRun = opts.dryRun === true;
+  const report: SyncReport = { source: label, dryRun, items: [], copied: 0, conflicts: 0 };
   const manifest = await readManifest(home);
   const destRoot = join(home, 'skills');
-  for (const name of names) {
+  for (const { name, file } of sources) {
     if (!SKILL_NAME.test(name)) continue;
-    const source = await readRegular(join(claudeSkillsDir, name, 'SKILL.md'));
+    const source = await readRegular(file);
     if (source === undefined) continue;
     const destFile = join(destRoot, name, 'SKILL.md');
     const dest = await readRegular(destFile);

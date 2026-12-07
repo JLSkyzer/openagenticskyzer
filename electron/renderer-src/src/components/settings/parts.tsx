@@ -59,14 +59,15 @@ export function Row({
 }
 
 // settings.py's ui.switch: a boolean control identified by data-setting for the tests.
-export function Toggle({ setting, checked, onChange }: { setting: string; checked: boolean; onChange(value: boolean): void }) {
+export function Toggle({ setting, checked, onChange, disabled = false }: { setting: string; checked: boolean; onChange(value: boolean): void; disabled?: boolean }) {
   return (
     <input
       type="checkbox"
       data-setting={setting}
       checked={checked}
+      disabled={disabled}
       onChange={event => onChange(event.target.checked)}
-      className="h-4 w-4 cursor-pointer accent-purple-500"
+      className="h-4 w-4 cursor-pointer accent-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
     />
   );
 }

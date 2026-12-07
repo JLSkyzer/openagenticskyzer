@@ -4,6 +4,7 @@ import { Group, Row, Section, Toggle } from './parts';
 import { ClaudeSection } from './ClaudeSection';
 import { CloudSection } from './CloudSection';
 import { SyncSection } from './SyncSection';
+import { PluginsSection } from './PluginsSection';
 import { ClaudeImportSection } from './ClaudeImportSection';
 import { checkForUpdates, getUpdateStatus, maintenanceStatus, migrateDataDir, onUpdateStatus, openTurnLogs, performanceSummary, pickDataDir, restartApp, testHfToken, type MaintenanceStatus, type PerformanceSummary, type UpdateStatus } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
@@ -304,6 +305,7 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
 
       <SyncSection draft={draft} />
       <ClaudeImportSection draft={draft} />
+      <PluginsSection draft={draft} />
       <ClaudeSection draft={draft} />
       <CloudSection draft={draft} />
 

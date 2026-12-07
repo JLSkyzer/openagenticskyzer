@@ -156,6 +156,8 @@ import './skills.test.mts';
 import './hooks.test.mts';
 import './hooks-view.test.mts';
 import './skills-sync.test.mts';
+import './claude-plugins.test.mts';
+import './plugins-view.test.mts';
 import './sync-view.test.mts';
 import './worker-skills-sync.test.mts';
 import './claude-sync.test.mts';

@@ -30,6 +30,8 @@ export const globalDefaults = {
   // P-011 ideas 46, 48, 53, 55: the same, per category (each off by default): CLAUDE.md, the `memory/` notes, and a copy of the
   // transcripts kept before Claude's own purge.
   sync_claude_md: false, sync_claude_memory: false, backup_claude_transcripts: false,
+  // P-014: the Claude plugins the user turned on, by registry id (`name@marketplace`). Empty: none is read or copied.
+  claude_plugins: [] as string[],
   // « Longueur maximale de la réflexion » (Matériel): the built-in engine's cap on thought tokens per reply. null: no
   // limit, and no `budgets` sent at all — the request is today's (local-engine.mts::thoughtBudget).
   max_thought_tokens: null as number | null,
@@ -78,6 +80,7 @@ const globalRules: Record<string, Rule> = {
   idle_unload_minutes: choice(0, 5, 15, 30, 60),
   hooks_enabled: bool,
   sync_claude_skills: bool, sync_claude_md: bool, sync_claude_memory: bool, backup_claude_transcripts: bool,
+  claude_plugins: v => Array.isArray(v) && v.length <= 200 && v.every(id => typeof id === 'string' && /^[\w.-]{1,100}@[\w.-]{1,100}$/.test(id)),
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),
   index_gpu: bool,

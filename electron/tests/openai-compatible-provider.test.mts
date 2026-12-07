@@ -51,7 +51,7 @@ test('text streams as deltas, tool calls are assembled, the key goes only in the
 });
 
 test('a 429 is a QuotaExhaustedError, a 401 is a key error that never repeats the key, other refusals are plain', async t => {
-  for (const [status, check] of [[429, (e: Error) => e instanceof QuotaExhaustedError], [401, (e: Error) => !(e instanceof QuotaExhaustedError) && /Clé API OpenRouter refusée/.test(e.message) && !e.message.includes('sk-test-KEY')], [500, (e: Error) => /refusé la requête \(500\)/.test(e.message)]] as const) {
+  for (const [status, check] of [[429, (e: Error) => e instanceof QuotaExhaustedError], [401, (e: Error) => !(e instanceof QuotaExhaustedError) && /Clé API OpenRouter refusée/.test(e.message) && !e.message.includes('sk-test-KEY')], [500, (e: Error) => /ne répond pas pour le moment \(500\)/.test(e.message)]] as const) {
     const server = await fake(t, (_b, res) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end('{"error":{"message":"sk-test-KEY nope"}}'); });
     const provider = cloudProvider({ provider: 'openrouter', apiKey: 'sk-test-KEY', model: 'm', baseURL: server.url });
     await assert.rejects(provider.complete({ messages: [{ role: 'user', content: 'x' }] } as any), (e: Error) => check(e) && !e.message.includes('sk-test-KEY'), String(status));

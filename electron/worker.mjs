@@ -1002,7 +1002,7 @@ async function turnProvider(payload) {
         entries.push({ id, name: `Claude ${claudeModel.replace(/^claude-/, '')}`, provider: anthropicProvider({ apiKey: payload.anthropicKey, model: claudeModel, effort: global.anthropic_effort, ...anthropicEndpoint() }) });
       } else if (keys[id]) {
         const modelId = id === 'google' ? global.google_model : global.openrouter_model;
-        entries.push({ id, name: `${CLOUD_PROVIDERS[id].name} ${modelId}`, provider: cloudProvider({ provider: id, apiKey: keys[id], model: modelId }) });
+        entries.push({ id, name: `${CLOUD_PROVIDERS[id].name} ${modelId}`, provider: cloudProvider({ provider: id, apiKey: keys[id], model: modelId }), ...(id === 'openrouter' ? { retries: 3 } : {}) });
       }
     }
     // The chosen local model closes the chain (unless switched off): read like a local send, never loaded to size a request.

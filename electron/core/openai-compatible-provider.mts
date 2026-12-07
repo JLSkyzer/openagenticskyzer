@@ -19,6 +19,13 @@ export class QuotaExhaustedError extends Error {
   constructor(provider: string, message?: string) { super(message ?? `${provider} : quota gratuit épuisé pour le moment.`); this.name = 'QuotaExhaustedError'; }
 }
 
+/** The model the router picked cannot answer right now (5xx, a timeout, « no endpoints »): another call may be routed
+ * elsewhere (OpenRouter's free models), and the fallback order may move on after a few tries. */
+export class ProviderUnavailableError extends Error {
+  readonly unavailable = true;
+  constructor(message: string) { super(message); this.name = 'ProviderUnavailableError'; }
+}
+
 export interface CloudOptions { provider: CloudProviderId; apiKey: string; model: string; baseURL?: string }
 
 const keyError = (name: string) => new Error(`Clé API ${name} refusée : vérifie-la dans Réglages › Modèles en ligne.`);
@@ -28,6 +35,7 @@ export function cloudError(name: string, status: number, body: string): Error {
   const text = body.replace(/\s+/g, ' ').slice(0, 200);
   if (status === 429 || /quota|rate.?limit|resource.?exhausted/i.test(text) && status !== 401 && status !== 403) return new QuotaExhaustedError(name);
   if (status === 401 || status === 403) return keyError(name);
+  if (status >= 500 || status === 408 || /no endpoints|provider returned error|temporarily unavailable|overloaded/i.test(text)) return new ProviderUnavailableError(`${name} : le modèle choisi ne répond pas pour le moment (${status}).`);
   if (status === 404) return new Error(`${name} : modèle introuvable pour ta clé.`);
   return new Error(`${name} a refusé la requête (${status}).`);
 }

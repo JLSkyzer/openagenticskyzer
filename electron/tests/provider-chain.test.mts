@@ -50,3 +50,22 @@ test('a window hint sizes the chain without calling the entry (a local model is 
   assert.equal(called, false);
   assert.equal(chain.outputCap(), 5000);
 });
+
+test('OpenRouter is called again when the model it picked cannot answer (another free model may take it), then the order moves on', async () => {
+  const { ProviderUnavailableError, cloudError } = await import('../core/openai-compatible-provider.mts');
+  assert.ok(cloudError('OpenRouter', 502, 'bad gateway') instanceof ProviderUnavailableError);
+  assert.ok(cloudError('OpenRouter', 404, '{"error":{"message":"No endpoints found for this model"}}') instanceof ProviderUnavailableError);
+  assert.ok(!(cloudError('OpenRouter', 400, 'invalid request') instanceof ProviderUnavailableError));
+  let calls = 0;
+  const flaky = { outputCap: () => undefined, contextWindow: async () => 1000, complete: async () => { calls++; if (calls < 3) throw new ProviderUnavailableError('down'); return { role: 'assistant', content: `ok ${calls}` }; } } as any;
+  const never = { outputCap: () => undefined, contextWindow: async () => 1000, complete: async () => { throw new Error('should not be called'); } } as any;
+  const chain = providerChain([{ id: 'openrouter', name: 'OpenRouter', provider: flaky, retries: 3 }, { id: 'local', name: 'local', provider: never }]);
+  assert.equal((await chain.complete({ messages: [] } as any)).content, 'ok 3');
+  let tries = 0; const moved: string[] = [];
+  const dead = { outputCap: () => undefined, contextWindow: async () => 1000, complete: async () => { tries++; throw new ProviderUnavailableError('down'); } } as any;
+  const local = { outputCap: () => undefined, contextWindow: async () => 1000, complete: async () => ({ role: 'assistant', content: 'local' }) } as any;
+  const chain2 = providerChain([{ id: 'openrouter', name: 'OpenRouter', provider: dead, retries: 3 }, { id: 'local', name: 'local', provider: local }], (from, to) => moved.push(`${from.id}>${to.id}`));
+  assert.equal((await chain2.complete({ messages: [] } as any)).content, 'local');
+  assert.equal(tries, 4, 'the first call and three more');
+  assert.deepEqual(moved, ['openrouter>local']);
+});

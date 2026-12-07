@@ -3,6 +3,7 @@ import { join, isAbsolute, basename } from 'node:path';
 import { metadataDirectory } from './json-store.mts';
 import { SettingsService } from './settings.mts';
 import { FolderAccess } from './folder-access.mts';
+import { readMirror } from './project-memory-mirror.mts';
 
 /**
  * Creates an empty OPENAGENT.md in `dir` when there is none, so that people know the file exists (the global one, in the
@@ -82,6 +83,12 @@ export async function buildInstructions(options: { folder: string; home: string;
   for (const [scope, dir] of [['GLOBALE', options.home], ['PROJET', metadata]]) {
     const memory = await load(join(dir, 'memory.md'));
     if (memory) blocks.push(`[MÉMOIRE ${scope}]\n${memory.slice(-4000)}\n[FIN MÉMOIRE]`);
+    else if (scope === 'PROJET') {
+      // P-010 idea 32: the project's memory.md is gone (its folder was deleted and made again at this path): the copy kept
+      // in the data home is used, and the model is told where it comes from. Never read when memory.md exists.
+      const mirrored = await readMirror(options.home, folder);
+      if (mirrored) blocks.push(`[MÉMOIRE PROJET — restaurée depuis la copie gardée par l’app : le fichier .openagent/memory.md de ce dossier n’existe plus]\n${mirrored.slice(-4000)}\n[FIN MÉMOIRE]`);
+    }
   }
   const learned: string[] = [];
   const seen = new Set<string>();

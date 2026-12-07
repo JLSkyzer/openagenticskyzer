@@ -5,6 +5,7 @@ import type { AgentTool } from './agent.mts';
 import { metadataDirectory } from './json-store.mts';
 import { renameWithRetry } from './rename-retry.mts';
 import { defineTool } from './tool-kit.mts';
+import { writeMirror } from './project-memory-mirror.mts';
 
 // Memory is a markdown file of timestamped entries separated by a blank line — the format
 // context.mts already reads back into the model's instructions (last 4000 characters).
@@ -58,7 +59,7 @@ function stamp() {
 /** Appends one timestamped entry to `file`, same format as save_memory. Returns whether it was
  * actually written, so callers can decide how to react to "full" differently (save_memory throws;
  * appendCompactionSummary below stays silent) without duplicating the read/build-entry/write steps. */
-function appendEntry(file: string, facts: string): Promise<'written' | 'empty' | 'full'> {
+function appendEntry(file: string, facts: string, mirror?: Mirror): Promise<'written' | 'empty' | 'full'> {
   const clean = facts.trim();
   if (!clean) return Promise.resolve('empty');
   return serialized(file, async () => {
@@ -67,9 +68,16 @@ function appendEntry(file: string, facts: string): Promise<'written' | 'empty' |
     const next = existing ? `${existing}\n\n${entry}` : entry;
     if (next.length > MAX_FILE) return 'full';
     await writeMemory(file, next);
+    await mirror?.(next);
     return 'written';
   });
 }
+
+/** Called with the whole memory after each write of a PROJECT's memory.md (core/project-memory-mirror.mts). A failing
+ * mirror is logged and never fails the write: the memory itself is already saved. */
+type Mirror = (content: string) => Promise<void>;
+const mirrorOf = (home: string, folder: string): Mirror => content => writeMirror(home, folder, content)
+  .catch(error => console.error(`[mémoire] copie de la mémoire du projet non écrite : ${error instanceof Error ? error.message : String(error)}`));
 
 /**
  * Persists a compaction's own summary into the project's persistent memory, so it survives a
@@ -84,7 +92,7 @@ export async function appendCompactionSummary(folder: string, home: string, summ
   if (!isAbsolute(folder) || !isAbsolute(home)) return;
   try {
     const file = join(await metadataDirectory(folder), 'memory.md');
-    if (await appendEntry(file, summary) === 'full') console.error(`[mémoire] résumé de compaction non enregistré dans ${file} : mémoire pleine (1 Mio)`);
+    if (await appendEntry(file, summary, mirrorOf(home, folder)) === 'full') console.error(`[mémoire] résumé de compaction non enregistré dans ${file} : mémoire pleine (1 Mio)`);
   } catch (error) {
     // A memory write failure must never surface as a compaction failure: logged only.
     console.error(`[mémoire] résumé de compaction non enregistré pour ${folder} : ${error instanceof Error ? error.message : String(error)}`);
@@ -111,7 +119,7 @@ export async function memoryTools(folder: string, home: string): Promise<AgentTo
         const scope = (args.scope as string | undefined) ?? 'project';
         if (!facts) return 'Rien à mémoriser : texte vide.';
         const file = await memoryFile(scope);
-        const result = await appendEntry(file, facts);
+        const result = await appendEntry(file, facts, scope === 'global' ? undefined : mirrorOf(home, folder));
         if (result === 'full') throw new Error('Mémoire pleine (1 Mio) : oubliez des entrées avant d’en ajouter');
         return `✓ Mémorisé dans la mémoire ${label(scope)}.`;
       },
@@ -153,6 +161,7 @@ export async function memoryTools(folder: string, home: string): Promise<AgentTo
           const removed = entries.length - kept.length;
           if (!removed) return `Aucune entrée ne contient '${keyword}'.`;
           await writeMemory(file, kept.join('\n\n'));
+          if (scope !== 'global') await mirrorOf(home, folder)(kept.join('\n\n'));
           return `✓ ${removed} entrée(s) contenant '${keyword}' supprimée(s).`;
         });
       },

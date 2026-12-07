@@ -97,7 +97,7 @@ test('LISEZMOI.txt files every entry under one of the four categories, each name
   // P-010 idea 40: an entry nobody classified would silently read as « données » (categoryOf's safe default): refused here.
   const explicit = new Set(['config.json', 'backups/', '*.pre-electron.bak', 'folders.json', 'gguf-library.json', 'mcp.json', 'prompts.json',
     'trusted-projects.json', 'project-models.json', 'perception-models.json', 'project-perception.json', 'redirect.json', 'memory.md',
-    'learnings.jsonl', 'knowledge/', 'tools/', 'models/', 'models/perception/', 'retention-archive/', '<projet>/.openagent/',
+    'learnings.jsonl', 'knowledge/', 'tools/', 'models/', 'models/perception/', 'project-memory/', 'retention-archive/', '<projet>/.openagent/',
     'model-downloads.json', 'catalogue-installs.json', 'estimates.v3.json', 'mcp-status.json', 'cuda-pack/', 'perception/',
     'logs/turns/', 'logs/updates.jsonl', 'maintenance.json', README_FILE]);
   for (const { name } of DATA_HOME_ENTRIES) assert.ok(explicit.has(name), `${name} has an explicit category`);

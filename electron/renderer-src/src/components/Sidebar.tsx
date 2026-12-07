@@ -8,6 +8,7 @@ import { useToast } from '../state/ToastProvider';
 import { cleanIpcError } from '../ipc/errors';
 import { createLatestWins, shouldRefreshGitOn } from '../state/git-refresh';
 import { createFolderActivation, type FolderActivation } from '../state/folder-activation';
+import { useT } from '../i18n/useT';
 
 interface SidebarProps {
   activeFolder: string | null;
@@ -41,6 +42,7 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
   const [initConfirm, setInitConfirm] = useState(false);
   const [initializing, setInitializing] = useState(false);
   const { notify } = useToast();
+  const t = useT();
 
   useEffect(() => {
     listFolders()
@@ -98,8 +100,8 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
   const activate = useCallback((folder: string) => activation.current!.open(folder), []);
   // An opening that fails (folder deleted since, refused path) says why instead of doing nothing.
   const openFailed = useCallback(
-    (error: unknown) => notify(`Impossible d’ouvrir ce dossier : ${cleanIpcError(error)}`, 'negative'),
-    [notify],
+    (error: unknown) => notify(t('sidebar.openFailed', { reason: cleanIpcError(error) }), 'negative'),
+    [notify, t],
   );
 
   // Restaure le dernier dossier utilisé au démarrage (main.py:254-267) — réutilise `activate()`
@@ -129,7 +131,7 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
       try {
         await activation.current!.restore(last);
       } catch (error) {
-        notify(`Impossible de rouvrir le dernier dossier : ${cleanIpcError(error)}`, 'negative');
+        notify(t('sidebar.reopenFailed', { reason: cleanIpcError(error) }), 'negative');
       }
     })();
     // Volontairement unique au montage : `activate`/`activeFolder` sont lus via des refs pour que
@@ -162,7 +164,7 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
     if (!input) return;
     // Explorer's « Copier en tant que chemin d'accès » wraps the path in double quotes.
     const typed = input.value.trim().replace(/^"(.*)"$/, '$1').trim();
-    if (!typed) { notify('Impossible d’ouvrir ce dossier : chemin vide', 'negative'); return; }
+    if (!typed) { notify(t('sidebar.openFailed', { reason: t('sidebar.emptyPath') }), 'negative'); return; }
     setOpening(true);
     try {
       if (await activate(typed)) input.value = '';
@@ -171,12 +173,12 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
     } finally {
       setOpening(false);
     }
-  }, [activate, notify, openFailed]);
+  }, [activate, notify, openFailed, t]);
 
   const handleInitProject = useCallback(() => {
-    if (!activeFolder) { notify("Ouvre un dossier d'abord.", 'warning'); return; }
+    if (!activeFolder) { notify(t('sidebar.openFirst'), 'warning'); return; }
     setInitConfirm(true);
-  }, [activeFolder, notify]);
+  }, [activeFolder, notify, t]);
 
   const confirmInitProject = useCallback(async () => {
     if (!activeFolder) return;
@@ -189,11 +191,11 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
       const result = await initProject(activeFolder, true);
       notify(result.message, result.success ? 'positive' : 'negative');
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Impossible d'initialiser le projet.", 'negative');
+      notify(error instanceof Error ? error.message : t('sidebar.initFailed'), 'negative');
     } finally {
       setInitializing(false);
     }
-  }, [activeFolder, notify]);
+  }, [activeFolder, notify, t]);
 
   return (
     <div
@@ -207,16 +209,16 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
           disabled={opening}
           className="w-full rounded-lg bg-purple-600 px-3 py-2 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-60"
         >
-          {opening ? '…' : '📂 Ouvrir un dossier'}
+          {opening ? '…' : t('sidebar.open')}
         </button>
         <div className="mt-2 flex gap-1">
           <input
             id="oa-folder-path-input"
             ref={pathRef}
             type="text"
-            placeholder="Chemin du dossier"
-            aria-label="Chemin du dossier"
-            title="Chemin absolu d’un dossier, puis Entrée ou « Ouvrir »"
+            placeholder={t('sidebar.pathPlaceholder')}
+            aria-label={t('sidebar.pathPlaceholder')}
+            title={t('sidebar.pathTitle')}
             spellCheck={false}
             onKeyDown={event => {
               if (event.key === 'Enter') {
@@ -233,7 +235,7 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
             disabled={opening}
             className="rounded bg-gray-800 px-2 py-1 text-xs text-gray-200 hover:bg-gray-700 disabled:opacity-60"
           >
-            Ouvrir
+            {t('sidebar.openShort')}
           </button>
         </div>
         <button
@@ -242,21 +244,21 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
           disabled={initializing}
           className="mt-2 w-full rounded text-xs text-gray-400 hover:text-gray-200 disabled:opacity-60"
         >
-          {initializing ? 'Analyse…' : '⚡ Init projet'}
+          {initializing ? t('sidebar.initBusy') : t('sidebar.init')}
         </button>
       </div>
       {initConfirm && activeFolder && (
         <Modal onClose={() => setInitConfirm(false)}>
           <div className="mb-2 text-sm font-bold text-gray-200">
-            Créer ou remplacer OPENAGENT.md à partir de l’analyse de ce dossier ?
+            {t('sidebar.initConfirm')}
           </div>
           <div className="mb-3 break-all font-mono text-xs text-gray-500">{activeFolder}</div>
           <div className="flex gap-2">
             <button id="oa-init-project-confirm-btn" onClick={() => void confirmInitProject()} className="rounded bg-purple-700 px-3 py-1.5 text-xs text-white hover:bg-purple-600">
-              Confirmer
+              {t('sidebar.confirm')}
             </button>
             <button id="oa-init-project-cancel-btn" onClick={() => setInitConfirm(false)} className="rounded bg-gray-800 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-700">
-              Annuler
+              {t('sidebar.cancel')}
             </button>
           </div>
         </Modal>
@@ -272,7 +274,7 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
           {gitInfo.dirty ? ' ●' : ' ✓'}
         </div>
       )}
-      <div className="px-3 pb-1 pt-3 text-xs uppercase tracking-widest text-gray-600">Historique des dossiers</div>
+      <div className="px-3 pb-1 pt-3 text-xs uppercase tracking-widest text-gray-600">{t('sidebar.history')}</div>
       <div className="flex-1 overflow-y-auto">
         {folders.map(entry => {
           const isActive = entry.path === activeFolder;
@@ -284,7 +286,7 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
               data-path={entry.path}
               data-active={isActive}
               data-permission-waiting={asks ? 'true' : undefined}
-              title={asks ? `Une autorisation attend ta réponse dans ${entry.name} : clique pour l’ouvrir.` : undefined}
+              title={asks ? t('sidebar.waitingTitle', { name: entry.name }) : undefined}
               onClick={() => activate(entry.path).catch(openFailed)}
               className={
                 'oa-folder-entry block w-full border-l-2 px-3 py-2 text-left text-xs ' +
@@ -299,15 +301,15 @@ export function Sidebar({ activeFolder, onActivated, onActiveClosed, refreshToke
               </div>
               {asks && (
                 <div data-testid="oa-folder-permission-waiting" className="mt-0.5 text-[11px] font-medium text-yellow-500">
-                  ⚠ Autorisation en attente
+                  {t('sidebar.waiting')}
                 </div>
               )}
             </button>
             <button
               type="button"
               data-testid="oa-folder-forget"
-              aria-label={`${isActive ? 'Fermer' : 'Retirer'} ${entry.name} de l’historique`}
-              title={isActive ? 'Fermer ce dossier et le retirer de l’historique (les fichiers ne sont pas touchés)' : 'Retirer de l’historique (les fichiers du dossier ne sont pas touchés)'}
+              aria-label={t(isActive ? 'sidebar.forgetClose' : 'sidebar.forgetRemove', { name: entry.name })}
+              title={t(isActive ? 'sidebar.forgetCloseTitle' : 'sidebar.forgetRemoveTitle')}
               onClick={() => {
                 removeFolder(entry.path).then(list => { setFolders(list); if (isActive) onActiveClosed?.(); }).catch(openFailed);
               }}

@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const main = require('../main.cjs');
 
 // Answered by main.cjs itself (native dialogs, the opener, artifacts, updates), before the allow-list.
-const HANDLED_BY_MAIN = ['open-folder', 'open-export', 'artifact-put', 'pick-gguf', 'pick-data-dir', 'pick-knowledge-file', 'update-status', 'update-check', 'update-install-now', 'restart-app', 'open-turn-logs'];
+const HANDLED_BY_MAIN = ['open-folder', 'open-export', 'artifact-put', 'media-url', 'reveal-file', 'pick-gguf', 'pick-data-dir', 'pick-knowledge-file', 'update-status', 'update-check', 'update-install-now', 'restart-app', 'open-turn-logs'];
 
 test('every operation the renderer bridge calls is known to main.cjs', async () => {
   // A new bridge function whose op was forgotten in main.cjs only fails at runtime, with "Opération IPC
@@ -142,6 +142,27 @@ test('isExportFilename accepts exactly the pattern the exporter itself generates
   assert.equal(main.isExportFilename('other.md'), false);
   assert.equal(main.isExportFilename(''), false);
   assert.equal(main.isExportFilename('conversation_20260923_090503.md/../secret'), false, 'no trailing garbage after the extension');
+});
+
+test('open-export opens only an export the worker wrote in this session, in the folder it was written to', () => {
+  const folder = 'D:\\proj';
+  const name = 'conversation_20260923_090503.md';
+  assert.equal(main.wasExported(folder, name), false, 'nothing written yet: even a well-formed name is refused');
+  main.rememberExport(folder, name);
+  assert.equal(main.wasExported(folder, name), true);
+  assert.equal(main.wasExported('d:\\PROJ', name), true, 'Windows paths are not case-sensitive');
+  assert.equal(main.wasExported('D:\\autre', name), false, 'the same name in another folder is another file');
+  assert.equal(main.wasExported(folder, 'conversation_20260923_090504.md'), false, 'another name in the same folder');
+  main.rememberExport('relatif', 'conversation_20260923_090505.md');
+  assert.equal(main.wasExported('relatif', 'conversation_20260923_090505.md'), false, 'a relative folder is never remembered');
+  main.rememberExport(folder, 'a.py');
+  assert.equal(main.wasExported(folder, 'a.py'), false, 'a name that is not an export is never remembered');
+});
+
+test('main.cjs remembers an export from the worker’s answer and checks it before opening', async () => {
+  const source = await readFile(fileURLToPath(new URL('../main.cjs', import.meta.url)), 'utf8');
+  assert.match(source, /rememberExport\(exportFolder, value\?\.filename\)/, 'the answer of export-conversation is recorded');
+  assert.match(source, /if \(!wasExported\(folder, filename\)\) throw/, 'open-export refuses what was not written');
 });
 
 test('internal and unknown operations are not reachable from the page', () => {

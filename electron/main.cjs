@@ -41,6 +41,14 @@ const allowed = new Set(['global-settings','project-settings','save-global-setti
 // by the renderer. Constrains what "open-export" (below) is allowed to open, whatever the folder.
 const EXPORT_FILENAME = /^conversation_\d{8}_\d{6}\.(md|html|json)$/;
 const isExportFilename = name => typeof name === 'string' && EXPORT_FILENAME.test(name);
+// The exports this session's worker wrote (folder + filename, as the page asked for them). "open-export" opens only
+// those: the folder comes from the page, so a name matching the pattern is not enough to open a file elsewhere.
+const writtenExports = new Set();
+const exportKey = (folder, filename) => path.resolve(folder, filename).toLowerCase();
+const rememberExport = (folder, filename) => {
+  if (typeof folder === 'string' && path.isAbsolute(folder) && isExportFilename(filename)) writtenExports.add(exportKey(folder, filename));
+};
+const wasExported = (folder, filename) => writtenExports.has(exportKey(folder, filename));
 
 // The worker reads the active model itself (core/active-model.mts): main.cjs forwards every allowed op as the
 // page sent it, and folds nothing into a payload.
@@ -600,7 +608,8 @@ async function handleBackendRequest(event, request) {
   if (request.op === 'open-export') {
     const { folder, filename } = request.payload || {};
     if (!isExportFilename(filename)) throw new Error('Nom de fichier d’export invalide');
-    if (typeof folder !== 'string' || !folder) throw new Error('Dossier invalide');
+    if (typeof folder !== 'string' || !folder || !path.isAbsolute(folder)) throw new Error('Dossier invalide');
+    if (!wasExported(folder, filename)) throw new Error('Cet export n’a pas été créé par l’application dans cette session');
     const error = await shell.openPath(path.join(folder, filename));
     if (error) throw new Error(error);
     return { opened: true };
@@ -657,7 +666,9 @@ async function handleBackendRequest(event, request) {
   const cap = ipcCapFor(request.op);
   return new Promise((resolve, reject) => {
     const timer = cap === null ? null : setTimeout(() => { pending.delete(id); reject(new Error('Délai IPC dépassé')); }, cap);
-    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+    const isExport = request.op === 'export-conversation';
+    const exportFolder = isExport ? request.payload?.folder : null;
+    pending.set(id, { resolve: value => { clearTimeout(timer); if (isExport) rememberExport(exportFolder, value?.filename); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
     backend.postMessage({ ...request, id });
   });
 }
@@ -771,4 +782,4 @@ if (launchedAsEntry()) {
   }
 }
 
-module.exports = { installPermissionHandlers, restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, afterWorkerDeath, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };
+module.exports = { installPermissionHandlers, restartApp, openTurnLogs, workerOptions, prepareGpuBackend, resolveMainDataHome, prepareDataHome, startupFailure, buildCsp, chooseLoadTarget, handleBackendRequest, stopWorker, hideForQuit, noteWorkerStopped, noteWorkerStarted, quitPath, QUIT_CAP_MS, IPC_CAP_MS, ipcCapFor, isBackendOp, isExportFilename, rememberExport, wasExported, notificationBodyFor, interceptImageConvert, killPerceptionServers, handleWorkerExit, afterWorkerDeath, createLastResort, LAST_RESORT_CLEANUP_CAP_MS };

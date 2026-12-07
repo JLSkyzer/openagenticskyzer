@@ -148,24 +148,22 @@ app.whenReady().then(async () => {
     assert.equal(await inputValue(), DEBUG, 'the draft was replaced, as in the original');
     assert.equal(await js(`document.getElementById('oa-input-ta').selectionStart`), DEBUG.length);
 
-    // ── 5. "/" in an empty box opens the library and is NOT typed ────────────────
+    // ── 5. "/" is an ordinary character, even in an empty box (/compact, plugin commands) ──
     await setInput('');
     press('/');
-    await waitFor(() => exists('[data-testid="oa-prompt-picker"]'), { what: '"/" opens the picker' });
-    await pause(200);
-    assert.equal(await inputValue(), '', 'no stray "/" was typed into the box');
-    assert.equal(await js(`document.getElementById('oa-prompt-filter').value`), '', 'nor in the filter');
-    // Escape closes it (real key), and the box is focused again.
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-    await waitFor(closedNow, { what: 'Escape closes' });
-    assert.equal(await activeId(), 'oa-input-ta');
-    assert.equal(await inputValue(), '', 'closing without choosing leaves the box empty');
-    // In a box that already has text, "/" is an ordinary character.
+    await pause(300);
+    assert.equal(await exists('[data-testid="oa-prompt-picker"]'), false, 'no picker on "/"');
+    assert.equal(await inputValue(), '/', 'the slash is typed normally');
     await setInput('chemin');
     press('/');
     await pause(300);
-    assert.equal(await exists('[data-testid="oa-prompt-picker"]'), false, 'no picker when the box is not empty');
     assert.equal(await inputValue(), 'chemin/', 'the slash is typed normally');
+    // Escape still closes the picker opened by its button, and the box is focused again.
+    await setInput('');
+    await openPicker();
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    await waitFor(closedNow, { what: 'Escape closes' });
+    assert.equal(await activeId(), 'oa-input-ta');
 
     // ── 6. ✕ and the backdrop close it; a click inside the card does not ─────────
     await openPicker();

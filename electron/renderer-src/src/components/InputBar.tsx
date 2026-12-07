@@ -260,11 +260,7 @@ export function InputBar() {
         return;
       }
       if (event.key === 'Escape' && suggestions.length > 0) { setSuggestions([]); return; }
-      if (event.key === '/' && !event.ctrlKey && !event.altKey && !event.metaKey && event.currentTarget.value === '' && slashRef.current.length === 0) {
-        event.preventDefault();
-        setPickerOpen(true);
-        return;
-      }
+      // « / » is typed like any character (/compact, a plugin's command): the prompts open with their button or Ctrl+K.
       // Enter alone sends; Shift/Ctrl/Alt+Enter inserts a newline (native textarea
       // behavior, untouched).
       if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey) {

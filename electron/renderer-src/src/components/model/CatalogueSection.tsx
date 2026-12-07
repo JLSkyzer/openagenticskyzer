@@ -13,6 +13,8 @@ import {
   type RecommendationInput,
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
+import { useT } from '../../i18n/useT';
+import { getLanguage } from '../../../../core/i18n/index.mts';
 import { formatBytes } from '../../../../core/units.mts';
 import {
   closeDropsJob, fitText, formatEta, formatScore, formatSpeed, GATED_TEXT, installErrorText, isActiveJob, isSuspendedJob, jobDoneText, NO_HASH_TEXT,
@@ -51,8 +53,8 @@ function Stars({ score }: { score: Pick<ModelScore, 'stars'> }) {
   );
 }
 
-function variantSize(item: RecommendationInput): string {
-  return item.variant ? formatBytes(item.variant.totalBytes) : 'taille inconnue';
+function variantSize(item: RecommendationInput, t: ReturnType<typeof useT>): string {
+  return item.variant ? formatBytes(item.variant.totalBytes) : t('cat.sizeUnknown');
 }
 
 /** The download's line: progress, speed, remaining time and Annuler; its end in words, with what to do. */
@@ -64,6 +66,7 @@ function DownloadRow({ job, note, projectHasModel, onCancel, onRetry, onDismiss 
   onRetry(): void;
   onDismiss(): void;
 }) {
+  const t = useT();
   const active = isActiveJob(job);
   const suspended = isSuspendedJob(job);
   const figures = job.state === 'downloading'
@@ -80,7 +83,7 @@ function DownloadRow({ job, note, projectHasModel, onCancel, onRetry, onDismiss 
           <progress data-testid="oa-catalogue-progress" max={1} value={progressOf(job)} className="h-1.5 w-full" />
           <div className="flex items-center gap-2">
             <span data-testid="oa-catalogue-download-figures" className="text-xs text-gray-400">{figures}</span>
-            <button type="button" data-testid="oa-catalogue-cancel-btn" onClick={onCancel} className={'ml-auto ' + buttonClass}>Annuler</button>
+            <button type="button" data-testid="oa-catalogue-cancel-btn" onClick={onCancel} className={'ml-auto ' + buttonClass}>{t('cat.cancel')}</button>
           </div>
         </>
       )}
@@ -96,24 +99,24 @@ function DownloadRow({ job, note, projectHasModel, onCancel, onRetry, onDismiss 
           <span data-testid="oa-catalogue-download-done" className="text-xs text-green-500">
             {jobDoneText(job, projectHasModel)}
           </span>
-          <button type="button" onClick={onDismiss} className={'ml-auto ' + buttonClass}>Fermer</button>
+          <button type="button" onClick={onDismiss} className={'ml-auto ' + buttonClass}>{t('cat.close')}</button>
         </div>
       )}
       {job.state === 'error' && (
         <div className="flex flex-col gap-1.5">
           <span data-testid="oa-catalogue-download-error" className="text-xs text-red-400">
-            {job.error ?? 'Le téléchargement a échoué.'} Rien n’a été activé.
+            {job.error ?? t('cat.failed')} {t('cat.nothingActivated')}
           </span>
           <div className="flex items-center gap-2">
-            <button type="button" data-testid="oa-catalogue-retry-btn" onClick={onRetry} className={buttonClass}>Réessayer</button>
-            <button type="button" onClick={onDismiss} className={buttonClass}>Fermer</button>
+            <button type="button" data-testid="oa-catalogue-retry-btn" onClick={onRetry} className={buttonClass}>{t('cat.retry')}</button>
+            <button type="button" onClick={onDismiss} className={buttonClass}>{t('cat.close')}</button>
           </div>
         </div>
       )}
       {job.state === 'cancelled' && (
         <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-500">Téléchargement annulé : rien n’a été installé.</span>
-          <button type="button" onClick={onDismiss} className={'ml-auto ' + buttonClass}>Fermer</button>
+          <span className="text-xs text-gray-500">{t('cat.cancelled')}</span>
+          <button type="button" onClick={onDismiss} className={'ml-auto ' + buttonClass}>{t('cat.close')}</button>
         </div>
       )}
     </div>
@@ -130,6 +133,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
   onInstall(repo: string, variant: string, activate: boolean): void;
   busyKey: string | null;
 }) {
+  const t = useT();
   const action = variantInstall(tools);
   const [answer, setAnswer] = useState<{ variants: CatalogueVariant[]; chosen: string | null; truncated?: true; tokenRefused?: true } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +145,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
     return () => { cancelled = true; };
   }, [repo]);
   if (error) return <div data-testid="oa-catalogue-variants-error" className="text-xs text-red-400">{error}</div>;
-  if (!answer) return <div className="text-xs text-gray-600">Lecture des versions…</div>;
+  if (!answer) return <div className="text-xs text-gray-600">{t('cat.readingVariants')}</div>;
   const incomplete = (
     <>
       {answer.truncated && <span data-testid="oa-catalogue-variants-truncated" className="text-xs text-yellow-600">{VARIANTS_TRUNCATED_TEXT}</span>}
@@ -151,7 +155,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
   if (answer.variants.length === 0) {
     return (
       <div className="flex flex-col gap-1">
-        <span className="text-xs text-gray-500">Aucun fichier .gguf installable dans ce dépôt.</span>
+        <span className="text-xs text-gray-500">{t('cat.noGguf')}</span>
         {incomplete}
       </div>
     );
@@ -161,7 +165,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
     <div data-testid="oa-catalogue-variants" className="flex flex-col gap-1">
       {incomplete}
       <span className="text-xs text-gray-500">
-        Versions disponibles : plus une version est grosse, meilleures sont ses réponses, si ta machine peut la faire tourner.
+        {t('cat.variantsHelp')}
       </span>
       {ordered.map(variant => {
         const chosen = variant.name === answer.chosen;
@@ -180,7 +184,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
               {chosen && <span className="text-purple-400">✓</span>}
               <span className="truncate font-mono text-xs text-gray-200">{variant.name}</span>
               <span className="text-xs text-gray-500">{formatBytes(variant.totalBytes)}</span>
-              {chosen && <span data-testid="oa-catalogue-variant-chosen" className="text-xs text-purple-300">Choisie pour ta machine</span>}
+              {chosen && <span data-testid="oa-catalogue-variant-chosen" className="text-xs text-purple-300">{t('cat.chosen')}</span>}
               {installable && (
                 <button
                   type="button"
@@ -212,6 +216,7 @@ function VariantList({ repo, tools, onInstall, busyKey }: {
  * folder has its own model, so an activated install becomes the default model but does not answer here.
  */
 export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled(): void; projectHasModel: boolean }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -344,7 +349,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
 
   return (
     <div data-testid="oa-catalogue" data-open={open ? 'true' : undefined} className="mt-4">
-      <div className="mb-2 text-xs uppercase tracking-widest text-gray-500">Catalogue Hugging Face</div>
+      <div className="mb-2 text-xs uppercase tracking-widest text-gray-500">{t('cat.title')}</div>
 
       {shownJobs.length > 0 && (
         <div data-testid="oa-catalogue-downloads" className="mb-3 flex flex-col gap-1.5">
@@ -370,11 +375,10 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
       {!open && (
         <div className="flex flex-col gap-2 rounded-lg px-3 py-3" style={{ background: '#1a0f2e', border: '1px solid #4c1d95' }}>
           <span className="text-xs text-gray-300">
-            Tu ne sais pas quel modèle choisir ? Le catalogue regarde ce que ta machine peut faire tourner et te recommande
-            un modèle qui sait utiliser les outils. Un clic l’installe et l’active.
+            {t('cat.intro')}
           </span>
           <button type="button" data-testid="oa-catalogue-open-btn" onClick={() => setOpen(true)} className={'self-start ' + primaryClass}>
-            Trouver un modèle pour ma machine
+            {t('cat.open')}
           </button>
         </div>
       )}
@@ -383,13 +387,13 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
         <>
           {loading && (
             <div data-testid="oa-catalogue-loading" className="mb-3 text-xs text-gray-500">
-              Recherche des modèles adaptés à ta machine… (cela peut prendre quelques secondes)
+              {t('cat.searching')}
             </div>
           )}
           {listError && !loading && (
             <div data-testid="oa-catalogue-list-error" className="mb-3 flex items-center gap-2">
               <span className="text-xs text-red-400">{listError}</span>
-              <button type="button" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={buttonClass}>Réessayer</button>
+              <button type="button" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={buttonClass}>{t('cat.retry')}</button>
             </div>
           )}
 
@@ -402,7 +406,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
               <span className="text-xs text-yellow-600">{toolsCutText(relook)}</span>
               {relook === 'offer' && (
                 <button type="button" data-testid="oa-catalogue-relook-btn" onClick={() => setRelooks(count => count + 1)} className={buttonClass}>
-                  Vérifier à nouveau
+                  {t('cat.recheck')}
                 </button>
               )}
             </div>
@@ -428,7 +432,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span data-testid="oa-catalogue-card-name" className="truncate font-mono text-sm text-gray-100">{recItem.model.id}</span>
                     <Stars score={recItem.score} />
-                    <span className="text-xs text-gray-500">{variantSize(recItem)}</span>
+                    <span className="text-xs text-gray-500">{variantSize(recItem, t)}</span>
                   </div>
                   <span data-testid="oa-catalogue-card-sentence" className="text-xs text-gray-400">{recItem.score.sentence}</span>
                 </>
@@ -443,20 +447,20 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
                     onClick={() => void install(recItem.model.id, recItem.variant!.name, true)}
                     className={primaryClass}
                   >
-                    Installer et utiliser
+                    {t('cat.installUse')}
                   </button>
-                  {runningFor(recItem.model.id, recItem.variant.name) && <span className="text-xs text-gray-500">Téléchargement en cours, ci-dessus.</span>}
+                  {runningFor(recItem.model.id, recItem.variant.name) && <span className="text-xs text-gray-500">{t('cat.downloading')}</span>}
                   {slowNote(recItem.score.fit) && <span data-testid="oa-catalogue-slow" className="text-xs text-yellow-600">{slowNote(recItem.score.fit)}</span>}
                 </div>
               )}
               {rec.kind === 'try' && recItem && (
                 <button type="button" data-testid="oa-catalogue-try-btn" onClick={() => showDetail(recItem.model.id)} className={'self-start ' + buttonClass}>
-                  Voir ses versions
+                  {t('cat.seeVersions')}
                 </button>
               )}
               {rec.kind === 'none' && (rec.reason === 'offline' || rec.reason === 'rate-limited') && (
                 <button type="button" data-testid="oa-catalogue-retry-list-btn" onClick={() => { freshListing(); setReloads(count => count + 1); }} className={'self-start ' + buttonClass}>
-                  Réessayer
+                  {t('cat.retry')}
                 </button>
               )}
             </div>
@@ -468,14 +472,14 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
               value={query}
               onChange={event => setQuery(event.target.value)}
               maxLength={200}
-              placeholder="Chercher un modèle (ex. qwen, coder, 7B)"
+              placeholder={t('cat.searchPlaceholder')}
               className="min-w-0 flex-1 rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={fieldStyle}
             />
-            <button type="submit" data-testid="oa-catalogue-search-btn" className={buttonClass}>Rechercher</button>
+            <button type="submit" data-testid="oa-catalogue-search-btn" className={buttonClass}>{t('cat.search')}</button>
             <select
               data-testid="oa-catalogue-sort"
-              aria-label="Trier par"
+              aria-label={t('cat.sortBy')}
               value={sort}
               onChange={event => { freshListing(); setSort(event.target.value as CatalogueSortChoice); }}
               className="rounded px-2 py-1 text-xs text-gray-200 outline-none"
@@ -486,7 +490,7 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
           </form>
 
           {view && !loading && items.length === 0 && view.error === null && (
-            <div className="text-xs text-gray-600">Aucun modèle trouvé pour cette recherche.</div>
+            <div className="text-xs text-gray-600">{t('cat.none')}</div>
           )}
           <ul data-testid="oa-catalogue-list" className="flex flex-col gap-1">
             {!loading && items.map(item => {
@@ -510,10 +514,10 @@ export function CatalogueSection({ onInstalled, projectHasModel }: { onInstalled
                   >
                     <span className="truncate font-mono text-xs text-gray-200">{repo}</span>
                     {item.model.gated
-                      ? <span data-testid="oa-catalogue-gated" className="rounded bg-gray-800 px-1.5 py-0.5 text-xs text-yellow-500">Accès restreint</span>
+                      ? <span data-testid="oa-catalogue-gated" className="rounded bg-gray-800 px-1.5 py-0.5 text-xs text-yellow-500">{t('cat.gated')}</span>
                       : <Stars score={item.score} />}
-                    <span className="ml-auto text-xs text-gray-500">{item.model.gated ? '' : variantSize(item)}</span>
-                    <span className="text-xs text-gray-600">{item.model.downloads.toLocaleString('fr-FR')} téléchargements</span>
+                    <span className="ml-auto text-xs text-gray-500">{item.model.gated ? '' : variantSize(item, t)}</span>
+                    <span className="text-xs text-gray-600">{t('cat.downloads', { count: item.model.downloads.toLocaleString(getLanguage() === 'en' ? 'en-US' : 'fr-FR') })}</span>
                   </button>
                   {isOpen && (
                     <div data-testid="oa-catalogue-detail" className="mt-2 flex flex-col gap-2">

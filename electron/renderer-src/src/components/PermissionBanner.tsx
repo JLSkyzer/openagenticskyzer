@@ -3,6 +3,7 @@ import { useChat } from '../state/ChatProvider';
 import { cleanIpcError } from '../ipc/errors';
 import { permissionView } from '../state/permission-view';
 import type { PendingPermission } from '../state/reducer';
+import { useT } from '../i18n/useT';
 
 // chat.py::permission_banner: orange/yellow banner, the tool and its arguments, 3 buttons — Toujours (blue,
 // always=true: this tool, this project, until the app closes), Autoriser (green), Refuser (red). What the call touches is
@@ -19,6 +20,7 @@ export function PermissionBanner() {
 
 function PermissionRequest({ pending }: { pending: PendingPermission }) {
   const { decide } = useChat();
+  const t = useT();
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const view = permissionView(pending);
@@ -32,7 +34,7 @@ function PermissionRequest({ pending }: { pending: PendingPermission }) {
     try {
       await decide(allow, always);
     } catch (reason) {
-      setError(`La décision n’a pas pu être transmise : ${cleanIpcError(reason)}`);
+      setError(t('permission.sendFailed', { reason: cleanIpcError(reason) }));
       setDeciding(false);
     }
   };
@@ -55,7 +57,7 @@ function PermissionRequest({ pending }: { pending: PendingPermission }) {
             >
               {command.slice(0, MAX_SHOWN_COMMAND)}
             </pre>
-            {command.length > MAX_SHOWN_COMMAND && <span className="text-yellow-600">… commande tronquée à l’affichage ({command.length} caractères)</span>}
+            {command.length > MAX_SHOWN_COMMAND && <span className="text-yellow-600">{t('permission.truncated', { count: command.length })}</span>}
           </>
         ) : (
           <>
@@ -71,7 +73,7 @@ function PermissionRequest({ pending }: { pending: PendingPermission }) {
             ))}
             {view.truncated && (
               <details data-testid="oa-permission-detail" className="mt-1">
-                <summary className="cursor-pointer text-gray-500 hover:text-gray-300">Voir tous les arguments</summary>
+                <summary className="cursor-pointer text-gray-500 hover:text-gray-300">{t('permission.allArgs')}</summary>
                 <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded bg-black/40 p-2 font-mono text-[11px] text-gray-200">
                   {view.detail}
                 </pre>
@@ -86,21 +88,21 @@ function PermissionRequest({ pending }: { pending: PendingPermission }) {
           disabled={deciding}
           className="rounded bg-blue-700 px-3 py-1 font-bold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60"
         >
-          Toujours (cette session)
+          {t('permission.always')}
         </button>
         <button
           onClick={() => void choose(true, false)}
           disabled={deciding}
           className="rounded bg-green-700 px-3 py-1 font-bold text-white hover:bg-green-800 disabled:cursor-wait disabled:opacity-60"
         >
-          Autoriser
+          {t('permission.allow')}
         </button>
         <button
           onClick={() => void choose(false, false)}
           disabled={deciding}
           className="rounded bg-red-700 px-3 py-1 font-bold text-white hover:bg-red-800 disabled:cursor-wait disabled:opacity-60"
         >
-          Refuser
+          {t('permission.deny')}
         </button>
       </div>
       {error && (

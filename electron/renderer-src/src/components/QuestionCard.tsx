@@ -3,6 +3,7 @@ import { useChat } from '../state/ChatProvider';
 import { cleanIpcError } from '../ipc/errors';
 import type { PendingQuestion } from '../state/reducer';
 import { answerReady, toAnswers, type DraftAnswer } from '../state/question-view';
+import { useT } from '../i18n/useT';
 
 // The agent's questions (ask_questions), one at a time: the options as radio buttons (one choice) or checkboxes (several),
 // an « Autre » that opens a text field, Retour to the previous question, Suivant / Envoyer, and Ignorer.
@@ -15,6 +16,7 @@ export function QuestionCard() {
 
 function Questions({ pending }: { pending: PendingQuestion }) {
   const { answer } = useChat();
+  const t = useT();
   const [step, setStep] = useState(0);
   const [drafts, setDrafts] = useState<DraftAnswer[]>(() => pending.questions.map(() => ({ selected: [], otherOn: false, other: '' })));
   const [sending, setSending] = useState(false);
@@ -37,7 +39,7 @@ function Questions({ pending }: { pending: PendingQuestion }) {
     setSending(true);
     setError(null);
     try { await answer(value); }
-    catch (reason) { setError(`La réponse n’a pas pu être transmise : ${cleanIpcError(reason)}`); setSending(false); }
+    catch (reason) { setError(t('question.sendFailed', { reason: cleanIpcError(reason) })); setSending(false); }
   };
 
   const box = 'flex cursor-pointer items-start gap-2 rounded-lg px-3 py-2 text-xs text-gray-200';
@@ -45,7 +47,7 @@ function Questions({ pending }: { pending: PendingQuestion }) {
     <div data-testid="oa-question-card" className="mx-4 my-2 rounded-xl p-4" style={{ background: '#111827', border: '1px solid #4c1d95' }}>
       <div className="mb-1 flex items-center gap-2 text-[11px] text-gray-500">
         {question.header && <span className="rounded bg-purple-900 px-2 py-0.5 text-purple-200">{question.header}</span>}
-        <span>Question {step + 1} sur {pending.questions.length}</span>
+        <span>{t('question.step', { n: step + 1, total: pending.questions.length })}</span>
       </div>
       <div className="mb-3 text-sm text-gray-100">{question.question}</div>
       <div className="flex flex-col gap-1.5">
@@ -58,14 +60,14 @@ function Questions({ pending }: { pending: PendingQuestion }) {
         <label className={box} style={{ background: draft.otherOn ? '#1a0f2e' : '#1a1a1a', border: draft.otherOn ? '1px solid #4c1d95' : '1px solid #2a2a2a' }}>
           <input type={question.multiple ? 'checkbox' : 'radio'} name={`q${step}`} checked={draft.otherOn} onChange={toggleOther} className="mt-0.5" />
           <span className="flex-1">
-            <span className="font-medium">Autre</span>
+            <span className="font-medium">{t('question.other')}</span>
             {draft.otherOn && (
               <input
                 autoFocus
                 data-testid="oa-question-other"
                 value={draft.other}
                 onChange={event => update({ other: event.target.value })}
-                placeholder="Écris ta réponse…"
+                placeholder={t('question.placeholder')}
                 className="mt-1 w-full rounded px-2 py-1 text-xs text-gray-200 outline-none"
                 style={{ background: '#0d0d0d', border: '1px solid #2a2a2a' }}
               />
@@ -75,11 +77,11 @@ function Questions({ pending }: { pending: PendingQuestion }) {
       </div>
       {error && <div className="mt-2 text-xs text-red-400">{error}</div>}
       <div className="mt-3 flex items-center gap-2">
-        <button type="button" disabled={step === 0 || sending} onClick={() => setStep(step - 1)} className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-30">← Retour</button>
+        <button type="button" disabled={step === 0 || sending} onClick={() => setStep(step - 1)} className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-30">{t('question.back')}</button>
         <button type="button" data-testid="oa-question-next" disabled={!answerReady(draft) || sending} onClick={() => (last ? void submit(toAnswers(drafts)) : setStep(step + 1))} className="rounded-lg bg-purple-600 px-4 py-1.5 text-xs text-white hover:bg-purple-700 disabled:opacity-40">
-          {last ? 'Envoyer' : 'Suivant →'}
+          {last ? t('question.send') : t('question.next')}
         </button>
-        <button type="button" disabled={sending} onClick={() => void submit(null)} className="ml-auto text-xs text-gray-500 hover:text-gray-300">Ignorer</button>
+        <button type="button" disabled={sending} onClick={() => void submit(null)} className="ml-auto text-xs text-gray-500 hover:text-gray-300">{t('question.skip')}</button>
       </div>
     </div>
   );

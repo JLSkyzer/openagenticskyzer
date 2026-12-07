@@ -31,6 +31,7 @@ import { builtInTools } from './core/builtin-tools.mts';
 import { readSentFile, sentFileTools } from './core/sent-files.mts';
 import { undoTools } from './core/file-history-tools.mts';
 import { skillTools } from './core/skills-tools.mts';
+import { syncSkills } from './core/skills-sync.mts';
 import { approveHooksFile, hooksStatus, isHooksFileApproved, loadHookFiles, runBeforeToolHooks } from './core/hooks.mts';
 import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
 import { askQuestionsTool } from './core/ask-questions-tool.mts';
@@ -412,6 +413,13 @@ const prunedLogs = await pruneTurnLogs(dataHome, new Date()).catch(error => { co
 const prunedBySize = await pruneTurnLogsBySize(dataHome).catch(error => { console.error(`[turn-log] plafond non appliqué : ${error instanceof Error ? error.message : error}`); return []; });
 await recordMaintenance(dataHome, { archived: cleanupResult.cleaned, failed: cleanupResult.failed, logsRemoved: prunedLogs.length + prunedBySize.length })
   .catch(error => console.error(`[data-home] date de purge non écrite : ${error instanceof Error ? error.message : error}`));
+// P-011 (ideas 45-47): with the setting on, the skills of ~/.claude/skills are copied at start. Read-only on Claude's side,
+// conflicts are left untouched; a failure is logged and never stops the worker.
+const claudeSkillsDir = process.env.OPENAGENT_CLAUDE_SKILLS_DIR || join(process.env.USERPROFILE || process.env.HOME || '', '.claude', 'skills');
+if ((await settings.global().catch(() => ({}))).sync_claude_skills === true) {
+  await syncSkills(dataHome, claudeSkillsDir).then(report => { if (report.copied || report.conflicts) console.error(`[sync] compétences : ${report.copied} copiée(s), ${report.conflicts} conflit(s)`); })
+    .catch(error => console.error(`[sync] compétences non synchronisées : ${error instanceof Error ? error.message : error}`));
+}
 // index_status parity: main.py sets state.active_folder to the last-used folder at startup when
 // restore_last_folder is on, and a background thread indexes it from there. This worker mirrors
 // that for the INDEX only (pre-warms it) — it does not select a folder as "active" in the renderer,
@@ -454,7 +462,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'maintenance-status', 'performance-summary', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'maintenance-status', 'performance-summary', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -2612,6 +2620,7 @@ async function handle(message) {
     if (op === 'transcribe-mic') result = await transcribeMic(payload);
     if (op === 'maintenance-status') result = await readMaintenance(dataHome);
     if (op === 'hooks-status') result = await hooksStatus(dataHome, typeof payload.folder === 'string' && payload.folder ? payload.folder : null);
+    if (op === 'skills-sync') result = await syncSkills(dataHome, claudeSkillsDir, { dryRun: payload.dryRun !== false });
     if (op === 'performance-summary') result = await readPerformance(dataHome);
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {

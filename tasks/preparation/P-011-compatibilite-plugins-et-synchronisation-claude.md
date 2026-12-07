@@ -83,6 +83,11 @@
 - **Écartées (2)** : 52 (écriture dans les transcripts Claude) et 54 (import manuel de l'export claude.ai).
 - **Idée 48, précisée** : le modèle retenu est **global + projet**. Un `~/.openagent/OPENAGENT.md` s'applique à tous les projets ; un `OPENAGENT.md` dans chaque dossier de projet le complète, et le plus proche l'emporte. Aujourd'hui, `electron/core/context.mts:22-27` ne lit qu'un fichier de projet (OPENAGENT.md, puis CLAUDE.md en repli), sans fichier global. Claude fonctionne de la même façon : `~/.claude/CLAUDE.md` pour le global, `./CLAUDE.md` ou `./.claude/CLAUDE.md` pour le projet, ces derniers chargés en remontant l'arborescence ([documentation mémoire de Claude Code](https://code.claude.com/docs/en/memory), consultée 2026-12-04, recherche web). Les sources secondaires divergent sur la priorité entre fichiers locaux et fichiers de projet : à vérifier avant de figer la règle.
 
+## Avancement (2026-12-07)
+
+- **Lot 1 fait : idées 45, 46, 47 pour les skills.** Copie de `~/.claude/skills` vers `<données>/skills/` (copiés, pas lus à la volée), au lancement si `sync_claude_skills` est activé (désactivé par défaut) ou à la demande depuis Réglages › Général › Synchronisation, avec « Voir ce qui sera copié ». Règle de conflit par empreinte (`skills-sync.json`) : un seul côté modifié se met à jour, les deux côtés modifiés sont un conflit laissé tel quel, rien n'est supprimé, `~/.claude` n'est jamais écrit.
+- **Restent** : 48 (OPENAGENT.md global + projet), 49 et 50 (hooks et serveurs MCP importés), 51 (conversations en lecture seule), 53 (mémoire commune), 55 (copie avant purge), et la synchronisation de `.mcp.json`, de `memory/` et de `CLAUDE.md` de l'idée 46.
+
 ## Idée 56 (ajoutée le 2026-12-04 ; **retenue**, interrupteurs par catégorie, pas par fichier)
 
 - **Proposition** : un onglet « 🔄 Synchronisation » dans `SettingsDialog.tsx`, à côté des huit onglets existants (`electron/renderer-src/src/components/settings/`, vérifié). Un interrupteur par catégorie : skills, `.mcp.json`, mémoire (`memory/`), `CLAUDE.md`, transcripts Claude Code, hooks (désactivés et non modifiables ici, voir idée 49). Un bouton « voir ce qui sera copié » avant toute synchronisation, un journal des copies et la liste des conflits. Une case « synchroniser au lancement » permet de couper le mécanisme entièrement.

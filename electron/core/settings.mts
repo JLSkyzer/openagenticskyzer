@@ -25,6 +25,8 @@ export const globalDefaults = {
   idle_unload_minutes: 0,
   // « Crochets » (Réglages › Permissions, P-010 idea 35): the user's hooks.json files run before tool calls. false cuts them all.
   hooks_enabled: true,
+  // « Synchronisation » (P-011 ideas 45-47): copy the skills of ~/.claude/skills into the data home at each start. Off by default.
+  sync_claude_skills: false,
   // « Longueur maximale de la réflexion » (Matériel): the built-in engine's cap on thought tokens per reply. null: no
   // limit, and no `budgets` sent at all — the request is today's (local-engine.mts::thoughtBudget).
   max_thought_tokens: null as number | null,
@@ -72,6 +74,7 @@ const globalRules: Record<string, Rule> = {
   local_context: choice(16384, 32768, 65536, 131072, 'max'),
   idle_unload_minutes: choice(0, 5, 15, 30, 60),
   hooks_enabled: bool,
+  sync_claude_skills: bool,
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),
   index_gpu: bool,

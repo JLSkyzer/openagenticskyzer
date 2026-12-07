@@ -99,7 +99,7 @@ test('LISEZMOI.txt files every entry under one of the four categories, each name
     'trusted-projects.json', 'project-models.json', 'perception-models.json', 'project-perception.json', 'redirect.json', 'memory.md',
     'learnings.jsonl', 'knowledge/', 'tools/', 'models/', 'models/perception/', 'project-memory/', 'retention-archive/', '<projet>/.openagent/',
     'model-downloads.json', 'catalogue-installs.json', 'estimates.v3.json', 'mcp-status.json', 'cuda-pack/', 'perception/',
-    'logs/turns/', 'logs/updates.jsonl', 'maintenance.json', 'logs/process-errors.jsonl', 'skills/', 'logs/skill-runs.jsonl', 'hooks.json', 'hooks-approved.json', README_FILE]);
+    'logs/turns/', 'logs/updates.jsonl', 'maintenance.json', 'logs/process-errors.jsonl', 'skills/', 'logs/skill-runs.jsonl', 'hooks.json', 'hooks-approved.json', 'skills-sync.json', README_FILE]);
   for (const { name } of DATA_HOME_ENTRIES) assert.ok(explicit.has(name), `${name} has an explicit category`);
   assert.equal(explicit.size, DATA_HOME_ENTRIES.length, 'no category names an entry that does not exist');
   assert.deepEqual(DATA_CATEGORIES.map(category => category.id), ['reglages', 'donnees', 'caches', 'journaux']);

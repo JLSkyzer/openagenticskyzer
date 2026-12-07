@@ -1,4 +1,5 @@
 import type { PerformanceSummary } from '../../../core/perf-summary.mts';
+import type { SyncReport as SyncReportView } from '../../../core/skills-sync.mts';
 import type {
   AgentEvent,
   Attachment,
@@ -354,6 +355,11 @@ export interface HooksFileStatus {
 }
 export function hooksStatus(folder: string | null): Promise<HooksFileStatus[]> {
   return request('hooks-status', { folder });
+}
+
+// P-011: copy of Claude's skills into openagent. dryRun true computes the plan and writes nothing.
+export function skillsSync(dryRun: boolean): Promise<SyncReportView> {
+  return request('skills-sync', { dryRun });
 }
 
 // The speed board (core/perf-summary.mts): figures read back from the turn log, the last 14 days at most.

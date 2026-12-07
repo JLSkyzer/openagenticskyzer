@@ -1,7 +1,7 @@
 # P-006 — Tests, documentation et packaging
 
 - **Date** : 2026-12-04
-- **Statut** : brouillon
+- **Statut** : fait le 2026-12-08 — idée 26 : `window-tests-registered.test.mts` vérifie que chaque test de fenêtre a son lanceur et son entrée `npm run test:*` ; idée 18 : la CSP (`renderer-loading.test.mts`) et la mort du worker (`main-worker-death.test.mts`) étaient déjà couvertes ; README Node 24 correct (seul `@types/node` est en 26).
 - **Question posée** : quels points de tests, de documentation et de packaging doivent être revus ?
 - **Périmètre** : `electron/tests/`, `electron/package.json`, `electron/scripts/`, `README.md`, `docs/superpowers/specs/`.
 

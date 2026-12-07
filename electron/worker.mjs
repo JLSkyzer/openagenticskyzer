@@ -1310,6 +1310,18 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     post({ kind, ...extra, ...(durationMs >= LONG_RUN_MS ? { longRunning: true, durationMs } : {}) });
   };
   let collected = [];
+  // Crash safety: the file is also written while the turn runs (the user's message first, then after each message
+  // of the agent), so an app crash loses at most the last step. Writes are chained (never two at once); a failed
+  // checkpoint is ignored, the final save of the turn still reports its own failure. A call still waiting for its
+  // result is closed in the checkpoint only, never in `accumulated`.
+  let checkpointChain = Promise.resolve();
+  const checkpoint = () => {
+    if (!collected.length) return;
+    checkpointChain = checkpointChain.then(() => {
+      const { messages } = closeDanglingCalls(accumulated, 'Interrompu : l’application s’est arrêtée avant la fin de ce tour');
+      return conversations.save(folder, branchId, [...collected, ...messages]);
+    }).catch(() => { /* the end of the turn saves again */ });
+  };
   // Tracks the assistant text currently streaming in, so a Stop mid-delta (before
   // agent.mts ever emits the completed 'message') still has something to persist and
   // show — cleared once that turn's real 'message' event lands. Declared here (not
@@ -1415,6 +1427,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     attachments = await untilAborted(saveAttachments(folder, attachments), controller.signal);
     // What was typed stays in `content`; the files ride beside it and are expanded only when the model is called.
     collected = [...history, { role: 'user', content: text, ...(attachments.length ? { attachments } : {}) }];
+    checkpoint();
     // A stop during « preparing » is not held up by the tools or the instructions (M-c): each wait is cut short.
     const registered = await untilAborted(registerTools(folder), controller.signal);
     const { effective, projectTrust } = registered;
@@ -1605,6 +1618,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       }
       if (kind === 'message') {
         accumulated.push(rest.message);
+        checkpoint();
         if (rest.message.role === 'assistant') {
           partialText = ''; partialReasoning = '';
           const { content, reasoning, tool_calls: toolCalls = [] } = rest.message;
@@ -1690,6 +1704,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     });
     const timing = clock.timing();
     withTiming(result, collected.length, timing);
+    await checkpointChain;
     await conversations.save(folder, branchId, result);
     await endPerception();
     await endLog({ event: 'end', kind: 'done', timing });
@@ -1737,6 +1752,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // A save that fails is logged and said in the turn (C3): a notice before the end, and in an error's message — the
     // screen shows these messages, the file does not hold them.
     let saveFailure = null;
+    await checkpointChain;
     if (collected.length) {
       try { await conversations.save(folder, branchId, [...collected, ...produced]); }
       catch (error) {

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useT } from '../../i18n/useT';
 import { Group, Row, Section } from './parts';
 
 // Mirrors settings.py's Apparence tab: two theme buttons and a color input. Both apply
@@ -8,6 +9,7 @@ import { Group, Row, Section } from './parts';
 // A refused save (after a data-folder move) is undone by ThemeProvider; its reason is shown
 // here, on one line, rather than one toast per step of the accent picker.
 export function AppearanceTab() {
+  const t = useT();
   const { theme, accent, setTheme, setAccent } = useTheme();
   const [refusal, setRefusal] = useState<string | null>(null);
   const themeButton = (id: string, name: 'dark' | 'light', label: string) => (
@@ -29,15 +31,15 @@ export function AppearanceTab() {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Section title="Apparence" badge="GLOBAL" />
+        <Section title={t('set.app.title')} badge="GLOBAL" />
         <Group>
-          <Row label="Thème" hint="Sombre ou clair, appliqué immédiatement">
+          <Row label={t('set.app.theme')} hint={t('set.app.themeHint')}>
             <div className="flex gap-2">
-              {themeButton('oa-theme-dark-btn', 'dark', '🌙 Sombre')}
-              {themeButton('oa-theme-light-btn', 'light', '☀️ Clair')}
+              {themeButton('oa-theme-dark-btn', 'dark', t('set.app.dark'))}
+              {themeButton('oa-theme-light-btn', 'light', t('set.app.light'))}
             </div>
           </Row>
-          <Row label="Couleur d’accent" hint="Format #RRGGBB" last>
+          <Row label={t('set.app.accent')} hint={t('set.app.accentHint')} last>
             <input
               id="oa-accent-input"
               type="color"
@@ -49,7 +51,7 @@ export function AppearanceTab() {
         </Group>
         {refusal && (
           <p data-testid="oa-appearance-refused" role="alert" className="mt-2 text-xs" style={{ color: '#f87171' }}>
-            Non enregistré : {refusal}
+            {t('set.app.refused', { reason: refusal })}
           </p>
         )}
       </div>

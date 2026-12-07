@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTheme } from '../../theme/ThemeProvider';
+import { useT } from '../../i18n/useT';
 import { AppearanceTab } from './AppearanceTab';
 import { ContextTab } from './ContextTab';
 import { DangerTab } from './DangerTab';
@@ -40,6 +41,7 @@ interface SettingsDialogProps {
 }
 
 export function SettingsDialog({ activeFolder, initialTab = 'general', tabRequest = 0, onClose, onHistoryCleared, onFolderRemoved }: SettingsDialogProps) {
+  const t = useT();
   const [tab, setTab] = useState<TabId>(initialTab);
   useEffect(() => { setTab(initialTab); }, [initialTab, tabRequest]);
   const draft = useSettingsDraft();
@@ -98,16 +100,16 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
   const shownError = outcome ? outcome.error : draft.error;
 
   const tabs: Array<{ id: TabId; label: string }> = [
-    { id: 'general', label: '🌐 Général' },
-    { id: 'appearance', label: '🎨 Apparence' },
-    { id: 'context', label: '🧠 Contexte & Mémoire' },
-    { id: 'hardware', label: '🖥️ Matériel' },
-    { id: 'models', label: '📚 Modèles' },
-    { id: 'perception', label: '👁️ Perception' },
-    { id: 'permissions', label: '🔒 Permissions' },
-    { id: 'tools', label: '🧩 Outils' },
-    { id: 'folder', label: `📁 ${activeFolder ? basename(activeFolder) : 'Dossier'}` },
-    { id: 'danger', label: '⚠️ Danger' },
+    { id: 'general', label: t('set.tab.general') },
+    { id: 'appearance', label: t('set.tab.appearance') },
+    { id: 'context', label: t('set.tab.context') },
+    { id: 'hardware', label: t('set.tab.hardware') },
+    { id: 'models', label: t('set.tab.models') },
+    { id: 'perception', label: t('set.tab.perception') },
+    { id: 'permissions', label: t('set.tab.permissions') },
+    { id: 'tools', label: t('set.tab.tools') },
+    { id: 'folder', label: `📁 ${activeFolder ? basename(activeFolder) : t('set.tab.folder')}` },
+    { id: 'danger', label: t('set.tab.danger') },
   ];
 
   const panels: Record<TabId, ReactNode> = {
@@ -141,7 +143,7 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
         className="flex shrink-0 flex-col py-4"
         style={{ width: 200, background: '#111', borderRight: '1px solid #1e1e1e' }}
       >
-        <div className="px-4 pb-2 text-xs uppercase tracking-widest text-gray-600">Paramètres</div>
+        <div className="px-4 pb-2 text-xs uppercase tracking-widest text-gray-600">{t('set.title')}</div>
         {tabs.map(entry => {
           const active = entry.id === tab;
           return (
@@ -172,14 +174,14 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
             disabled={!draft.loaded || draft.saving || projectDraft.saving || footerSaving}
             className="rounded-lg bg-purple-600 px-4 py-2 text-xs text-white hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Enregistrer
+            {t('set.save')}
           </button>
           <button
             id="oa-settings-close-btn"
             onClick={requestClose}
             className="rounded-lg bg-gray-800 px-4 py-2 text-xs text-gray-300 hover:bg-gray-700"
           >
-            Fermer
+            {t('set.close')}
           </button>
           {shownStatus && (
             <span data-testid="oa-settings-status" className="text-xs text-green-500">
@@ -214,10 +216,11 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
 
 // Fermer or Échap over edits not yet saved: nothing is thrown away without the user's say.
 function UnsavedConfirm({ saving, onKeep, onDiscard, onSave }: { saving: boolean; onKeep(): void; onDiscard(): void; onSave(): void }) {
+  const t = useT();
   return (
     <Modal onClose={onKeep}>
       <div data-testid="oa-settings-unsaved" className="mb-3 text-sm">
-        Tu as des modifications non enregistrées. Que veux-tu en faire ?
+        {t('set.unsaved')}
       </div>
       <div className="flex justify-end gap-2">
         <button
@@ -226,7 +229,7 @@ function UnsavedConfirm({ saving, onKeep, onDiscard, onSave }: { saving: boolean
           disabled={saving}
           className="rounded bg-purple-600 px-3 py-1.5 text-xs text-white hover:bg-purple-700 disabled:opacity-60"
         >
-          Enregistrer et fermer
+          {t('set.unsavedSave')}
         </button>
         <button
           id="oa-settings-unsaved-discard-btn"
@@ -234,10 +237,10 @@ function UnsavedConfirm({ saving, onKeep, onDiscard, onSave }: { saving: boolean
           disabled={saving}
           className="rounded bg-red-900 px-3 py-1.5 text-xs text-red-300 hover:bg-red-800 disabled:opacity-60"
         >
-          Abandonner les modifications
+          {t('set.unsavedDiscard')}
         </button>
         <button id="oa-settings-unsaved-keep-btn" onClick={onKeep} className="rounded bg-gray-800 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-700">
-          Continuer
+          {t('set.unsavedKeep')}
         </button>
       </div>
     </Modal>

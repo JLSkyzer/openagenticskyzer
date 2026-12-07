@@ -3919,5 +3919,5 @@ Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-0
 ### Mise à jour (2026-12-07, fin de session)
 **Pack CUDA : décision RÉGLÉE, rien à décider.** La release GitHub v0.2.0 contient le pack (openagent-cuda-pack-3.21.1-win-x64.part1, 561616523 octets, identique au manifeste) et l'adresse répond 200. Empreinte non recontrôlée par téléchargement. Un changement de version de node-llama-cpp demandera de republier un pack (release-win.cjs, dry-run d'abord).
 **Fait depuis** : lecteur vidéo dans la bulle, send_file sans limite de taille, sauvegarde de la conversation pendant le tour, P-010 (lots 1 à 5, idée 35 laissée de côté), find_skill. **P-011 sauté pour l'instant.** Build « au cas où » sauté.
-**Reste** : quatre tests de fenêtre vers Réglages › Modèles ; tests utilisateur (Installer FFmpeg, undo_edit, use_skill/find_skill, sauvegarde pendant tour).
+**Abandonné (décision utilisateur)** : les quatre tests de fenêtre, l'app fonctionne déjà. **Reste** : tests utilisateur (Installer FFmpeg, undo_edit, use_skill/find_skill, sauvegarde pendant tour).
 

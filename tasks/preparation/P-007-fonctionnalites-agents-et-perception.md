@@ -1,7 +1,8 @@
 # P-007 — Fonctionnalités : agents avec outils, perception et mode « auto »
 
 - **Date** : 2026-12-04
-- **Statut** : brouillon
+- **Statut** : fait (garde-fous et vision) ; import de conversation et plusieurs modèles en attente de décision
+- **Mise à jour 2026-12-07** : idées 11 et 23 (avertissement du mode « auto », commit `3b99682`) et 27 (fichiers secrets refusés par les outils de fichiers) faites ; vision livrée (`look_at_image`, `listen_to_audio`, `look_at_video`). Aucun import de conversation dans le code (recherche refaite).
 - **Question posée** : quelles fonctionnalités demandées (agents avec outils, perception, plusieurs modèles, import et export) doivent être préparées, et dans quel ordre ?
 - **Périmètre** : `electron/core/` (outils, agent, modèles), `tasks/todo.md`, `tasks/plus-tard.txt`.
 

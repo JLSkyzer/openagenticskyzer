@@ -10,7 +10,7 @@ Une ligne par note. Statut : « brouillon » (pas encore relue par l'utilisateur
 | P-004 | Robustesse et processus | 2026-12-04 | brouillon | Relance du moteur, gardes, Job Object, fichier d'état ; idées 3, 9, 10, 16, 17, 25 |
 | P-005 | Architecture, dette et suivi | 2026-12-04 | brouillon | Découpage du worker, liens tasks/git, note périmée ; idées 12 (écartée), 20, 21, 29 |
 | P-006 | Tests, documentation et packaging | 2026-12-04 | brouillon | Tests manquants, rapport honnête, signature (écartée) ; idées 18, 19 (écartée), 26 |
-| P-007 | Fonctionnalités, agents et perception | 2026-12-04 | brouillon | Préalables aux outils, vision déjà en cours (projet 3) ; idées 11, 22, 23, 27 |
+| P-007 | Fonctionnalités, agents et perception | 2026-12-04 | fait (import et multi-modèles en attente) | Préalables aux outils, vision livrée ; idées 11, 22, 23, 27 |
 | P-008 | Source externe : Strata | 2026-12-04 | brouillon | Ce qu'on retient de Strata (MIT), faits vérifiés et non vérifiés |
 | P-009 | Source externe : hermes-agent | 2026-12-04 | brouillon | Ce qu'on retient de hermes-agent (MIT), faits vérifiés et non vérifiés |
 | P-010 | Ce que `~/.claude` a et que `~/.openagent` devrait avoir | 2026-12-04 | fait | Systèmes et fonctionnalités de `.claude` à reprendre pour les données de l'appli ; idées 30 à 44 : 13 retenues, 2 écartées |

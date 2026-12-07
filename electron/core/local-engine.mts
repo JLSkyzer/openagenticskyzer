@@ -519,13 +519,17 @@ export async function checkpointPromptEnd(sequence: LlamaContextSequence, wrappe
   signal?.throwIfAborted();
   const { tokens, stable } = stablePromptLength(wrapper, sequence.model.tokenizer, history, functions);
   if (tokens.length + 1 >= sequence.contextSize) return null;
-  await sequence.adaptStateToTokens(tokens.slice(0, -1), false);
+  // One token short of the stable end: LlamaChat's own prompt is at times one token shorter than this rendering (the
+  // Qwen 3.5 hybrid, 2026-12-07). Evaluated to the stable end, the state then held its WHOLE prompt; a hybrid model
+  // cannot erase that last token to read it again, and LlamaChat answered nothing in 0 ms (an empty reply mid-task).
+  const end = stable - 1;
+  await sequence.adaptStateToTokens(tokens.slice(0, end), false);
   signal?.throwIfAborted();
   const from = sequence.nextTokenIndex;
-  // The state already holds past the stable end (the same prompt sent again): nothing to evaluate, and a checkpoint
-  // there would need the held tokens erased.
-  if (from >= stable) return { prompt: tokens.length, stable, from, index: null };
-  await evaluateInSlices(sequence, tokens.slice(from, stable), signal);
+  // The state already holds the end (the same prompt sent again): nothing to evaluate, and a checkpoint there would
+  // need the held tokens erased.
+  if (from >= end) return { prompt: tokens.length, stable, from, index: null };
+  await evaluateInSlices(sequence, tokens.slice(from, end), signal);
   const index = sequence.nextTokenIndex - 1;
   await sequence.takeCheckpoint();
   return { prompt: tokens.length, stable, from, index };

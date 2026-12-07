@@ -516,9 +516,9 @@ for (const [name, makeWrapper, functions] of MIRROR_CASES) {
       const before = sequence.tokenMeter.getState();
       const figures = await checkpointPromptEnd(sequence, chat.chatWrapper, history, functions);
       assert.ok(figures);
-      assert.deepEqual(figures, { prompt: tokens.length, stable: figures.stable, from: divergence, index: figures.stable - 1 });
+      assert.deepEqual(figures, { prompt: tokens.length, stable: figures.stable, from: divergence, index: figures.stable - 2 });
       assert.ok(figures.stable > divergence && figures.stable < tokens.length);
-      assert.deepEqual(sequence.contextTokens, tokens.slice(0, figures.stable), 'the state at the checkpoint is the prompt up to its stable end');
+      assert.deepEqual(sequence.contextTokens, tokens.slice(0, figures.stable - 1), 'the state at the checkpoint is the prompt up to one token before its stable end: LlamaChat, whose prompt may be one token shorter, always has a token to read');
       const reply = await chat.generateResponse(chatHistoryOf(history), { maxTokens: 8, ...(functions ? { functions: functions as ChatModelFunctions } : {}) });
       assert.deepEqual(sequence.contextTokens.slice(0, tokens.length), tokens, 'LlamaChat evaluated the same prompt the lever predicted');
       // Read once in all (the last prompt token is counted as output, F27): nothing pre-evaluated was read again.

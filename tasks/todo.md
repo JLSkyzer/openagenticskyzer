@@ -3928,3 +3928,10 @@ Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-0
 **Lot C (P-003, sécurité) FAIT le 2026-12-07** : idée 14 (`OPENAGENT_HF_ENDPOINT` ignoré par l'app packagée, `6e37283`, test qui prouve que le faux serveur n'est jamais atteint) ; idée 15 (`open-export` n'ouvre que les exports écrits par le worker dans la session, `be41749`) ; idée 1 (jeton Hugging Face chiffré par `safeStorage` dans `hf-token.bin`, migré hors de `config.json`, ajouté par main à chaque requête, `568432b`) ; idée 13 : l'en-tête CSP s'applique bien en `file://` (mesuré dans Electron : en-tête vu, script en ligne bloqué), pas de meta nécessaire ; idée 27 : déjà faite (`isSensitiveFile`, refus par les outils de fichiers) ; idées 11 et 23 : documentées seulement, avertissement dans Réglages › Permissions quand « Auto » est choisi (le plancher et le disjoncteur sont sautés sur décision utilisateur). Limite connue : `run_command` peut toujours lire un fichier secret.
 **Non vérifié** : aucune des relances en vrai crash d'app ; suite complète non relancée ; la migration du jeton et `open-export` n'ont pas été essayés dans la vraie app.
 
+
+### Lot D (P-002) : fait
+- Idées 2, 4, 5, 24 : faites (libération en finally, libération à l inactivité, en-tête GGUF).
+- Idée 6 : déjà implémentée (levier promptCheckpoint, livré false, mesuré dans les notes du banc) ; pas de nouveau code, la décision reste celle du banc 27B.
+- Idée 7 : ligne [placement] VRAM après chargement (variation de la carte entière, autres programmes compris). Journal seulement, aucune correction de marge.
+- Idée 8 : déjà faite (hashed exposé, variante sans SHA-256 non installable ni choisie) ; test ajouté.
+- Idée 28 : déjà faite (tout est marqué estimé dans l interface).

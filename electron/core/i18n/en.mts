@@ -70,4 +70,8 @@ export const en: Record<string, string> = {
   'knowledge.added': '✓ "{source}" added to the knowledge base ({chunks} passage(s)).',
   'knowledge.addFailed': 'Could not add this document.',
   'knowledge.removeFailed': 'Could not remove this document.',
+  'message.imageZoom': '{name} — click to enlarge',
+  'message.edit': 'Edit this message',
+  'message.fork': 'Create a branch from here',
+  'message.regenerate': 'Regenerate this reply',
 };

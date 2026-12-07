@@ -8,6 +8,7 @@ import { timingLine } from '../state/turn-status';
 import type { PerceptionReport } from '../state/perception-reports';
 import { PerceptionReports } from './PerceptionReports';
 import { ReasoningBlock } from './ReasoningBlock';
+import { useT } from '../i18n/useT';
 
 // Styles copied from chat.py::_render_message: user bubble bg-indigo-950/text-purple-200
 // right-aligned, AI bubble bg #1a1a1a with a square top-left corner (border-radius:
@@ -20,6 +21,7 @@ export function UserBubble({ content, attachments, reports, onFork, onEdit }: { 
   const medias = attachments?.filter(attachment => attachment.content_type === 'media') ?? [];
   const files = attachments?.filter(attachment => attachment.content_type !== 'image' && attachment.content_type !== 'media') ?? [];
   const [zoomed, setZoomed] = useState<Attachment | null>(null);
+  const t = useT();
   return (
     <div className="group flex flex-col items-end gap-1 px-4 py-1">
       {zoomed && <ImageLightbox src={zoomed.content} name={zoomed.name} onClose={() => setZoomed(null)} />}
@@ -33,7 +35,7 @@ export function UserBubble({ content, attachments, reports, onFork, onEdit }: { 
               data-testid="oa-message-image"
               src={image.content}
               alt={image.name}
-              title={`${image.name} — cliquer pour agrandir`}
+              title={t('message.imageZoom', { name: image.name })}
               onClick={() => setZoomed(image)}
               className="block cursor-zoom-in rounded-lg object-cover"
               style={{ maxWidth: 220, maxHeight: 160 }}
@@ -73,8 +75,8 @@ export function UserBubble({ content, attachments, reports, onFork, onEdit }: { 
             <button
               type="button"
               data-testid="oa-edit-btn"
-              title="Éditer ce message"
-              aria-label="Éditer ce message"
+              title={t('message.edit')}
+              aria-label={t('message.edit')}
               onClick={onEdit}
               className="h-6 w-6 rounded bg-gray-800 text-xs text-gray-400 hover:text-white"
             >
@@ -85,8 +87,8 @@ export function UserBubble({ content, attachments, reports, onFork, onEdit }: { 
           <button
             type="button"
             data-testid="oa-fork-btn"
-            title="Créer une branche depuis ici"
-            aria-label="Créer une branche depuis ici"
+            title={t('message.fork')}
+            aria-label={t('message.fork')}
             onClick={onFork}
             className="h-6 w-6 rounded bg-gray-800 text-xs text-gray-400 hover:text-purple-400"
           >
@@ -117,6 +119,7 @@ export function AssistantBubble({ content, streaming = false, onRegenerate, reas
   onReasoningChoose?: (open: boolean) => void;
   timing?: TurnTiming;
 }) {
+  const t = useT();
   return (
     <div className="flex flex-col gap-1 px-4 py-1">
       <div className="flex gap-2">
@@ -138,8 +141,8 @@ export function AssistantBubble({ content, streaming = false, onRegenerate, reas
         <button
           type="button"
           data-testid="oa-regenerate-btn"
-          title="Régénérer cette réponse"
-          aria-label="Régénérer cette réponse"
+          title={t('message.regenerate')}
+          aria-label={t('message.regenerate')}
           onClick={onRegenerate}
           className="ml-9 w-fit bg-transparent text-xs text-gray-500 hover:text-purple-400"
         >

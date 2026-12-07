@@ -72,4 +72,8 @@ export const fr: Record<string, string> = {
   'knowledge.added': '✓ « {source} » ajouté à la base de connaissances ({chunks} passage(s)).',
   'knowledge.addFailed': 'Impossible d’ajouter ce document.',
   'knowledge.removeFailed': 'Impossible de retirer ce document.',
+  'message.imageZoom': '{name} — cliquer pour agrandir',
+  'message.edit': 'Éditer ce message',
+  'message.fork': 'Créer une branche depuis ici',
+  'message.regenerate': 'Régénérer cette réponse',
 };

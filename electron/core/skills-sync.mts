@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { SKILL_MAX_BYTES, SKILL_NAME } from './skills.mts';
+import { translateToolNames } from './claude-tool-names.mts';
 
 export type SyncAction = 'copier' | 'mettre-a-jour' | 'inchange' | 'garder-la-copie' | 'conflit';
 export interface SyncItem { name: string; action: SyncAction; reason: string }
@@ -66,8 +67,10 @@ export async function syncSkillSources(home: string, label: string, sources: rea
   const destRoot = join(home, 'skills');
   for (const { name, file } of sources) {
     if (!SKILL_NAME.test(name)) continue;
-    const source = await readRegular(file);
-    if (source === undefined) continue;
+    const raw = await readRegular(file);
+    if (raw === undefined) continue;
+    // Claude's tool names become openagent's before the hash, so the three-hash rule compares what we actually write.
+    const source = translateToolNames(raw);
     const destFile = join(destRoot, name, 'SKILL.md');
     const dest = await readRegular(destFile);
     // A destination that exists but cannot be read as a regular file (link, too big) is never replaced.

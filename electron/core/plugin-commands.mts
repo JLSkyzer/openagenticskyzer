@@ -5,6 +5,7 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { listClaudePlugins, isInside, type ClaudePlugin } from './claude-plugins.mts';
+import { translateToolNames } from './claude-tool-names.mts';
 
 export const COMMAND_MAX_BYTES = 64 * 1024;
 export const COMMANDS_MAX = 400;
@@ -88,6 +89,6 @@ export async function resolveCommand(claudeHome: string, enabled: readonly strin
   try {
     const info = await lstat(command.file);
     if (!info.isFile() || info.isSymbolicLink() || info.size > COMMAND_MAX_BYTES) return null;
-    return expandCommand(parseFrontMatter(await readFile(command.file, 'utf8')).body, rawArguments);
+    return expandCommand(translateToolNames(parseFrontMatter(await readFile(command.file, 'utf8')).body), rawArguments);
   } catch { return null; }
 }

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { AgentSettings, AgentTool } from './agent.mts';
 import { runAgent } from './agent.mts';
 import type { ChatMessage, ModelProvider } from './model-types.mts';
-import { CLAUDE_TO_OPENAGENT } from './claude-tool-names.mts';
+import { CLAUDE_TO_OPENAGENT, translateToolNames } from './claude-tool-names.mts';
 import { isInside, listClaudePlugins } from './claude-plugins.mts';
 import { parseFrontMatter } from './plugin-commands.mts';
 import { defineTool } from './tool-kit.mts';
@@ -95,7 +95,7 @@ export function agentTools(agents: readonly PluginAgent[], context: () => SubAge
       try {
         const info = await lstat(agent.file);
         if (!info.isFile() || info.isSymbolicLink() || info.size > AGENT_MAX_BYTES) return 'Fichier d’agent illisible.';
-        body = parseFrontMatter(await readFile(agent.file, 'utf8')).body.trim();
+        body = translateToolNames(parseFrontMatter(await readFile(agent.file, 'utf8')).body).trim();
       } catch { return 'Fichier d’agent introuvable.'; }
       const tools = subAgentTools(live.parentTools, agent.tools);
       const messages = await runAgent({

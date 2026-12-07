@@ -64,6 +64,8 @@ export const globalDefaults = {
 };
 export const projectDefaults = {
   agent_mode: 'inherit', ignored_patterns: 'node_modules/, .env, dist/',
+  // The local model's context for this folder ('inherit': Réglages › Matériel), e.g. 32k here and 128k elsewhere.
+  local_context: 'inherit' as 'inherit' | number | 'max',
   custom_prompt: '', override_permissions: false,
 };
 type Config = Record<string, any>;
@@ -108,6 +110,7 @@ const globalRules: Record<string, Rule> = {
 const projectRules: Record<string, Rule> = {
   agent_mode: choice('inherit', 'ask', 'auto', 'plan'), ignored_patterns: text(10000),
   custom_prompt: text(50000), override_permissions: bool, ...permissionRules,
+  local_context: choice('inherit', 16384, 32768, 65536, 131072, 'max'),
 };
 
 export type Relaxations = Record<string, { project: unknown; global: unknown }>;
@@ -236,6 +239,7 @@ export class SettingsService {
     }
     const mode = project.agent_mode === 'inherit' ? global.agent_mode : project.agent_mode;
     result.agent_mode = allowed('agent_mode', mode) ? mode : global.agent_mode;
+    result.local_context = project.local_context === undefined || project.local_context === 'inherit' ? global.local_context : project.local_context;
     return result;
   }
 }

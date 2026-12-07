@@ -71,9 +71,10 @@ export async function activeModel(settings: SettingsService, library: GgufLibrar
   return { id, name: entry.name, path: entry.path, fallback: Boolean(chosen) || unreadable, ...(unreadable ? { unreadable: true as const } : {}) };
 }
 
-/** The engine context request the global settings ask for (« Contexte des modèles locaux »). */
-export async function contextRequestOf(settings: SettingsService): Promise<ContextRequest> {
-  return { setting: (await settings.global()).local_context as ContextRequest['setting'] };
+/** The engine context request (« Contexte des modèles locaux »): the folder's own when it sets one, else the global. */
+export async function contextRequestOf(settings: SettingsService, folder?: string): Promise<ContextRequest> {
+  const config = typeof folder === 'string' && folder ? await settings.effective(folder).catch(() => settings.global()) : await settings.global();
+  return { setting: config.local_context as ContextRequest['setting'] };
 }
 
 /** The window planned for `path` before it loads; MIN_LOCAL_CONTEXT when the file cannot be read. */

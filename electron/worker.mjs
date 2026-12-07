@@ -1001,7 +1001,7 @@ async function turnProvider(payload) {
       try {
         const model = await activeModel(settings, ggufLibrary, payload.folder);
         if (model) {
-          const request = await contextRequestOf(settings);
+          const request = await contextRequestOf(settings, payload.folder);
           const generation = { thoughtTokens: global.max_thought_tokens ?? null };
           const contextSize = await plannedContextSize(model.path, request).catch(() => null);
           local = { model, contextSize, engine: contextSize === null ? null : { path: model.path, contextSize }, provider: localProvider(model.path, request, generation) };
@@ -1022,7 +1022,7 @@ async function turnProvider(payload) {
   // The engine context comes from « Contexte des modèles locaux », read on every send: a changed setting reloads the
   // model at the next message. max_tokens is not part of it (it caps the request window only, windowFor).
   if (model) {
-    const request = await contextRequestOf(settings);
+    const request = await contextRequestOf(settings, payload.folder);
     // « Longueur maximale de la réflexion » (Matériel), read on every send like the context; null: no cap, no budgets.
     const generation = { thoughtTokens: (await settings.global()).max_thought_tokens ?? null };
     // A turn has the machine to itself: a background estimate would compete with its load for the same memory.
@@ -1065,7 +1065,7 @@ async function runCloudTest(job, payload) {
     try { localModel = await activeModel(settings, ggufLibrary, payload.folder); } catch { localModel = null; }
     if (localModel) {
       steps.push({ id: 'local', name: `Modèle local ${localModel.name ?? ''}`.trim(), key: 'local', local: true,
-        make: async () => localProvider(localModel.path, await contextRequestOf(settings), { thoughtTokens: global.max_thought_tokens ?? null }) });
+        make: async () => localProvider(localModel.path, await contextRequestOf(settings, payload.folder), { thoughtTokens: global.max_thought_tokens ?? null }) });
     }
     post({ state: 'start', total: steps.length });
     for (const step of steps) {
@@ -1112,7 +1112,7 @@ async function estimateModel(payload) {
     if (!model) throw new Error(NO_LOCAL_MODEL);
   }
   if (active.size > 0 || replacement) return estimateBusy();
-  const contextSize = await plannedContextSize(model.path, await contextRequestOf(settings));
+  const contextSize = await plannedContextSize(model.path, await contextRequestOf(settings, payload.folder));
   const source = { kind: 'file', path: model.path };
   const modelId = model.id;
   const onEnd = outcome => {

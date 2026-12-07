@@ -18,7 +18,7 @@ import { useT } from '../i18n/useT';
 // Uncontrolled textarea (ref, not useState) — matches input_bar.py's intent (plain text
 // box, no per-keystroke React state) and avoids re-rendering the whole bar on every key.
 export function InputBar() {
-  const { state, activeFolder, send, stopRun, draft, unsentVersion, takeUnsent } = useChat();
+  const { state, activeFolder, send, stopRun, draft, unsentVersion, takeUnsent, compact } = useChat();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -175,6 +175,13 @@ export function InputBar() {
     if (block !== null) return;
     let text = el.value;
     // A known plugin command is replaced by its prompt text (arguments filled in) before leaving; a refusal keeps the typed text.
+    // « /compact »: summarises the conversation to start again light (e.g. before going from a 1M online model to a 32k
+    // local one), like the context bar's button. Never sent to the model.
+    if (text.trim().toLowerCase() === '/compact') {
+      el.value = '';
+      void compact();
+      return;
+    }
     const slash = matchedCommand(text, slashRef.current);
     if (slash) {
       try {

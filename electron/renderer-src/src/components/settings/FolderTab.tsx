@@ -4,6 +4,7 @@ import { cleanIpcError } from '../../ipc/errors';
 import { useT } from '../../i18n/useT';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
+import { localContextOptions } from './hardware-view';
 import type { SettingsDraft } from './useSettingsDraft';
 
 function basename(path: string): string {
@@ -46,6 +47,20 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
                 <option key={mode} value={mode}>
                   {mode}
                 </option>
+              ))}
+            </select>
+          </Row>
+          <Row label={t('folder.localContext')}>
+            <select
+              data-project-setting="local_context"
+              value={String(draft.get<string | number>('local_context', 'inherit'))}
+              onChange={event => { const v = event.target.value; draft.set('local_context', v === 'inherit' || v === 'max' ? v : Number(v)); }}
+              className="w-36 rounded px-2 py-1 text-xs text-gray-200 outline-none"
+              style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
+            >
+              <option value="inherit">{t('folder.localContextInherit')}</option>
+              {localContextOptions().map(option => (
+                <option key={String(option.value)} value={String(option.value)}>{option.label}</option>
               ))}
             </select>
           </Row>

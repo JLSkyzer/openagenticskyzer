@@ -167,6 +167,7 @@ import './worker-claude-plugins.test.mts';
 import './plugin-commands.test.mts';
 import './slash-commands.test.mts';
 import './plugin-agents.test.mts';
+import './todo-tools.test.mts';
 import './tool-names-translate.test.mts';
 import './worker-plugin-turn.test.mts';
 import './sync-view.test.mts';

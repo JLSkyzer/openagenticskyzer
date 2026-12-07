@@ -13,6 +13,9 @@ export const CLAUDE_TO_OPENAGENT: Record<string, string[]> = {
   WebSearch: ['internet_search'],
   Skill: ['use_skill'],
   AskUserQuestion: ['ask_questions'],
+  TodoWrite: ['todo_write'],
+  Task: ['run_agent'],
+  Agent: ['run_agent'],
 };
 
 const NAME_ALT = Object.keys(CLAUDE_TO_OPENAGENT).join('|');

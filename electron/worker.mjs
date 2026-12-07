@@ -34,7 +34,8 @@ import { skillTools } from './core/skills-tools.mts';
 import { syncSkills } from './core/skills-sync.mts';
 import { listClaudePlugins, pluginMcpPlan, syncPluginSkills } from './core/claude-plugins.mts';
 import { enabledCommands, resolveCommand } from './core/plugin-commands.mts';
-import { agentTools, enabledAgents } from './core/plugin-agents.mts';
+import { agentTools, enabledAgents, GENERIC_AGENT } from './core/plugin-agents.mts';
+import { todoTools } from './core/todo-tools.mts';
 import { loadPluginHooks, pluginHookHost } from './core/plugin-hook-host.mts';
 import { trustPlugin } from './core/plugin-trust.mts';
 import { syncClaudeFiles } from './core/claude-files-sync.mts';
@@ -1640,7 +1641,8 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     // P-014 (idea 63): `run_agent` offers the sub-agents of the enabled Claude plugins. Its model context is set just before runAgent.
     let subAgentContext = null;
     const pluginAgents = await enabledAgents(claudeHome, globalConfig?.claude_plugins ?? []).catch(() => []);
-    tools = [...tools.filter(tool => tool.name !== 'run_agent'), ...agentTools(pluginAgents, () => subAgentContext)];
+    // The built-in `general` agent is always there (Claude's Task/Agent); `todo_write` is the task list (Claude's TodoWrite).
+    tools = [...tools.filter(tool => tool.name !== 'run_agent' && tool.name !== 'todo_write'), ...agentTools([GENERIC_AGENT, ...pluginAgents], () => subAgentContext), ...todoTools()];
     const toolCategory = new Map(tools.map(tool => [tool.name, tool.category]));
     const agentSettings = agentSettingsOf(effective);
     // The prompt names exactly the tools offered this turn, adds the mode's instruction and, under

@@ -48,6 +48,13 @@ export async function listPluginAgents(plugin: { id: string; name: string; insta
   return found;
 }
 
+/** The built-in agent, offered even with no plugin (Claude's `Task` / `Agent`): read tools only, like every sub-agent. Empty `file` = built-in. */
+export const GENERIC_AGENT: PluginAgent = {
+  id: 'general', plugin: '', name: 'general', file: '', tools: [],
+  description: 'Agent généraliste en lecture seule : explore le projet, cherche, puis résume',
+};
+const GENERIC_PROMPT = 'Tu es un agent d’exploration : tu lis les fichiers du projet, tu cherches, puis tu résumes ce que tu as trouvé.';
+
 /** The agents of the enabled plugins (blocked ones never). */
 export async function enabledAgents(claudeHome: string, enabled: readonly string[]): Promise<PluginAgent[]> {
   const out: PluginAgent[] = [];
@@ -91,8 +98,8 @@ export function agentTools(agents: readonly PluginAgent[], context: () => SubAge
       if (!agent) return `Agent inconnu : ${String(args.agent).slice(0, 120)}. Disponibles : ${agents.map(candidate => candidate.id).join(', ').slice(0, 1000)}.`;
       const live = context();
       if (!live) return 'Le modèle n’est pas encore prêt pour un sous-agent.';
-      let body: string;
-      try {
+      let body = GENERIC_PROMPT;
+      if (agent.file) try {
         const info = await lstat(agent.file);
         if (!info.isFile() || info.isSymbolicLink() || info.size > AGENT_MAX_BYTES) return 'Fichier d’agent illisible.';
         body = translateToolNames(parseFrontMatter(await readFile(agent.file, 'utf8')).body).trim();

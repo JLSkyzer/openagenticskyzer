@@ -13,7 +13,7 @@ import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 import { callWorker } from './support/worker-events.mts';
 import { DATA_CATEGORIES, DATA_FOLDERS, DATA_HOME_ENTRIES, README_FILE, README_TEXT, categoryOf, ensureDataFolders, writeReadme } from '../core/data-folders.mts';
 import { TURN_LOG_LEVELS } from '../core/turn-log.mts';
-import { TURN_LOG_OPTIONS } from '../renderer-src/src/components/settings/general-view.ts';
+import { turnLogOptions } from '../renderer-src/src/components/settings/general-view.ts';
 
 const WORKER = fileURLToPath(new URL('../worker.mjs', import.meta.url));
 
@@ -134,7 +134,7 @@ test('the worker creates the folders and LISEZMOI.txt at start, in the redirecte
   assert.equal(existsSync(join(defaultHome, README_FILE)), false);
 });
 
-test('TURN_LOG_OPTIONS: the three levels of the setting, in order, in French', () => {
-  assert.deepEqual(TURN_LOG_OPTIONS.map(option => option.value), [...TURN_LOG_LEVELS]);
-  assert.deepEqual(TURN_LOG_OPTIONS.map(option => option.label), ['Complet (défaut)', 'Sans contenu', 'Désactivé']);
+test('turnLogOptions: the three levels of the setting, in order, in French', () => {
+  assert.deepEqual(turnLogOptions().map(option => option.value), [...TURN_LOG_LEVELS]);
+  assert.deepEqual(turnLogOptions().map(option => option.label), ['Complet (défaut)', 'Sans contenu', 'Désactivé']);
 });

@@ -10,7 +10,7 @@ import { checkForUpdates, getUpdateStatus, maintenanceStatus, migrateDataDir, on
 import { cleanIpcError } from '../../ipc/errors';
 import { chooseLanguage, useT } from '../../i18n/useT';
 import type { LanguageSetting } from '../../../../core/i18n/index.mts';
-import { TURN_LOG_OPTIONS, lastCleanupText, performanceRows } from './general-view';
+import { turnLogOptions, lastCleanupText, performanceRows } from './general-view';
 import { useToast } from '../../state/ToastProvider';
 import { migrationSummary } from '../../state/data-dir';
 
@@ -291,7 +291,7 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
                 className="w-40 rounded px-2 py-1 text-xs text-gray-200 outline-none"
                 style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
               >
-                {TURN_LOG_OPTIONS.map(option => (
+                {turnLogOptions().map(option => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>

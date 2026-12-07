@@ -369,3 +369,15 @@ test('fake-hf: 401/403 on a file, and a listed oid that does not match the bytes
   const variants = await modelVariants('o/n', { baseUrl: hf.baseUrl });
   assert.equal(variants.find(v => v.name === 'b')!.files[0].sha256, H('f'));
 });
+
+test('groupVariants: the MTP heads (MTP/mtp-*.gguf, a few GB of prediction layers) are not offered as models', () => {
+  const file = (path: string, size: number) => ({ type: 'file', path, size, lfs: { size, oid: 'a'.repeat(64) } });
+  const variants = groupVariants([
+    file('MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf', 2_006_805_984),
+    file('mtp-Other-Q4_K.gguf', 1_000_000_000),
+    file('Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf', 20_000_000_000),
+    file('Q8_0/Qwen4-35B-A3B-Q8_0-00002-of-00002.gguf', 17_000_000_000),
+    file('Smtp-not-a-head-Q4.gguf', 5_000_000_000),
+  ]);
+  assert.deepEqual(variants.map(v => v.name), ['Smtp-not-a-head-Q4', 'Q8_0/Qwen4-35B-A3B-Q8_0']);
+});

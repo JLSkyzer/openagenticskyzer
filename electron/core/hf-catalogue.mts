@@ -180,7 +180,9 @@ export function groupVariants(entries: unknown): ModelVariant[] {
     const e = entry as Record<string, any>;
     if (typeof e.path !== 'string' || (e.type !== undefined && e.type !== 'file')) continue;
     const path: string = e.path;
-    if (!/\.gguf$/i.test(path) || /mmproj/i.test(path)) continue;
+    // mmproj (a vision projector) and the MTP heads (unsloth's MTP/mtp-*.gguf, 1–2 GB: the next-token prediction layers
+    // only, not a model; one was installed and could not load, 2026-12-07) are not models a chat can run.
+    if (!/\.gguf$/i.test(path) || /mmproj/i.test(path) || /(^|\/)mtp[-_/]/i.test(path)) continue;
     const size = asNumber(e.lfs?.size, asNumber(e.size, -1));
     if (size < 0) continue;
     const oid = e.lfs && typeof e.lfs === 'object' ? e.lfs.oid : null;

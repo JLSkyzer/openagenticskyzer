@@ -52,6 +52,8 @@ export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = 
   { name: 'retention-archive/', role: 'Les conversations des projets inutilisés au-delà de la durée de rétention, archivées par date. Elles n’y sont jamais supprimées.' },
   { name: 'logs/updates.jsonl', role: 'Le journal des mises à jour : une ligne par version prête, par échec de vérification ou de téléchargement, et par installation constatée au démarrage. Il garde les 200 dernières lignes.' },
   { name: 'logs/turns/', role: 'Le journal des tours : un fichier par jour, gardé 14 jours et 50 Mo au plus (les jours les plus anciens partent d’abord), pour diagnostiquer un tour lent ou bloqué. Son niveau se règle dans Réglages › Général › « Journal des tours ». Ce n’est pas une sauvegarde : les conversations restent dans chaque projet. Il contient les chemins des dossiers, nom d’utilisateur compris, et les textes des tours : relisez-le avant de le partager.' },
+  { name: 'skills/', role: 'Vos compétences globales : un dossier par compétence, avec un fichier SKILL.md (en-tête name et description, puis les instructions). L’agent ne voit que le nom et la description, et charge le reste à la demande. L’app ne les écrit jamais ; chaque projet peut avoir les siennes dans .openagent/skills/ (elles priment).' },
+  { name: 'logs/skill-runs.jsonl', role: 'Le journal des compétences chargées : date, nom, portée et réussite, jamais le contenu. Il garde les 500 dernières lignes.' },
   { name: README_FILE, role: 'Ce fichier.' },
   { name: '<projet>/.openagent/', role: 'Dans chaque dossier de projet : config.json (réglages du projet), conversations.json (l’historique et ses branches ; chat_history.json, celui de l’ancienne version, n’est plus que lu), memory.md et learnings.jsonl (mémoire et apprentissages du projet), index/ (l’index de recherche), trash/ (les fichiers supprimés par l’agent, récupérables) et tools/ (les outils du projet).' },
 ];
@@ -71,7 +73,7 @@ const CATEGORY_OF: Readonly<Record<string, DataCategory>> = {
   'config.json': 'reglages', 'backups/': 'reglages', '*.pre-electron.bak': 'reglages', 'folders.json': 'reglages',
   'gguf-library.json': 'reglages', 'mcp.json': 'reglages', 'prompts.json': 'reglages', 'trusted-projects.json': 'reglages',
   'project-models.json': 'reglages', 'perception-models.json': 'reglages', 'project-perception.json': 'reglages', 'redirect.json': 'reglages',
-  'memory.md': 'donnees', 'learnings.jsonl': 'donnees', 'knowledge/': 'donnees', 'tools/': 'donnees', 'models/': 'donnees',
+  'memory.md': 'donnees', 'learnings.jsonl': 'donnees', 'skills/': 'donnees', 'logs/skill-runs.jsonl': 'journaux', 'knowledge/': 'donnees', 'tools/': 'donnees', 'models/': 'donnees',
   'models/perception/': 'donnees', 'project-memory/': 'donnees', 'retention-archive/': 'donnees', '<projet>/.openagent/': 'donnees',
   'model-downloads.json': 'donnees', 'catalogue-installs.json': 'donnees',
   'estimates.v3.json': 'caches', 'mcp-status.json': 'caches', 'cuda-pack/': 'caches', 'perception/': 'caches',

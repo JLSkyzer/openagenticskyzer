@@ -338,9 +338,9 @@ test('worker: a « Contexte des modèles locaux » changed during a run makes th
   const big = join(root, 'grand.gguf');
   await withTrainContext(STORIES, big, 131072);
   const wide = await library.add(big);
-  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: wide.id, local_context: 16384 } });
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: wide.id, local_context: 32768 } });
   const { runId: runA } = await callWorker(worker, 'send', { folder: projectA, branchId: 'main', text: 'Once upon a time' });
-  await callWorker(worker, 'save-global-settings', { patch: { local_context: 32768 } });
+  await callWorker(worker, 'save-global-settings', { patch: { local_context: 65536 } });
   await assert.rejects(callWorker(worker, 'send', { folder: projectB, branchId: 'main', text: 'Once upon a time' }), { message: OTHER_MODEL_RUNNING });
   assert.equal(ended(rec.of(runA)), false, 'A was still running when B was refused');
   assert.equal((await rec.until(runA, { timeoutMs: 240000 })).at(-1).kind, 'done');

@@ -145,6 +145,7 @@ import './mcp-status-cache.test.mts';
 import './perf-summary.test.mts';
 import './project-memory-mirror.test.mts';
 import './file-history.test.mts';
+import './skills.test.mts';
 import './worker-turn-log.test.mts';
 import './turn-status.test.mts';
 import './data-folders.test.mts';

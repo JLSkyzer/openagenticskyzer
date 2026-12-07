@@ -4,6 +4,7 @@ import { metadataDirectory } from './json-store.mts';
 import { SettingsService } from './settings.mts';
 import { FolderAccess } from './folder-access.mts';
 import { readMirror } from './project-memory-mirror.mts';
+import { listSkills, skillsBlock } from './skills.mts';
 
 /**
  * Creates an empty OPENAGENT.md in `dir` when there is none, so that people know the file exists (the global one, in the
@@ -107,6 +108,8 @@ export async function buildInstructions(options: { folder: string; home: string;
     }
   }
   if (learned.length) blocks.push(`[LEÇONS CONFIRMÉES]\n${learned.join('\n').slice(0, 6000)}\n[FIN LEÇONS]`);
+  const skills = skillsBlock(await listSkills(options.home, metadata));
+  if (skills) blocks.push(skills);
   const prefix = blocks.join('\n\n');
   if (prefix.length > PERSISTENT_CONTEXT_MAX) warnings.push('Contexte persistant tronqué à 32 000 caractères');
   return { instructions: [prefix.slice(0, PERSISTENT_CONTEXT_MAX), options.base].filter(Boolean).join('\n\n'), warnings: [...new Set(warnings)] };

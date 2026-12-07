@@ -1,7 +1,9 @@
 import { Modal } from './settings/Modal';
+import { useT } from '../i18n/useT';
 
 // Une image vue en grand : un clic sur le fond, le bouton ✕ ou Échap la ferme (Modal gère l'ordre des Échap).
 export function ImageLightbox({ src, name, onClose }: { src: string; name: string; onClose(): void }) {
+  const t = useT();
   return (
     <Modal onClose={onClose} width={1000} dismissOnBackdrop>
       <div data-testid="oa-lightbox" className="flex flex-col gap-2">
@@ -10,8 +12,8 @@ export function ImageLightbox({ src, name, onClose }: { src: string; name: strin
           <button
             type="button"
             data-testid="oa-lightbox-close"
-            aria-label="Fermer l’image"
-            title="Fermer"
+            aria-label={t('lightbox.closeImage')}
+            title={t('lightbox.close')}
             onClick={onClose}
             className="h-6 w-6 shrink-0 rounded bg-gray-800 text-xs text-gray-300 hover:text-white"
           >

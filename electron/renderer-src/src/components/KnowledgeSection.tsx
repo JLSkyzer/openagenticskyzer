@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { addKnowledgeFile, listKnowledge, pickKnowledgeFile, removeKnowledgeSource } from '../ipc/bridge';
 import { useToast } from '../state/ToastProvider';
+import { useT } from '../i18n/useT';
 
 // sidebar.py::_render_knowledge_section, made REAL: reading the whole Python file shows
 // "+ Ajouter un document" only ever calls _open_knowledge_import, which shows a ui.notify() hint
 // ("Glisse un fichier .txt ou .md sur l'app pour l'ajouter.") — add_to_knowledge is never called
 // anywhere in that repo. This is a working native file picker wired to a real, working import.
 export function KnowledgeSection() {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [sources, setSources] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
@@ -25,14 +27,14 @@ export function KnowledgeSection() {
       const picked = await pickKnowledgeFile();
       if (!picked) return;
       const result = await addKnowledgeFile(picked);
-      notify(`✓ « ${result.source} » ajouté à la base de connaissances (${result.chunks} passage(s)).`, 'positive');
+      notify(t('knowledge.added', { source: result.source, chunks: result.chunks }), 'positive');
       refresh();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Impossible d'ajouter ce document.", 'negative');
+      notify(error instanceof Error ? error.message : t('knowledge.addFailed'), 'negative');
     } finally {
       setAdding(false);
     }
-  }, [notify, refresh]);
+  }, [notify, refresh, t]);
 
   const handleRemove = useCallback(
     async (source: string) => {
@@ -40,10 +42,10 @@ export function KnowledgeSection() {
         await removeKnowledgeSource(source);
         setSources(current => current.filter(s => s !== source));
       } catch (error) {
-        notify(error instanceof Error ? error.message : 'Impossible de retirer ce document.', 'negative');
+        notify(error instanceof Error ? error.message : t('knowledge.removeFailed'), 'negative');
       }
     },
-    [notify],
+    [notify, t],
   );
 
   return (
@@ -53,14 +55,14 @@ export function KnowledgeSection() {
         onClick={() => setOpen(value => !value)}
         className="flex w-full items-center justify-between px-3 py-2 text-xs text-gray-400 hover:text-gray-200"
       >
-        <span>📚 Base de connaissances</span>
+        <span>{t('knowledge.title')}</span>
         <span>{open ? '▾' : '▸'}</span>
       </button>
       {open && (
         <div className="px-3 pb-2">
           {sources.length === 0 ? (
             <div data-testid="oa-knowledge-empty" className="px-1 pb-1 text-xs text-gray-600">
-              Aucun document
+              {t('knowledge.empty')}
             </div>
           ) : (
             <div className="flex flex-col gap-1 pb-1">
@@ -73,7 +75,7 @@ export function KnowledgeSection() {
                     data-testid="oa-knowledge-remove"
                     onClick={() => void handleRemove(source)}
                     className="shrink-0 text-xs text-gray-500 hover:text-red-400"
-                    title="Retirer"
+                    title={t('knowledge.remove')}
                   >
                     ✕
                   </button>
@@ -87,7 +89,7 @@ export function KnowledgeSection() {
             disabled={adding}
             className="w-full rounded border border-purple-900 bg-transparent py-1 text-xs text-purple-400 disabled:opacity-60"
           >
-            {adding ? '…' : '+ Ajouter un document'}
+            {adding ? '…' : t('knowledge.add')}
           </button>
         </div>
       )}

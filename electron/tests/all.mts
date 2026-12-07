@@ -23,6 +23,7 @@ import './web-tools.test.mts';
 import './worker-tools.test.mts';
 import './main-shutdown.test.mts';
 import './main-worker-death.test.mts';
+import './process-guard.test.mts';
 import './quit.test.mts';
 import './worker-branches.test.mts';
 import './chat-branches.test.mts';

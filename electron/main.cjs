@@ -9,6 +9,7 @@ const mediaProtocol = require('./media-protocol.cjs');
 const { buildDiamondIconPng, trayMenuTemplate } = require('./tray-icon.cjs');
 const { createUpdater, createInstallNow, canInstallNow, NOT_READY } = require('./updater.cjs');
 const { appendUpdateLog, noteInstalledVersion } = require('./core/update-log.cjs');
+const { installProcessGuards } = require('./core/process-guard.cjs');
 const { resolveHomes } = require('./core/data-home.cjs');
 const { realLogDir } = require('./core/log-dir.cjs');
 const { killRecordedServers } = require('./core/perception-orphans.cjs');
@@ -707,6 +708,14 @@ if (launchedAsEntry()) {
         return;
       }
       createWindow();
+      // P-004 idea 16: an error nobody caught is written down and the page says so once, instead of vanishing.
+      installProcessGuards({
+        dataHome: () => startupDataHome,
+        onFirst: () => sendToPage({
+          type: 'event', event: 'backend-stopped', restarting: false,
+          message: 'Une erreur inattendue a été enregistrée dans logs/process-errors.jsonl. Si l’app se comporte bizarrement, redémarre openagent.',
+        }),
+      });
       updater = createUpdater({
         app,
         send: status => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', status); },

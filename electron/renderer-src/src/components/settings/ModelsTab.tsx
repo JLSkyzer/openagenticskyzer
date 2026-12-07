@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getGlobalSettings, getModelStatus, saveGlobalSettings } from '../../ipc/bridge';
 import type { ModelStatus } from '../../ipc/types';
 import { cleanIpcError } from '../../ipc/errors';
+import { useT } from '../../i18n/useT';
 import { CatalogueSection } from '../model/CatalogueSection';
 import { LocalModelsSection } from '../model/ModelDialog';
 
@@ -9,6 +10,7 @@ import { LocalModelsSection } from '../model/ModelDialog';
 // to download from, and the folder they are installed in. The same two sections as the model selector of the input
 // bar, here in a page of their own so that managing models does not happen inside a chat.
 export function ModelsTab({ activeFolder }: { activeFolder: string | null }) {
+  const t = useT();
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [version, setVersion] = useState(0);
   const [modelsDir, setModelsDir] = useState('');
@@ -31,7 +33,7 @@ export function ModelsTab({ activeFolder }: { activeFolder: string | null }) {
     try {
       await saveGlobalSettings({ models_dir: modelsDir.trim() });
       setSaved(modelsDir.trim());
-      setMessage('Dossier enregistré : il sera utilisé pour les prochains téléchargements.');
+      setMessage(t('models.dirSaved'));
     } catch (error) {
       setMessage(cleanIpcError(error));
     }
@@ -41,12 +43,12 @@ export function ModelsTab({ activeFolder }: { activeFolder: string | null }) {
   return (
     <div data-testid="oa-models-tab" className="flex flex-col gap-4">
       <div>
-        <div className="mb-1 text-xs uppercase tracking-widest text-gray-500">Dossier d’installation</div>
+        <div className="mb-1 text-xs uppercase tracking-widest text-gray-500">{t('models.dir')}</div>
         <div className="flex gap-2">
           <input
             value={modelsDir}
             onChange={event => setModelsDir(event.target.value)}
-            placeholder="Vide = dossier par défaut de l’app (chemin absolu sinon)"
+            placeholder={t('models.dirPlaceholder')}
             className="flex-1 rounded-lg px-3 py-1.5 text-xs text-gray-200"
             style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
           />
@@ -56,14 +58,14 @@ export function ModelsTab({ activeFolder }: { activeFolder: string | null }) {
             onClick={() => void saveDir()}
             className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-50"
           >
-            Enregistrer
+            {t('models.save')}
           </button>
         </div>
         {message && <div className="mt-1 text-xs text-gray-500">{message}</div>}
       </div>
       <CatalogueSection onInstalled={installed} projectHasModel={false} />
       <LocalModelsSection activeId={defaultId} onActivate={refresh} version={version} manage />
-      {activeFolder && <div className="text-xs text-gray-600">Le modèle propre à ce dossier se règle dans l’onglet du dossier.</div>}
+      {activeFolder && <div className="text-xs text-gray-600">{t('models.folderHint')}</div>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getModelStatus, type ModelStatus } from '../../ipc/bridge';
+import { useT } from '../../i18n/useT';
 import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section, Toggle } from './parts';
 import { DEFAULT_LOCAL_CONTEXT, MIN_LOCAL_CONTEXT, type LocalContextSetting } from '../../../../core/context-budget.mts';
@@ -13,6 +14,7 @@ const fmt = (n: number) => n.toLocaleString('en-US');
 
 // Mirrors settings.py::_tab_context.
 export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; activeFolder: string | null }) {
+  const t = useT();
   // The slider's top follows the « Contexte des modèles locaux » setting (Matériel tab, same draft), never the engine's
   // window read back from model-status (ruling F6): max_tokens only caps the request window
   // (core/context-budget.mts::effectiveWindow). MIN_LOCAL_CONTEXT with no model at all.
@@ -36,12 +38,12 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Section title="Contexte & Mémoire" badge="GLOBAL" />
+        <Section title={t('ctx.title')} badge="GLOBAL" />
         <Group>
           <div className="flex flex-col gap-2 border-b border-gray-900 px-4 py-3">
-            <span className="text-xs font-medium text-gray-300">Limite de contexte</span>
+            <span className="text-xs font-medium text-gray-300">{t('ctx.limit')}</span>
             <span data-testid="oa-ctx-caption" className="text-xs text-gray-500">
-              {`Max du modèle actif (${status.name ?? 'aucun modèle'}) : ${fmt(ctxMax)} tokens`}
+              {t('ctx.caption', { name: status.name ?? t('ctx.noModel'), max: fmt(ctxMax) })}
             </span>
             <input
               data-setting="max_tokens"
@@ -54,10 +56,10 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
               className="w-full accent-purple-500"
             />
             <span data-testid="oa-max-tokens-label" className="text-xs text-purple-400">
-              {fmt(maxTokens)} tokens
+              {t('ctx.tokens', { n: fmt(maxTokens) })}
             </span>
           </div>
-          <Row label="Tokens réservés pour la réponse" hint="Espace toujours gardé libre pour la génération">
+          <Row label={t('ctx.reserved')} hint={t('ctx.reservedHint')}>
             <input
               data-setting="reserved_tokens"
               type="number"
@@ -70,7 +72,7 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
           </Row>
-          <Row label="Appels au modèle par réponse" hint="Garde-fou contre une boucle sans fin. Monte-le pour les longues tâches en autonomie (20 à 2000).">
+          <Row label={t('ctx.steps')} hint={t('ctx.stepsHint')}>
             <input
               data-setting="max_steps"
               type="number"
@@ -83,10 +85,10 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
           </Row>
-          <Row label="Auto-compact" hint="Compresse l’historique avant d’atteindre la limite">
+          <Row label={t('ctx.autoCompact')} hint={t('ctx.autoCompactHint')}>
             <Toggle setting="auto_compact" checked={draft.get('auto_compact', true)} onChange={value => draft.set('auto_compact', value)} />
           </Row>
-          <Row labelTestId="oa-threshold-label" label={`Seuil auto-compact : ${threshold}%`} hint="Déclenche la compression à ce % d’utilisation">
+          <Row labelTestId="oa-threshold-label" label={t('ctx.threshold', { n: threshold })} hint={t('ctx.thresholdHint')}>
             <input
               data-setting="compact_threshold"
               type="range"
@@ -98,10 +100,10 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
               className="w-32 accent-purple-500"
             />
           </Row>
-          <Row label="Afficher la jauge de contexte">
+          <Row label={t('ctx.gauge')}>
             <Toggle setting="show_context_bar" checked={draft.get('show_context_bar', true)} onChange={value => draft.set('show_context_bar', value)} />
           </Row>
-          <Row label="Rétention des sessions" hint="Durée de conservation de l’historique" last>
+          <Row label={t('ctx.retention')} hint={t('ctx.retentionHint')} last>
             <select
               data-setting="session_retention_days"
               value={draft.get<number>('session_retention_days', 30)}
@@ -109,14 +111,14 @@ export function ContextTab({ draft, activeFolder }: { draft: SettingsDraft; acti
               className="w-32 rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             >
-              <option value={7}>7 jours</option>
-              <option value={30}>30 jours</option>
-              <option value={90}>90 jours</option>
-              <option value={0}>Indéfiniment</option>
+              <option value={7}>{t('ctx.days', { n: 7 })}</option>
+              <option value={30}>{t('ctx.days', { n: 30 })}</option>
+              <option value={90}>{t('ctx.days', { n: 90 })}</option>
+              <option value={0}>{t('ctx.forever')}</option>
             </select>
           </Row>
           <p data-testid="oa-retention-note" className="px-4 pb-3 text-xs text-gray-600">
-            L’historique d’un projet inutilisé au-delà de cette durée est archivé dans le dossier de données (retention-archive), jamais supprimé.
+            {t('ctx.retentionNote')}
           </p>
         </Group>
       </div>

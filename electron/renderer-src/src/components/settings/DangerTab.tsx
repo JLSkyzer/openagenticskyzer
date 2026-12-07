@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { clearHistory, removeFolder, resetGlobalSettings } from '../../ipc/bridge';
 import { cleanIpcError as cleanMessage } from '../../ipc/errors';
 import { Modal } from './Modal';
+import { useT } from '../../i18n/useT';
 
 interface DangerTabProps {
   activeFolder: string | null;
@@ -26,6 +27,7 @@ function DangerRow({ label, hint, last, children }: { label: string; hint?: stri
 
 // Mirrors settings.py::_tab_danger. None of these actions deletes project files.
 export function DangerTab({ activeFolder, onHistoryCleared, onFolderRemoved, onGlobalReset }: DangerTabProps) {
+  const t = useT();
   const [confirm, setConfirm] = useState<'clear' | 'reset' | null>(null);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -36,44 +38,44 @@ export function DangerTab({ activeFolder, onHistoryCleared, onFolderRemoved, onG
       setMessage({ text: cleanMessage(error), ok: false });
     }
   };
-  const needFolder = () => setMessage({ text: 'Aucun dossier actif.', ok: false });
+  const needFolder = () => setMessage({ text: t('danger.noFolder'), ok: false });
 
   const doClear = () =>
     run(async () => {
       const { removed_messages } = await clearHistory(activeFolder!);
       onHistoryCleared();
-      return `Historique effacé (${removed_messages} message(s)).`;
+      return t('danger.cleared', { n: removed_messages });
     });
   const doRemove = () =>
     run(async () => {
       await removeFolder(activeFolder!);
       onFolderRemoved();
-      return 'Dossier retiré de la sidebar.';
+      return t('danger.removed');
     });
   const doReset = () =>
     run(async () => {
       await resetGlobalSettings();
       onGlobalReset();
-      return 'Paramètres réinitialisés.';
+      return t('danger.resetDone');
     });
 
   return (
     <div className="flex flex-col gap-5">
-      <span className="text-sm font-bold text-red-400">Zone Danger</span>
+      <span className="text-sm font-bold text-red-400">{t('danger.title')}</span>
       <div className="overflow-hidden rounded-xl border border-red-900" style={{ background: '#120a0a' }}>
-        <DangerRow label="Effacer l’historique du dossier actif" hint="Supprime toutes les conversations enregistrées pour ce dossier.">
+        <DangerRow label={t('danger.clear')} hint={t('danger.clearHint')}>
           <button id="oa-danger-clear-btn" onClick={() => (activeFolder ? setConfirm('clear') : needFolder())} className={dangerButton}>
-            🗑 Effacer
+            {t('danger.clearBtn')}
           </button>
         </DangerRow>
-        <DangerRow label="Retirer ce dossier de la sidebar" hint="Ne supprime pas les fichiers, retire juste l’entrée de l’historique.">
+        <DangerRow label={t('danger.remove')} hint={t('danger.removeHint')}>
           <button id="oa-danger-remove-btn" onClick={() => (activeFolder ? void doRemove() : needFolder())} className={dangerButton}>
-            ✕ Retirer
+            {t('danger.removeBtn')}
           </button>
         </DangerRow>
-        <DangerRow label="Réinitialiser tous les paramètres globaux" last>
+        <DangerRow label={t('danger.reset')} last>
           <button id="oa-danger-reset-btn" onClick={() => setConfirm('reset')} className={dangerButton}>
-            ↺ Réinitialiser
+            {t('danger.resetBtn')}
           </button>
         </DangerRow>
       </div>
@@ -85,10 +87,10 @@ export function DangerTab({ activeFolder, onHistoryCleared, onFolderRemoved, onG
 
       {confirm === 'clear' && activeFolder && (
         <Modal tone="danger" onClose={() => setConfirm(null)}>
-          <div className="mb-2 text-sm font-bold text-red-400">Confirmer la suppression</div>
+          <div className="mb-2 text-sm font-bold text-red-400">{t('danger.confirmDelete')}</div>
           <div className="mb-3 font-mono text-xs text-gray-400">{activeFolder}</div>
           <ConfirmButtons
-            okLabel="Supprimer"
+            okLabel={t('danger.delete')}
             onOk={() => {
               setConfirm(null);
               void doClear();
@@ -99,12 +101,10 @@ export function DangerTab({ activeFolder, onHistoryCleared, onFolderRemoved, onG
       )}
       {confirm === 'reset' && (
         <Modal tone="danger" onClose={() => setConfirm(null)}>
-          <div className="mb-2 text-sm font-bold text-red-400">Réinitialiser les paramètres globaux ?</div>
-          <div className="mb-3 text-xs text-gray-400">
-            Thème, token HuggingFace, répertoire de données et tous les autres réglages globaux reviennent à leurs valeurs par défaut.
-          </div>
+          <div className="mb-2 text-sm font-bold text-red-400">{t('danger.resetQuestion')}</div>
+          <div className="mb-3 text-xs text-gray-400">{t('danger.resetBody')}</div>
           <ConfirmButtons
-            okLabel="Réinitialiser"
+            okLabel={t('danger.resetOk')}
             onOk={() => {
               setConfirm(null);
               void doReset();
@@ -118,13 +118,14 @@ export function DangerTab({ activeFolder, onHistoryCleared, onFolderRemoved, onG
 }
 
 function ConfirmButtons({ okLabel, onOk, onCancel }: { okLabel: string; onOk(): void; onCancel(): void }) {
+  const t = useT();
   return (
     <div className="flex gap-2">
       <button id="oa-confirm-ok-btn" onClick={onOk} className="rounded bg-red-900 px-3 py-1.5 text-xs text-red-300 hover:bg-red-800">
         {okLabel}
       </button>
       <button id="oa-confirm-cancel-btn" onClick={onCancel} className="rounded bg-gray-800 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-700">
-        Annuler
+        {t('danger.cancel')}
       </button>
     </div>
   );

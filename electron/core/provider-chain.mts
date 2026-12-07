@@ -8,6 +8,12 @@ import { ProviderUnavailableError, QuotaExhaustedError } from './openai-compatib
 /** windowHint: the entry's context size when it is known without calling it (a local model must not be loaded just to size a request). */
 export interface ChainEntry { id: string; name: string; provider: ModelProvider; windowHint?: number; /** Calls again before moving on: OpenRouter routes a free request to another model each time. */ retries?: number }
 
+/** A provider whose quota is spent is skipped this long (by its id), instead of being called, refused and announced
+ * again at every step of the run (the toast « Quota épuisé chez Claude » at each action, 2026-12-07). */
+export const QUOTA_PAUSE_MS = 15 * 60_000;
+const pausedUntil = new Map<string, number>();
+export function forgetQuotaPauses(): void { pausedUntil.clear(); }
+
 const movesOn = (error: unknown) => error instanceof QuotaExhaustedError || error instanceof ProviderUnavailableError;
 
 export function providerChain(entries: readonly ChainEntry[], onFallback?: (from: ChainEntry, to: ChainEntry) => void): ModelProvider {
@@ -25,15 +31,20 @@ export function providerChain(entries: readonly ChainEntry[], onFallback?: (from
         onDelta: options.onDelta ? d => { streamed = true; options.onDelta!(d); } : d => { streamed = true; void d; },
         onReasoning: options.onReasoning ? r => { streamed = true; options.onReasoning!(r); } : undefined,
       };
-      for (let i = 0; i < entries.length; i++) {
+      // The entries still to try: those paused for their quota are skipped while another one remains.
+      const now = Date.now();
+      const ready = entries.filter(entry => (pausedUntil.get(entry.id) ?? 0) <= now);
+      const tried = ready.length ? ready : entries;
+      for (let i = 0; i < tried.length; i++) {
         for (let attempt = 0; ; attempt++) {
           try {
-            return await entries[i].provider.complete(wrapped);
+            return await tried[i].provider.complete(wrapped);
           } catch (error) {
             if (!movesOn(error) || streamed || options.signal?.aborted) throw error;
-            if (attempt < (entries[i].retries ?? 0)) continue; // the same provider again: its router may pick another model
-            if (i === entries.length - 1) throw error;
-            onFallback?.(entries[i], entries[i + 1]);
+            if (attempt < (tried[i].retries ?? 0)) continue; // the same provider again: its router may pick another model
+            if (error instanceof QuotaExhaustedError) pausedUntil.set(tried[i].id, Date.now() + QUOTA_PAUSE_MS);
+            if (i === tried.length - 1) throw error;
+            onFallback?.(tried[i], tried[i + 1]);
             break;
           }
         }

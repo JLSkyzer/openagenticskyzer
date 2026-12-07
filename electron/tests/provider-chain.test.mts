@@ -1,6 +1,9 @@
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { providerChain, type ChainEntry } from '../core/provider-chain.mts';
+import { forgetQuotaPauses, providerChain, type ChainEntry } from '../core/provider-chain.mts';
+
+// The quota pauses are kept per process: each test starts without any.
+beforeEach(() => forgetQuotaPauses());
 import { QuotaExhaustedError } from '../core/openai-compatible-provider.mts';
 
 const entry = (id: string, act: (o: any) => Promise<any>, cap = 1000): ChainEntry => ({
@@ -68,4 +71,19 @@ test('OpenRouter is called again when the model it picked cannot answer (another
   assert.equal((await chain2.complete({ messages: [] } as any)).content, 'local');
   assert.equal(tries, 4, 'the first call and three more');
   assert.deepEqual(moved, ['openrouter>local']);
+});
+
+test('a provider with a spent quota is skipped at the next calls: it is not refused and announced again at every step', async () => {
+  const { forgetQuotaPauses } = await import('../core/provider-chain.mts');
+  forgetQuotaPauses();
+  let claudeCalls = 0;
+  const moved: string[] = [];
+  const chain = providerChain([
+    entry('anthropic', async () => { claudeCalls++; throw new QuotaExhaustedError('Claude'); }),
+    entry('openrouter', ok('suite')),
+  ], (from, to) => moved.push(`${from.id}>${to.id}`));
+  for (let step = 0; step < 3; step++) assert.equal((await chain.complete({ messages: [] } as any)).content, 'suite');
+  assert.equal(claudeCalls, 1, 'Claude asked once, then paused');
+  assert.deepEqual(moved, ['anthropic>openrouter'], 'one notice, not one per step');
+  forgetQuotaPauses();
 });

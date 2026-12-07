@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getFolderAccess, pickDataDir, setFolderAccess, type FolderAccessView, getChatChoice, getModelStatus, listGguf, projectModelGet, projectModelSet, setChatChoice, type ChatChoice, type GgufEntry } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
+import { useT } from '../../i18n/useT';
 import { Modal } from './Modal';
 import { Group, Row, Section } from './parts';
 import type { SettingsDraft } from './useSettingsDraft';
@@ -12,18 +13,20 @@ function basename(path: string): string {
 // Mirrors settings.py::_tab_folder: the settings that belong to the active project only. The draft belongs to the
 // settings dialog, so a change of tab keeps the edits and the dialog's own « Enregistrer » saves them too.
 export function FolderTab({ activeFolder, draft }: { activeFolder: string | null; draft: SettingsDraft }) {
-  if (!activeFolder) return <div className="text-xs text-gray-600">Aucun dossier actif.</div>;
+  const t = useT();
+  if (!activeFolder) return <div className="text-xs text-gray-600">{t('folder.none')}</div>;
   return <FolderSettings key={activeFolder} folder={activeFolder} draft={draft} />;
 }
 
 function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraft }) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
 
   if (!draft.loaded) return null;
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Section title={`Paramètres de ${basename(folder)}`} badge="DOSSIER" />
+        <Section title={t('folder.title', { name: basename(folder) })} badge={t('folder.badge')} />
         <div className="mb-3 flex items-center gap-2 rounded-lg border border-indigo-900 px-3 py-2" style={{ background: '#111' }}>
           <span className="text-sm">📁</span>
           <span data-testid="oa-folder-path" className="truncate font-mono text-xs text-blue-400">
@@ -31,7 +34,7 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
           </span>
         </div>
         <Group>
-          <Row label="Mode agent pour ce dossier">
+          <Row label={t('folder.agentMode')}>
             <select
               data-project-setting="agent_mode"
               value={draft.get<string>('agent_mode', 'inherit')}
@@ -46,7 +49,7 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
               ))}
             </select>
           </Row>
-          <Row label="Fichiers ignorés" hint="Patterns exclus de la lecture (style .gitignore)">
+          <Row label={t('folder.ignored')} hint={t('folder.ignoredHint')}>
             <input
               data-project-setting="ignored_patterns"
               value={draft.get<string>('ignored_patterns', '')}
@@ -55,13 +58,13 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
           </Row>
-          <Row label="Contexte système personnalisé" hint="Instructions injectées au début de chaque session" last>
+          <Row label={t('folder.customPrompt')} hint={t('folder.customPromptHint')} last>
             <button
               id="oa-prompt-edit-btn"
               onClick={() => setEditing(true)}
               className="rounded bg-indigo-900 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-800"
             >
-              ✏️ Éditer
+              {t('folder.edit')}
             </button>
           </Row>
         </Group>
@@ -80,7 +83,7 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
           disabled={draft.saving}
           className="rounded-lg bg-purple-700 px-4 py-2 text-xs text-white hover:bg-purple-800 disabled:opacity-60"
         >
-          Enregistrer les paramètres du dossier
+          {t('folder.save')}
         </button>
         {draft.status && (
           <span data-testid="oa-folder-status" className="text-xs text-green-500">
@@ -102,6 +105,7 @@ function FolderSettings({ folder, draft }: { folder: string; draft: SettingsDraf
 // « Modèle de ce projet »: « Par défaut » (the default model of the app) or one model of the library, saved at once in
 // the user's data — never in the project's .openagent/. Read at the next send: a turn running keeps its model.
 function ProjectModelGroup({ folder }: { folder: string }) {
+  const t = useT();
   const [entries, setEntries] = useState<GgufEntry[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -124,7 +128,7 @@ function ProjectModelGroup({ folder }: { folder: string }) {
     try {
       const saved = await projectModelSet(folder, value === '' ? null : value);
       setChosen(saved);
-      setStatus(saved === null ? 'Ce projet utilise le modèle par défaut.' : 'Enregistré : utilisé à partir du prochain message.');
+      setStatus(saved === null ? t('folder.pm.default') : t('folder.pm.saved'));
     } catch (error_) {
       setError(cleanIpcError(error_));
     } finally {
@@ -138,8 +142,8 @@ function ProjectModelGroup({ folder }: { folder: string }) {
     <div>
       <Group>
         <Row
-          label="Modèle de ce projet"
-          hint="« Par défaut » suit le modèle choisi dans le bouton du modèle. Un modèle précis ne sert qu’à ce projet ; ce choix est gardé dans tes données, pas dans le projet."
+          label={t('folder.pm.label')}
+          hint={t('folder.pm.hint')}
           last
         >
           <select
@@ -151,15 +155,15 @@ function ProjectModelGroup({ folder }: { folder: string }) {
             style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
           >
             {/* The gone choice stays selected, so picking « Par défaut » is a change and clears it (T7 review I3). */}
-            {gone && <option value={chosen!} disabled>Modèle introuvable</option>}
-            <option value="">Par défaut</option>
+            {gone && <option value={chosen!} disabled>{t('folder.pm.gone')}</option>}
+            <option value="">{t('folder.pm.defaultOption')}</option>
             {(entries ?? []).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
           </select>
         </Row>
       </Group>
       {gone && (
         <span data-testid="oa-project-model-gone" className="mt-1 block text-xs text-yellow-600">
-          {notice ?? 'Le modèle choisi pour ce projet est introuvable.'} Choisis-en un autre ou choisis « Par défaut ».
+          {notice ?? t('folder.pm.goneNotice')} {t('folder.pm.goneAdvice')}
         </span>
       )}
       {status && <span data-testid="oa-project-model-status" className="mt-1 block text-xs text-green-500">{status}</span>}
@@ -171,6 +175,7 @@ function ProjectModelGroup({ folder }: { folder: string }) {
 // « Dossiers autorisés en plus »: folders outside the project that the agent may read and write for THIS project (a
 // knowledge base, a shared library). Saved at once in the user's data, never in the project. Writing there still asks.
 function ProjectAccessGroup({ folder }: { folder: string }) {
+  const t = useT();
   const [access, setAccess] = useState<FolderAccessView | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -190,7 +195,7 @@ function ProjectAccessGroup({ folder }: { folder: string }) {
   const list = (key: 'folders' | 'exceptions') => (access?.[key] ?? []).map(dir => (
     <div key={dir} className="flex items-center gap-2 text-xs text-gray-300">
       <span className="font-mono">{dir}</span>
-      <button type="button" aria-label="Retirer ce dossier" title="Retirer" onClick={() => void save({ [key]: access![key].filter(item => item !== dir) })} className="text-gray-500 hover:text-red-400">✕</button>
+      <button type="button" aria-label={t('folder.acc.remove')} title={t('folder.acc.removeTip')} onClick={() => void save({ [key]: access![key].filter(item => item !== dir) })} className="text-gray-500 hover:text-red-400">✕</button>
     </div>
   ));
   const addButton = 'rounded-lg border border-gray-700 bg-gray-900 px-3 py-1 text-xs text-gray-300 hover:border-purple-500 disabled:opacity-50';
@@ -198,28 +203,28 @@ function ProjectAccessGroup({ folder }: { folder: string }) {
     <div>
       <Group>
         <Row
-          label="Dossiers autorisés en plus"
-          hint="Dossiers hors du projet que l’agent peut lire et modifier pour CE projet (une base de connaissances, par exemple). Ses écritures demandent toujours ton accord. Les .env et .git y restent protégés."
+          label={t('folder.acc.label')}
+          hint={t('folder.acc.hint')}
           last={!access?.bypass}
         >
           <div data-testid="oa-project-access" className="flex flex-col items-start gap-1">
             {list('folders')}
-            <button type="button" disabled={access === null} onClick={() => void pick('folders')} className={addButton}>+ Ajouter un dossier…</button>
+            <button type="button" disabled={access === null} onClick={() => void pick('folders')} className={addButton}>{t('folder.acc.add')}</button>
           </div>
         </Row>
         <Row
-          label="Accès étendu à tout le disque"
-          hint="Mode bypass : l’agent peut lire et modifier n’importe où, sauf les dossiers d’exception ci-dessous. Ses écritures demandent toujours ton accord, mais il peut lire presque tout : n’active ça que pour un projet de confiance."
+          label={t('folder.acc.bypass')}
+          hint={t('folder.acc.bypassHint')}
           last={!access?.bypass}
         >
           <input data-testid="oa-project-bypass" type="checkbox" checked={access?.bypass ?? false} disabled={access === null} onChange={event => void save({ bypass: event.target.checked })} />
         </Row>
         {access?.bypass && (
-          <Row label="Dossiers d’exception" hint="Jamais accessibles en mode étendu. Les dossiers du système, des programmes, de tes clés et des données de l’app sont toujours exclus." last>
+          <Row label={t('folder.acc.exceptions')} hint={t('folder.acc.exceptionsHint')} last>
             <div data-testid="oa-project-exceptions" className="flex flex-col items-start gap-1">
-              {access.defaults.map(dir => <div key={dir} className="font-mono text-xs text-gray-600">{dir} <span className="font-sans">(toujours exclu)</span></div>)}
+              {access.defaults.map(dir => <div key={dir} className="font-mono text-xs text-gray-600">{dir} <span className="font-sans">{t('folder.acc.alwaysExcluded')}</span></div>)}
               {list('exceptions')}
-              <button type="button" onClick={() => void pick('exceptions')} className={addButton}>+ Ajouter une exception…</button>
+              <button type="button" onClick={() => void pick('exceptions')} className={addButton}>{t('folder.acc.addException')}</button>
             </div>
           </Row>
         )}
@@ -235,6 +240,7 @@ const DEFAULT_CLOUD_ORDER = ['anthropic', 'google', 'openrouter'];
 // « Modèles en ligne » for this project: on, the providers answer in the order below and the next one takes over when one
 // has no free quota left; the project's local model comes last. Off, the local model answers alone. Saved at once.
 export function ProjectCloudGroup({ folder }: { folder: string | null }) {
+  const t = useT();
   const [choice, setChoice] = useState<ChatChoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -258,8 +264,8 @@ export function ProjectCloudGroup({ folder }: { folder: string | null }) {
     <div>
       <Group>
         <Row
-          label="Utiliser les modèles en ligne"
-          hint={choice.provider === 'anthropic' ? 'Ce projet répond avec un modèle Claude précis (barre sous la zone de saisie) : l’activer le remplace par l’ordre ci-dessous.' : 'Active : l’ordre ci-dessous, puis le modèle local en dernier recours. Désactivé : le modèle local répond seul.'}
+          label={t('folder.cloud.label')}
+          hint={choice.provider === 'anthropic' ? t('folder.cloud.hintAnthropic') : t('folder.cloud.hint')}
           last={!on}
         >
           <input
@@ -270,16 +276,16 @@ export function ProjectCloudGroup({ folder }: { folder: string | null }) {
           />
         </Row>
         {on && (
-          <Row label="Ordre de repli" hint="Un fournisseur sans clé enregistrée est ignoré. Quand son quota gratuit est épuisé, le suivant prend la suite." last>
+          <Row label={t('folder.cloud.order')} hint={t('folder.cloud.orderHint')} last>
             <ol data-testid="oa-project-cloud-order" className="flex flex-col gap-1">
               {order.map((id, index) => (
                 <li key={id} className="flex items-center gap-2 text-xs text-gray-300">
                   <span className="w-36">{index + 1}. {CLOUD_NAMES[id] ?? id}</span>
-                  <button type="button" aria-label="Monter" disabled={index === 0} onClick={() => move(index, -1)} className="rounded border border-gray-700 px-1.5 disabled:opacity-30">↑</button>
-                  <button type="button" aria-label="Descendre" disabled={index === order.length - 1} onClick={() => move(index, 1)} className="rounded border border-gray-700 px-1.5 disabled:opacity-30">↓</button>
+                  <button type="button" aria-label={t('folder.cloud.up')} disabled={index === 0} onClick={() => move(index, -1)} className="rounded border border-gray-700 px-1.5 disabled:opacity-30">↑</button>
+                  <button type="button" aria-label={t('folder.cloud.down')} disabled={index === order.length - 1} onClick={() => move(index, 1)} className="rounded border border-gray-700 px-1.5 disabled:opacity-30">↓</button>
                 </li>
               ))}
-              <li className="text-xs text-gray-500">puis : modèle local</li>
+              <li className="text-xs text-gray-500">{t('folder.cloud.thenLocal')}</li>
             </ol>
           </Row>
         )}
@@ -292,10 +298,11 @@ export function ProjectCloudGroup({ folder }: { folder: string | null }) {
 // settings.py's 600px "Contexte système personnalisé" dialog: Enregistrer writes the
 // prompt right away (it does not wait for the folder's own save button).
 function PromptEditor({ draft, onClose }: { draft: SettingsDraft; onClose(): void }) {
+  const t = useT();
   const [text, setText] = useState(draft.get<string>('custom_prompt', ''));
   return (
     <Modal width={600} onClose={onClose}>
-      <div className="mb-2 text-sm font-bold">Contexte système personnalisé</div>
+      <div className="mb-2 text-sm font-bold">{t('folder.prompt.title')}</div>
       <textarea
         id="oa-prompt-textarea"
         autoFocus
@@ -312,10 +319,10 @@ function PromptEditor({ draft, onClose }: { draft: SettingsDraft; onClose(): voi
           }}
           className="rounded bg-purple-600 px-3 py-1.5 text-xs text-white hover:bg-purple-700"
         >
-          Enregistrer
+          {t('folder.prompt.save')}
         </button>
         <button id="oa-prompt-cancel-btn" onClick={onClose} className="rounded bg-gray-800 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-700">
-          Annuler
+          {t('folder.prompt.cancel')}
         </button>
       </div>
     </Modal>

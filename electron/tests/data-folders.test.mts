@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
 import { callWorker } from './support/worker-events.mts';
-import { DATA_FOLDERS, DATA_HOME_ENTRIES, README_FILE, README_TEXT, ensureDataFolders, writeReadme } from '../core/data-folders.mts';
+import { DATA_CATEGORIES, DATA_FOLDERS, DATA_HOME_ENTRIES, README_FILE, README_TEXT, categoryOf, ensureDataFolders, writeReadme } from '../core/data-folders.mts';
 import { TURN_LOG_LEVELS } from '../core/turn-log.mts';
 import { TURN_LOG_OPTIONS } from '../renderer-src/src/components/settings/general-view.ts';
 
@@ -91,6 +91,29 @@ test('LISEZMOI.txt is rewritten at each call and names every entry of the data f
   for (const name of ['perception/', 'perception-models.json', 'project-perception.json', 'models/perception/']) {
     assert.ok(DATA_HOME_ENTRIES.some(entry => entry.name === name), `LISEZMOI.txt names ${name}`);
   }
+});
+
+test('LISEZMOI.txt files every entry under one of the four categories, each named explicitly', () => {
+  // P-010 idea 40: an entry nobody classified would silently read as « données » (categoryOf's safe default): refused here.
+  const explicit = new Set(['config.json', 'backups/', '*.pre-electron.bak', 'folders.json', 'gguf-library.json', 'mcp.json', 'prompts.json',
+    'trusted-projects.json', 'project-models.json', 'perception-models.json', 'project-perception.json', 'redirect.json', 'memory.md',
+    'learnings.jsonl', 'knowledge/', 'tools/', 'models/', 'models/perception/', 'retention-archive/', '<projet>/.openagent/',
+    'model-downloads.json', 'catalogue-installs.json', 'estimates.v3.json', 'mcp-status.json', 'cuda-pack/', 'perception/',
+    'logs/turns/', 'logs/updates.jsonl', 'maintenance.json', README_FILE]);
+  for (const { name } of DATA_HOME_ENTRIES) assert.ok(explicit.has(name), `${name} has an explicit category`);
+  assert.equal(explicit.size, DATA_HOME_ENTRIES.length, 'no category names an entry that does not exist');
+  assert.deepEqual(DATA_CATEGORIES.map(category => category.id), ['reglages', 'donnees', 'caches', 'journaux']);
+  const positions = DATA_CATEGORIES.map(category => README_TEXT.indexOf(`=== ${category.title} ===`));
+  assert.ok(positions.every(position => position >= 0) && positions.join() === [...positions].sort((a, b) => a - b).join(), 'four titles, in order');
+  const section = (id: string) => {
+    const index = DATA_CATEGORIES.findIndex(category => category.id === id);
+    return README_TEXT.slice(positions[index], positions[index + 1] ?? undefined);
+  };
+  assert.ok(section('reglages').includes('backups/ —') && !section('reglages').includes('memory.md —'));
+  assert.ok(section('donnees').includes('retention-archive/ —') && section('donnees').includes('models/ —'));
+  assert.ok(section('caches').includes('mcp-status.json —') && section('caches').includes('estimates.v3.json —'));
+  assert.ok(section('journaux').includes('logs/turns/ —') && section('journaux').includes('logs/updates.jsonl —'));
+  assert.equal(categoryOf('inconnu.json'), 'donnees', 'an unknown entry reads as data: never offered for deletion');
 });
 
 test('LISEZMOI.txt carries no personal path', () => {

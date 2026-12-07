@@ -12,6 +12,8 @@ import { GgufLibrary } from './core/gguf-library.mts';
 import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
 import { TurnLog, pruneTurnLogs, pruneTurnLogsBySize, mcpSecretValues } from './core/turn-log.mts';
 import { removeObsoleteSettings, readMaintenance, recordMaintenance } from './core/data-maintenance.mts';
+import { McpStatusCache } from './core/mcp-status-cache.mts';
+import { readPerformance } from './core/perf-summary.mts';
 import { perfLevers, SHIPPED_LEVERS } from './core/perf-levers.mts';
 import { isSensitiveFile, protectedPathMatcher } from './core/file-filter.mts';
 import { EstimateCache, estimateAndRemember, estimateKey, hardwareKey, ESTIMATE_BUSY } from './core/offload-estimate.mts';
@@ -419,6 +421,10 @@ function forgetSessionAllowed(folder) {
 // before any filtering) or { error } (why its discovery failed). Only a turn starts a server; the Outils tab
 // (plugin-list, mcp-list) only reads this map, through rememberedMcpStatus.
 const mcpDiscoveries = new Map();
+// P-010 idea 44: the same discoveries kept on disk (hashed keys), so the Outils tab still knows a server after a restart.
+const mcpStatusCache = new McpStatusCache(dataHome);
+await mcpStatusCache.load();
+const rememberedDiscovery = key => mcpDiscoveries.get(key) ?? mcpStatusCache.get(key);
 /** A project server's discovery belongs to that project alone — another project may run the same command, with its
  * own env; a global server is the same server in every folder. The identity is the config as a turn runs it. */
 const mcpDiscoveryKey = (folder, server) => JSON.stringify([server.scope === 'project' ? resolve(String(folder)) : null, serverIdentity(server)]);
@@ -428,7 +434,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'maintenance-status', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'maintenance-status', 'performance-summary', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -664,7 +670,9 @@ async function nonPluginTools(folder, effective, projectTrust) {
   const { tools: mcpDiscovered, errors: mcpErrors, servers } = await mcpTools(targets, mcpPool ? { pool: mcpPool } : {});
   await closeMcpSessionsNoLongerConfigured();
   for (const { target, tools, error } of servers) {
-    mcpDiscoveries.set(mcpDiscoveryKey(folder, target), tools ? { names: tools.map(tool => tool.name) } : { error });
+    const learned = tools ? { names: tools.map(tool => tool.name) } : { error };
+    mcpDiscoveries.set(mcpDiscoveryKey(folder, target), learned);
+    void mcpStatusCache.set(mcpDiscoveryKey(folder, target), learned);
   }
   // A broken/unreachable MCP server never blocks the turn or surfaces to the chat — same
   // server-log-only isolation agent.py's own logging.getLogger("openagentic.mcp").warning had.
@@ -696,7 +704,7 @@ function mcpToolsBeside(discovered, others, log = message => console.error(`[mcp
  * as the turn filters them — or `error`, why that discovery failed; both null when no turn has started it. */
 function rememberedMcpStatus(folder, servers, builtIn, agentSettings = null) {
   const statuses = servers.map(server => {
-    const last = mcpDiscoveries.get(mcpDiscoveryKey(folder, server));
+    const last = rememberedDiscovery(mcpDiscoveryKey(folder, server));
     return { names: last?.names ?? [], tools: last?.names ? [] : null, error: last?.error ?? null };
   });
   // Every MCP tool is an 'extension' (core/mcp-client.mts::toAgentTool): registered as such, then offered or not by
@@ -2355,7 +2363,7 @@ async function handle(message) {
       result = redactSecrets(await mcpConfig.remove(payload.id));
       // Kept while another global entry runs that same server (same identity, same key).
       const key = removed && mcpDiscoveryKey(null, removed);
-      if (key && !result.some(server => mcpDiscoveryKey(null, server) === key)) mcpDiscoveries.delete(key);
+      if (key && !result.some(server => mcpDiscoveryKey(null, server) === key)) { mcpDiscoveries.delete(key); await mcpStatusCache.delete(key); }
       await closeMcpSessionsNoLongerConfigured();
     }
     if (op === 'list_folders') result = dataHomeMoved ? foldersAtMove : await folders.list();
@@ -2551,6 +2559,7 @@ async function handle(message) {
     }
     if (op === 'transcribe-mic') result = await transcribeMic(payload);
     if (op === 'maintenance-status') result = await readMaintenance(dataHome);
+    if (op === 'performance-summary') result = await readPerformance(dataHome);
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {
       refuseUnreadHistory(payload.folder);

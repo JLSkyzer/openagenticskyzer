@@ -3,9 +3,9 @@ import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section, Toggle } from './parts';
 import { ClaudeSection } from './ClaudeSection';
 import { CloudSection } from './CloudSection';
-import { checkForUpdates, getUpdateStatus, maintenanceStatus, migrateDataDir, onUpdateStatus, openTurnLogs, pickDataDir, restartApp, testHfToken, type MaintenanceStatus, type UpdateStatus } from '../../ipc/bridge';
+import { checkForUpdates, getUpdateStatus, maintenanceStatus, migrateDataDir, onUpdateStatus, openTurnLogs, performanceSummary, pickDataDir, restartApp, testHfToken, type MaintenanceStatus, type PerformanceSummary, type UpdateStatus } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
-import { TURN_LOG_OPTIONS, lastCleanupText } from './general-view';
+import { TURN_LOG_OPTIONS, lastCleanupText, performanceRows } from './general-view';
 import { useToast } from '../../state/ToastProvider';
 import { migrationSummary } from '../../state/data-dir';
 
@@ -57,6 +57,12 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
   useEffect(() => {
     let alive = true;
     maintenanceStatus().then(status => { if (alive) setMaintenance(status); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const [performance, setPerformance] = useState<PerformanceSummary | null>(null);
+  useEffect(() => {
+    let alive = true;
+    performanceSummary().then(summary => { if (alive) setPerformance(summary); }).catch(() => {});
     return () => { alive = false; };
   }, []);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -277,6 +283,20 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
               <span data-testid="oa-last-cleanup" className="text-xs text-gray-400">{lastCleanupText(maintenance)}</span>
             </Row>
           </div>
+        </Group>
+      </div>
+
+      <div>
+        <Section title="Performances locales" />
+        <Group>
+          {performanceRows(performance).map((row, index, rows) => (
+            <Row key={row.label} label={row.label} last={index === rows.length - 1}>
+              <span data-testid="oa-performance-row" className="text-xs text-gray-400">{row.value}</span>
+            </Row>
+          ))}
+          <p className="px-4 pb-3 text-xs text-gray-600">
+            Calculé à partir du journal des tours (14 jours au plus). Sans journal, rien à afficher.
+          </p>
         </Group>
       </div>
 

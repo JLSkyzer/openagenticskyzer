@@ -24,6 +24,9 @@ export const README_FILE = 'LISEZMOI.txt';
 
 export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = [
   { name: 'config.json', role: 'Les réglages globaux, écrits par l’app quand vous enregistrez les Réglages. Il contient aussi le jeton Hugging Face s’il a été saisi : ne le partagez pas.' },
+  { name: 'backups/', role: 'Les 10 dernières copies de config.json (au plus une toutes les 5 minutes), faites avant chaque réécriture des réglages. Le jeton Hugging Face n’y est jamais copié. Pour revenir en arrière : copiez une sauvegarde par-dessus config.json, app fermée.' },
+  { name: 'maintenance.json', role: 'La date et le bilan de la dernière purge automatique du démarrage (affichés dans Réglages › Général). Il est réécrit à chaque démarrage.' },
+  { name: 'mcp-status.json', role: 'Ce que la dernière découverte a appris de chaque serveur MCP (ses outils, ou la raison de l’échec), pour que Réglages › Outils s’en souvienne après un redémarrage. Les serveurs y sont identifiés par une empreinte, jamais par leur ligne de commande ni leur URL.' },
   { name: '*.pre-electron.bak', role: 'Une copie de sécurité d’un fichier, faite une seule fois, juste avant que cette version de l’app ne le réécrive pour la première fois.' },
   { name: 'folders.json', role: 'Les dossiers de projet ouverts récemment, ceux que montre la barre latérale.' },
   { name: 'gguf-library.json', role: 'La bibliothèque de modèles .gguf : seulement les chemins des fichiers que vous avez ajoutés. Les modèles eux-mêmes ne sont jamais copiés ni déplacés.' },
@@ -46,15 +49,46 @@ export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = 
   { name: 'project-perception.json', role: 'Le choix de perception de chaque projet (Réglages › Perception › Ce projet) : hériter du réglage global, activée ou désactivée, et son modèle. Il est gardé ici, jamais dans le projet.' },
   { name: 'models/perception/', role: 'Les modèles de perception, rangés par dépôt Hugging Face : chacun a deux fichiers, le modèle et son projecteur d’images. Ils vont dans le « Dossier des modèles » choisi, sinon dans models/ ici. Ils ne font pas partie de la bibliothèque des modèles de discussion ; Supprimer, dans Réglages › Perception, efface leurs fichiers.' },
   { name: 'retention-archive/', role: 'Les conversations des projets inutilisés au-delà de la durée de rétention, archivées par date. Elles n’y sont jamais supprimées.' },
-  { name: 'logs/turns/', role: 'Le journal des tours : un fichier par jour, gardé 14 jours, pour diagnostiquer un tour lent ou bloqué. Son niveau se règle dans Réglages › Général › « Journal des tours ». Ce n’est pas une sauvegarde : les conversations restent dans chaque projet. Il contient les chemins des dossiers, nom d’utilisateur compris, et les textes des tours : relisez-le avant de le partager.' },
+  { name: 'logs/updates.jsonl', role: 'Le journal des mises à jour : une ligne par version prête, par échec de vérification ou de téléchargement, et par installation constatée au démarrage. Il garde les 200 dernières lignes.' },
+  { name: 'logs/turns/', role: 'Le journal des tours : un fichier par jour, gardé 14 jours et 50 Mo au plus (les jours les plus anciens partent d’abord), pour diagnostiquer un tour lent ou bloqué. Son niveau se règle dans Réglages › Général › « Journal des tours ». Ce n’est pas une sauvegarde : les conversations restent dans chaque projet. Il contient les chemins des dossiers, nom d’utilisateur compris, et les textes des tours : relisez-le avant de le partager.' },
   { name: README_FILE, role: 'Ce fichier.' },
   { name: '<projet>/.openagent/', role: 'Dans chaque dossier de projet : config.json (réglages du projet), conversations.json (l’historique et ses branches ; chat_history.json, celui de l’ancienne version, n’est plus que lu), memory.md et learnings.jsonl (mémoire et apprentissages du projet), index/ (l’index de recherche), trash/ (les fichiers supprimés par l’agent, récupérables) et tools/ (les outils du projet).' },
 ];
 
 const INTRO = 'Dossier de données d’openagent. Ce fichier est régénéré à chaque démarrage : vos modifications seraient perdues.';
 
-/** One paragraph per entry, `<name> — <role>`, separated by blank lines; os.EOL line ends (Notepad-friendly on Windows). */
-export const README_TEXT: string = [INTRO, ...DATA_HOME_ENTRIES.map(({ name, role }) => `${name} — ${role}`)].join(EOL + EOL) + EOL;
+/** P-010 idea 40: every entry belongs to one of four categories, each with its own rule of retention. */
+export const DATA_CATEGORIES = [
+  { id: 'reglages', title: 'RÉGLAGES — ce que vous avez choisi. L’app ne les supprime jamais ; config.json a des sauvegardes tournantes.' },
+  { id: 'donnees', title: 'DONNÉES — ce qui est à vous (conversations, mémoire, modèles, archives). L’app ne les supprime jamais : seule une action de votre part le fait.' },
+  { id: 'caches', title: 'CACHES — ce que l’app peut recalculer ou retélécharger. Vous pouvez les supprimer app fermée, sans perdre de données.' },
+  { id: 'journaux', title: 'JOURNAUX — des diagnostics écrits par l’app, supprimés automatiquement quand ils vieillissent ou grossissent (voir chaque entrée).' },
+] as const;
+export type DataCategory = typeof DATA_CATEGORIES[number]['id'];
+
+const CATEGORY_OF: Readonly<Record<string, DataCategory>> = {
+  'config.json': 'reglages', 'backups/': 'reglages', '*.pre-electron.bak': 'reglages', 'folders.json': 'reglages',
+  'gguf-library.json': 'reglages', 'mcp.json': 'reglages', 'prompts.json': 'reglages', 'trusted-projects.json': 'reglages',
+  'project-models.json': 'reglages', 'perception-models.json': 'reglages', 'project-perception.json': 'reglages', 'redirect.json': 'reglages',
+  'memory.md': 'donnees', 'learnings.jsonl': 'donnees', 'knowledge/': 'donnees', 'tools/': 'donnees', 'models/': 'donnees',
+  'models/perception/': 'donnees', 'retention-archive/': 'donnees', '<projet>/.openagent/': 'donnees',
+  'model-downloads.json': 'donnees', 'catalogue-installs.json': 'donnees',
+  'estimates.v3.json': 'caches', 'mcp-status.json': 'caches', 'cuda-pack/': 'caches', 'perception/': 'caches',
+  'logs/turns/': 'journaux', 'logs/updates.jsonl': 'journaux', 'maintenance.json': 'journaux', [README_FILE]: 'journaux',
+};
+
+/** The category of an entry of DATA_HOME_ENTRIES (an entry no category names reads as data, the safe side). */
+export function categoryOf(name: string): DataCategory { return CATEGORY_OF[name] ?? 'donnees'; }
+
+/** The title of each category, then its entries, `<name> — <role>`; paragraphs separated by blank lines; os.EOL line
+ * ends (Notepad-friendly on Windows). */
+export const README_TEXT: string = [
+  INTRO,
+  ...DATA_CATEGORIES.flatMap(category => [
+    `=== ${category.title} ===`,
+    ...DATA_HOME_ENTRIES.filter(entry => categoryOf(entry.name) === category.id).map(({ name, role }) => `${name} — ${role}`),
+  ]),
+].join(EOL + EOL) + EOL;
 
 /**
  * Creates each of DATA_FOLDERS missing from `dataHome` — one level, never through a link: an entry of that name,

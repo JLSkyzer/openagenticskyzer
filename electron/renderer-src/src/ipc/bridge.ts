@@ -1,3 +1,4 @@
+import type { PerformanceSummary } from '../../../core/perf-summary.mts';
 import type {
   AgentEvent,
   Attachment,
@@ -344,6 +345,12 @@ export function transcribeMic(folder: string, wav: Uint8Array): Promise<{ text: 
 export interface MaintenanceStatus { lastCleanup: string | null; archived: number; failed: number; logsRemoved: number }
 export function maintenanceStatus(): Promise<MaintenanceStatus> {
   return request('maintenance-status', {});
+}
+
+// The speed board (core/perf-summary.mts): figures read back from the turn log, the last 14 days at most.
+export type { PerformanceSummary };
+export function performanceSummary(): Promise<PerformanceSummary> {
+  return request('performance-summary', {});
 }
 
 export function listBranches(folder: string): Promise<BranchInfo[]> {

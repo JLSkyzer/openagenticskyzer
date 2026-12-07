@@ -1,5 +1,8 @@
 import type { PerformanceSummary } from '../../../core/perf-summary.mts';
 import type { SyncReport as SyncReportView } from '../../../core/skills-sync.mts';
+import type { FilesSyncReport } from '../../../core/claude-files-sync.mts';
+import type { ImportPlan, McpCandidate } from '../../../core/claude-import-plan.mts';
+import type { TranscriptsReport, TranscriptSummary } from '../../../core/claude-transcripts.mts';
 import type {
   AgentEvent,
   Attachment,
@@ -360,6 +363,26 @@ export function hooksStatus(folder: string | null): Promise<HooksFileStatus[]> {
 // P-011: copy of Claude's skills into openagent. dryRun true computes the plan and writes nothing.
 export function skillsSync(dryRun: boolean): Promise<SyncReportView> {
   return request('skills-sync', { dryRun });
+}
+
+// P-011: the other categories of the synchronisation with Claude. Read-only on Claude's side; dryRun true writes nothing.
+export type { ImportPlan, McpCandidate };
+export type { FilesSyncReport, TranscriptsReport, TranscriptSummary };
+export function claudeFilesSync(dryRun: boolean): Promise<FilesSyncReport> {
+  return request('claude-files-sync', { dryRun });
+}
+export function claudeTranscriptsBackup(dryRun: boolean): Promise<TranscriptsReport> {
+  return request('claude-transcripts-backup', { dryRun });
+}
+export function claudeTranscriptsList(): Promise<TranscriptSummary[]> {
+  return request('claude-transcripts-list', {});
+}
+export function claudeImportPlan(): Promise<ImportPlan> {
+  return request('claude-import-plan', {});
+}
+/** Adds ONE server of Claude's file to openagent's MCP list, by its name. The command itself never leaves the engine. */
+export function claudeImportMcp(name: string): Promise<unknown> {
+  return request('claude-import-mcp', { name });
 }
 
 // The speed board (core/perf-summary.mts): figures read back from the turn log, the last 14 days at most.

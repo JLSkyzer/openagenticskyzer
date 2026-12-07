@@ -86,7 +86,12 @@
 ## Avancement (2026-12-07)
 
 - **Lot 1 fait : idées 45, 46, 47 pour les skills.** Copie de `~/.claude/skills` vers `<données>/skills/` (copiés, pas lus à la volée), au lancement si `sync_claude_skills` est activé (désactivé par défaut) ou à la demande depuis Réglages › Général › Synchronisation, avec « Voir ce qui sera copié ». Règle de conflit par empreinte (`skills-sync.json`) : un seul côté modifié se met à jour, les deux côtés modifiés sont un conflit laissé tel quel, rien n'est supprimé, `~/.claude` n'est jamais écrit.
-- **Restent** : 48 (OPENAGENT.md global + projet), 49 et 50 (hooks et serveurs MCP importés), 51 (conversations en lecture seule), 53 (mémoire commune), 55 (copie avant purge), et la synchronisation de `.mcp.json`, de `memory/` et de `CLAUDE.md` de l'idée 46.
+- **Lot 2 fait (2026-12-07) : idées 46, 48, 49, 50, 51, 53, 55.**
+  - **48** : déjà en place avant ce lot (`context.mts` lit `<données>/OPENAGENT.md` puis celui du projet). Le `CLAUDE.md` global de Claude est copié dans `claude-import/` comme **note à lire**, jamais comme instructions.
+  - **46 et 53** : `CLAUDE.md` et les notes `memory/` des projets de Claude sont copiés (réglages `sync_claude_md`, `sync_claude_memory`, désactivés par défaut), même règle de conflit par empreinte que les skills. **La mémoire n'est pas bidirectionnelle** : openagent ne réécrit rien dans `~/.claude`, par prudence (format non garanti par Claude). C'est un écart volontaire avec l'idée 53 telle que décidée.
+  - **49 et 50** : lecture seule. Un serveur MCP de `~/.claude.json` s'ajoute un par un, par son nom, après confirmation (commande affichée, valeurs secrètes jamais copiées). Un crochet n'est jamais activé : seul un extrait `hooks.json` est affiché, pour les crochets `PreToolUse` sans filtre d'outil ; les autres événements et les noms d'outils de Claude ne sont pas transposés.
+  - **51 et 55** : copie des conversations dans `claude-transcripts/` au démarrage si `backup_claude_transcripts` est actif (fichiers de plus de 100 Mo listés mais non copiés ; mesuré ici : 1 254 conversations, environ 9,8 Go, dont 19 de plus de 50 Mo). Liste en lecture seule (date, premier message), dans la copie si Claude a déjà purgé. La règle de purge (30 jours par défaut, `cleanupPeriodDays`) vient de sources tierces (rzailabs.com, github anthropics/claude-code#62476), consultées le 2026-12-07, pas de la documentation officielle. **Pas de recherche plein texte** dans ces conversations.
+  - Reste : plugins de Claude (`~/.claude/plugins`, 7 installés ici) non importés ; `.mcp.json` de projet non copié ; pas de journal des copies.
 
 ## Idée 56 (ajoutée le 2026-12-04 ; **retenue**, interrupteurs par catégorie, pas par fichier)
 

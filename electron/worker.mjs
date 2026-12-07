@@ -32,6 +32,9 @@ import { readSentFile, sentFileTools } from './core/sent-files.mts';
 import { undoTools } from './core/file-history-tools.mts';
 import { skillTools } from './core/skills-tools.mts';
 import { syncSkills } from './core/skills-sync.mts';
+import { syncClaudeFiles } from './core/claude-files-sync.mts';
+import { claudeImportPlan } from './core/claude-import-plan.mts';
+import { backupTranscripts, listTranscripts } from './core/claude-transcripts.mts';
 import { approveHooksFile, hooksStatus, isHooksFileApproved, loadHookFiles, runBeforeToolHooks } from './core/hooks.mts';
 import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
 import { askQuestionsTool } from './core/ask-questions-tool.mts';
@@ -420,6 +423,22 @@ if ((await settings.global().catch(() => ({}))).sync_claude_skills === true) {
   await syncSkills(dataHome, claudeSkillsDir).then(report => { if (report.copied || report.conflicts) console.error(`[sync] compétences : ${report.copied} copiée(s), ${report.conflicts} conflit(s)`); })
     .catch(error => console.error(`[sync] compétences non synchronisées : ${error instanceof Error ? error.message : error}`));
 }
+// P-011 ideas 46, 48, 53, 55: CLAUDE.md, memory/ and the transcripts backup, each behind its own setting (off by default).
+const claudeHome = process.env.OPENAGENT_CLAUDE_HOME || join(process.env.USERPROFILE || process.env.HOME || '', '.claude');
+const claudeJson = process.env.OPENAGENT_CLAUDE_JSON || join(process.env.USERPROFILE || process.env.HOME || '', '.claude.json');
+{
+  const current = await settings.global().catch(() => ({}));
+  if (current.sync_claude_md === true || current.sync_claude_memory === true) {
+    await syncClaudeFiles(dataHome, claudeHome, { claudeMd: current.sync_claude_md === true, memory: current.sync_claude_memory === true })
+      .then(report => { if (report.copied || report.conflicts) console.error(`[sync] notes de Claude : ${report.copied} copiée(s), ${report.conflicts} conflit(s)`); })
+      .catch(error => console.error(`[sync] notes de Claude non synchronisées : ${error instanceof Error ? error.message : error}`));
+  }
+  if (current.backup_claude_transcripts === true) {
+    await backupTranscripts(dataHome, claudeHome)
+      .then(report => { if (report.copied) console.error(`[sync] conversations de Claude : ${report.copied} copiée(s)`); })
+      .catch(error => console.error(`[sync] conversations de Claude non copiées : ${error instanceof Error ? error.message : error}`));
+  }
+}
 // index_status parity: main.py sets state.active_folder to the last-used folder at startup when
 // restore_last_folder is on, and a background thread indexes it from there. This worker mirrors
 // that for the INDEX only (pre-warms it) — it does not select a folder as "active" in the renderer,
@@ -462,7 +481,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'maintenance-status', 'performance-summary', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'skills-sync', 'claude-files-sync', 'claude-transcripts-backup', 'claude-transcripts-list', 'claude-import-plan', 'claude-import-mcp', 'maintenance-status', 'performance-summary', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -2621,6 +2640,21 @@ async function handle(message) {
     if (op === 'maintenance-status') result = await readMaintenance(dataHome);
     if (op === 'hooks-status') result = await hooksStatus(dataHome, typeof payload.folder === 'string' && payload.folder ? payload.folder : null);
     if (op === 'skills-sync') result = await syncSkills(dataHome, claudeSkillsDir, { dryRun: payload.dryRun !== false });
+    // P-011: the other categories. Each is read-only on Claude's side; `dryRun` (the default) writes nothing.
+    if (op === 'claude-files-sync') {
+      const current = await settings.global();
+      result = await syncClaudeFiles(dataHome, claudeHome, { claudeMd: current.sync_claude_md === true, memory: current.sync_claude_memory === true, dryRun: payload.dryRun !== false });
+    }
+    if (op === 'claude-transcripts-backup') result = await backupTranscripts(dataHome, claudeHome, { dryRun: payload.dryRun !== false });
+    if (op === 'claude-transcripts-list') result = await listTranscripts(dataHome, claudeHome);
+    if (op === 'claude-import-plan') result = await claudeImportPlan(claudeHome, claudeJson);
+    // One MCP server at a time, and only a candidate that Claude's file really declares: the renderer sends a NAME, never a command.
+    if (op === 'claude-import-mcp') {
+      const plan = await claudeImportPlan(claudeHome, claudeJson);
+      const candidate = plan.mcp.find(server => server.name === payload.name);
+      if (!candidate) throw new Error('Serveur introuvable dans la configuration de Claude.');
+      result = redactSecrets(candidate.kind === 'remote' ? await mcpConfig.addRemote(candidate.url, candidate.remoteType) : await mcpConfig.add(candidate.commandLine));
+    }
     if (op === 'performance-summary') result = await readPerformance(dataHome);
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {

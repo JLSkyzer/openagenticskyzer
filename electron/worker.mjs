@@ -76,7 +76,7 @@ import { GPU_UNSUPPORTED, gpuAvailable, gpuModelReady, gpuModelsDir, installGpuM
 import { setModelsDir, DEFAULT_MODELS_DIR, stopEmbeddings, embeddingsIdle } from './core/embeddings.mts';
 import { loadPlugins, projectPythonPluginFiles } from './core/plugin-loader.mts';
 import { ProjectTrustService } from './core/project-trust.mts';
-import { addFileToKnowledge, listSources as listKnowledgeSources, removeSource as removeKnowledgeSource } from './core/knowledge-base.mts';
+import { KnowledgeOps } from './core/knowledge-ops.mts';
 import { PERCEPTION_MODELS, perceptionModel, perceptionMemory, perceptionFit, recommendPerception } from './core/perception-catalogue.mts';
 import { FFMPEG_PROGRAM, PerceptionRuntime, RUNTIME_BUSY } from './core/perception-runtime.mts';
 import { PerceptionStore, perceptionReadiness, perceptionReadinessOf, listeningReadiness, listeningReadinessOf, perceptionFilePaths, NOT_READY_TEXT, LISTENING_NOT_READY_TEXT } from './core/perception-store.mts';
@@ -300,7 +300,7 @@ const MIGRATION_BUSY = 'Un message ou une compaction est en cours : attends la f
 const MIGRATION_CUDA_BUSY = 'L’installation du pack CUDA est en cours : attends sa fin (ou annule-la) avant de déplacer le dossier de données.';
 const MIGRATION_KNOWLEDGE_BUSY = 'Un fichier est en cours d’ajout à la base de connaissances : attends la fin avant de déplacer le dossier de données.';
 const MIGRATION_PERCEPTION_BUSY = 'L’installation du programme de perception est en cours : attends sa fin (ou annule-la) avant de déplacer le dossier de données.';
-let knowledgeAdds = 0;
+const knowledge = new KnowledgeOps(dataHome);
 // TEST SEAM: workerData.testCrossDriveMove (never passed by main.cjs, tests/test-seam.test.mts): every entry moves as
 // across drives (copy, check, remove the source), on the tests' one drive.
 const testCrossDriveMove = workerData?.testCrossDriveMove === true;
@@ -2306,7 +2306,7 @@ async function handle(message) {
       if (moving && (active.size > 0 || pendingSends > 0)) throw new Error(MIGRATION_BUSY);
       if (moving && cudaInstall) throw new Error(MIGRATION_CUDA_BUSY);
       if (moving && perceptionInstall) throw new Error(MIGRATION_PERCEPTION_BUSY);
-      if (moving && knowledgeAdds > 0) throw new Error(MIGRATION_KNOWLEDGE_BUSY);
+      if (moving && knowledge.busy > 0) throw new Error(MIGRATION_KNOWLEDGE_BUSY);
       migrating = true;
       try {
         // A perception write already past its checks ends first; none starts from here (HOME_WRITE_OPS).
@@ -2399,13 +2399,8 @@ async function handle(message) {
     }
     if (op === 'list_folders') result = dataHomeMoved ? foldersAtMove : await folders.list();
     if (op === 'index-status') result = indexStatus.get(resolve(String(payload.folder))) ?? { state: 'idle' };
-    if (op === 'knowledge-list') result = await listKnowledgeSources(dataHome);
-    if (op === 'knowledge-add') {
-      // Counted from the op's entry, with no await before it: a move asked meanwhile is refused (MIGRATION_KNOWLEDGE_BUSY).
-      knowledgeAdds++;
-      try { result = await addFileToKnowledge(payload.filePath, dataHome); } finally { knowledgeAdds--; }
-    }
-    if (op === 'knowledge-remove') result = await removeKnowledgeSource(payload.source, dataHome);
+    // A move asked while an add runs is refused (MIGRATION_KNOWLEDGE_BUSY, see knowledge.busy).
+    if (knowledge.handles(op)) result = await knowledge.run(op, payload);
     if (op === 'activate_folder') {
       // `folder`: the canonical path the history stores (core/folders.mts) — the Sidebar activates every opened folder
       // (dialog, history, typed path) under it. The index is keyed on it too: its 'index' events and index-status name

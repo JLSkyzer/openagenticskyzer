@@ -69,7 +69,7 @@ export function sentFileTools(folder: string, dataHome: string, ignoredPatterns:
   return [
     defineTool({
       name: 'send_file',
-      description: 'Joindre un fichier du projet à ta réponse finale (aperçu pour image, vidéo, son). Un appel par fichier, quelle que soit sa taille.',
+      description: 'Joindre un fichier du projet à ta réponse finale (aperçu pour image, vidéo, son). Un appel par fichier.',
       category: 'read',
       properties: { path: { type: 'string', maxLength: 4096 } },
       required: ['path'],

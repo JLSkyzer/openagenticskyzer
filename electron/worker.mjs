@@ -27,6 +27,7 @@ import { basePrompt } from './core/system-prompt.mts';
 import { appendCompactionSummary } from './core/memory-tools.mts';
 import { builtInTools } from './core/builtin-tools.mts';
 import { readSentFile, sentFileTools } from './core/sent-files.mts';
+import { undoTools } from './core/file-history-tools.mts';
 import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
 import { askQuestionsTool } from './core/ask-questions-tool.mts';
 import { FolderAccess } from './core/folder-access.mts';
@@ -679,7 +680,7 @@ async function nonPluginTools(folder, effective, projectTrust) {
   for (const error of mcpErrors) console.error(`[mcp] ${error}`);
   const builtIn = await builtInTools(folder, dataHome, effective.ignored_patterns);
   // Beside the built-in set (pinned by tool-contracts): the tools that run a long program and read its output.
-  const background = [...await backgroundShellTools(folder), ...sentFileTools(folder, dataHome, effective.ignored_patterns)];
+  const background = [...await backgroundShellTools(folder), ...sentFileTools(folder, dataHome, effective.ignored_patterns), ...undoTools(folder, dataHome, effective.ignored_patterns)];
   return [...builtIn, ...background, ...mcpToolsBeside(mcpDiscovered, [...builtIn, ...background])];
 }
 

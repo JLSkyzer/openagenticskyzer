@@ -6,6 +6,7 @@ import type { AgentTool } from './agent.mts';
 import { metadataDirectory } from './json-store.mts';
 import { isSensitiveFile } from './file-filter.mts';
 import { projectPathGuard } from './path-guard.mts';
+import { recordVersion } from './file-history.mts';
 import { boundedDiff, unifiedDiff } from './unified-diff.mts';
 import { defineTool, type ParamRule } from './tool-kit.mts';
 
@@ -286,6 +287,8 @@ export async function workspaceTools(folder: string, ignoredPatterns: string, ex
         try { await handle.writeFile((bom ? String.fromCharCode(0xfeff) : '') + next, { encoding: 'utf8', signal }); await handle.sync(); } finally { await handle.close(); }
         await safePath(args.path as string);
         if (!(await readFile(file)).equals(raw)) throw new Error('Fichier modifié entre-temps : relire avant de réessayer');
+        // P-010 idea 43: the file as it is now is kept (capped history) so the edit can be undone; never stops the edit.
+        await recordVersion(root, relative(root, file), raw, await readFile(temp));
         signal.throwIfAborted(); await rename(temp, file);
       } finally { await rm(temp, { force: true }); }
       // The change as a bounded unified diff (core/unified-diff.mts): coloured on the tool card, read by the model too.

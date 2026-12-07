@@ -46,7 +46,9 @@ async function setup(t: T) {
   await Promise.all([mkdir(home), mkdir(join(projectA, '.openagent'), { recursive: true }), mkdir(projectB)]);
   const one = join(root, 'un.gguf');
   const two = join(root, 'deux.gguf');
-  await Promise.all([copyFile(STORIES, one), copyFile(STORIES, two)]);
+  // A wide train context, so « Contexte des modèles locaux » is not capped at 16 384 tokens: stories260K's tokenizer
+  // costs about one token per character, and production windows are far larger than the prompt (tools included).
+  await Promise.all([withTrainContext(STORIES, one, 131072), withTrainContext(STORIES, two, 131072)]);
   const settings = new SettingsService(home);
   const library = new GgufLibrary(home);
   const first = await library.add(one);
@@ -171,6 +173,7 @@ async function turnModel(worker: Worker, folder: string, meanwhile: () => Promis
 
 async function workerSetup(t: T) {
   const base = await setup(t);
+  await new SettingsService(base.home).saveGlobal({ local_context: 65536 });
   const worker = new Worker(WORKER, { env: { ...process.env, OPENAGENT_HOME: base.home } });
   terminateAtEnd(t, worker);
   return { ...base, worker };
@@ -269,6 +272,7 @@ const HISTORY = Array.from({ length: 6 }, (_, index) => ({ role: index % 2 ? 'as
 
 async function slowWorkerSetup(t: T) {
   const base = await setup(t);
+  await new SettingsService(base.home).saveGlobal({ local_context: 65536 });
   const worker = new Worker(WORKER, { env: { ...process.env, OPENAGENT_HOME: base.home }, workerData: { testLlamaDelayMs: SLOW_START_MS } });
   terminateAtEnd(t, worker);
   const rec = recordAgentEvents(worker);

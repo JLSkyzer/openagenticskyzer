@@ -83,7 +83,7 @@ const sh = async (args: string[], cwd: string) => (await run('git', args, { cwd 
 
 // ── tools and prompt reach the model ──────────────────────────────────────────────
 const READ_TOOLS = ['read_file', 'view_file', 'list_dir', 'grep_file', 'glob_files', 'grep_codebase', 'read_memory', 'git_status', 'git_diff', 'git_diff_staged', 'git_log', 'git_blame', 'git_branch_list', 'semantic_search', 'knowledge_search', 'send_file', 'ask_questions', 'read_background'];
-const OTHER_TOOLS = ['run_background', 'stop_background', 'create_file', 'edit_file', 'create_dir', 'delete_file', 'delete_dir', 'save_memory', 'forget_memory', 'git_add', 'git_commit', 'git_checkout', 'git_create_branch', 'git_stash', 'git_stash_pop', 'git_push', 'git_pull', 'analyze_project_and_init', 'run_command', 'fetch_url', 'internet_search'];
+const OTHER_TOOLS = ['run_background', 'stop_background', 'create_file', 'edit_file', 'create_dir', 'delete_file', 'delete_dir', 'save_memory', 'forget_memory', 'git_add', 'git_commit', 'git_checkout', 'git_create_branch', 'git_stash', 'git_stash_pop', 'git_push', 'git_pull', 'analyze_project_and_init', 'run_command', 'fetch_url', 'internet_search', 'undo_edit'];
 
 test('the model is offered every tool by default, and only the read tools in strict mode', async t => {
   const { worker, bodies, send } = await setup(t);
@@ -117,6 +117,9 @@ test('git_status runs on the real repository and its result reaches the transcri
   await sh(['config', 'user.name', 'Test'], project);
   await sh(['config', 'user.email', 't@example.com'], project);
   await writeFile(join(project, 'README.md'), '# x\n');
+  // The conversation is saved from the start of the turn (a crash keeps it), so .openagent/ exists when git_status runs:
+  // a real project ignores it, and so does this one.
+  await writeFile(join(project, '.gitignore'), '.openagent/\n');
   await sh(['add', '.'], project);
   await sh(['commit', '-m', 'init'], project);
   const r = await send(worker);

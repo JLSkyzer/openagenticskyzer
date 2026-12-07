@@ -3,18 +3,22 @@ import { mediaUrl, readSentFile, revealFile } from '../ipc/bridge';
 import type { SentRef } from '../state/sent-files';
 import { ImageLightbox } from './ImageLightbox';
 import { VideoLightbox } from './VideoLightbox';
+import { useT } from '../i18n/useT';
 
 // `src` is what the player or image shows (a data URI, or an oa-media: URL); `dataUrl` only exists for what is small enough
 // to be saved from the page, `diskPath` for what is shown in Explorer instead.
 type Loaded = { src: string | null; dataUrl: string | null; diskPath: string; size: number };
 
-function size(bytes: number): string {
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} Ko` : `${(bytes / 1024 / 1024).toFixed(1)} Mo`;
+function size(bytes: number, t: ReturnType<typeof useT>): string {
+  return bytes < 1024 * 1024
+    ? t('sent.sizeKb', { n: Math.max(1, Math.round(bytes / 1024)) })
+    : t('sent.sizeMb', { n: (bytes / 1024 / 1024).toFixed(1) });
 }
 
 // Un fichier joint par l'IA : image et vidéo en aperçu, son lisible, autre fichier à enregistrer. Le contenu est relu
 // du disque à l'affichage (jamais gardé dans la conversation) ; un refus ou un fichier disparu s'affiche en clair.
 function SentFile({ folder, file }: { folder: string; file: SentRef }) {
+  const t = useT();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
@@ -29,7 +33,7 @@ function SentFile({ folder, file }: { folder: string; file: SentRef }) {
         const src = data.dataUrl ?? (data.kind === 'video' || data.kind === 'audio' ? (await mediaUrl(data.diskPath)).url : null);
         if (alive) setLoaded({ src, dataUrl: data.dataUrl, diskPath: data.diskPath, size: data.size });
       })
-      .catch((e: unknown) => { if (alive) setError(e instanceof Error ? e.message : 'fichier illisible'); });
+      .catch((e: unknown) => { if (alive) setError(e instanceof Error ? e.message : t('sent.unreadable')); });
     return () => { alive = false; };
   }, [folder, file.path]);
 
@@ -38,7 +42,7 @@ function SentFile({ folder, file }: { folder: string; file: SentRef }) {
     return <div data-testid="oa-sent-error" className="rounded-lg px-3 py-2 text-[11px]" style={{ ...frame, color: '#f87171' }}>📎 {file.name} : {error}</div>;
   }
   if (!loaded) {
-    return <div data-testid="oa-sent-loading" className="rounded-lg px-3 py-2 text-[11px]" style={{ ...frame, color: '#888' }}>📎 {file.name} — chargement…</div>;
+    return <div data-testid="oa-sent-loading" className="rounded-lg px-3 py-2 text-[11px]" style={{ ...frame, color: '#888' }}>{t('sent.loading', { name: file.name })}</div>;
   }
   return (
     <figure data-testid="oa-sent-file" data-kind={file.kind} className="m-0 flex max-w-full flex-col gap-1">
@@ -48,7 +52,7 @@ function SentFile({ folder, file }: { folder: string; file: SentRef }) {
             data-testid="oa-sent-image"
             src={loaded.src}
             alt={file.name}
-            title={`${file.name} — cliquer pour agrandir`}
+            title={t('sent.zoomHint', { name: file.name })}
             onClick={() => setZoom(true)}
             className="block cursor-zoom-in rounded-lg object-contain"
             style={{ ...frame, maxWidth: 420, maxHeight: 300 }}
@@ -59,16 +63,16 @@ function SentFile({ folder, file }: { folder: string; file: SentRef }) {
       {file.kind === 'video' && loaded.src && (
         <>
           <video data-testid="oa-sent-video" src={loaded.src} controls preload="metadata" className="block rounded-lg" style={{ ...frame, maxWidth: 480, maxHeight: 320 }} />
-          <button type="button" data-testid="oa-sent-video-zoom" onClick={() => setZoom(true)} className="self-start text-[10px] text-gray-400 underline hover:text-white">⛶ Agrandir</button>
+          <button type="button" data-testid="oa-sent-video-zoom" onClick={() => setZoom(true)} className="self-start text-[10px] text-gray-400 underline hover:text-white">{t('media.zoom')}</button>
           {zoom && <VideoLightbox src={loaded.src} name={file.name} onClose={() => setZoom(false)} />}
         </>
       )}
       {file.kind === 'audio' && loaded.src && <audio data-testid="oa-sent-audio" src={loaded.src} controls preload="metadata" className="block" />}
       <figcaption className="flex items-center gap-2 text-[10px]" style={{ color: '#888' }}>
-        <span className="truncate" title={loaded.diskPath}>{file.kind === 'file' ? '📎 ' : ''}{file.name} · {size(loaded.size)}</span>
+        <span className="truncate" title={loaded.diskPath}>{file.kind === 'file' ? '📎 ' : ''}{file.name} · {size(loaded.size, t)}</span>
         {loaded.dataUrl
-          ? <a data-testid="oa-sent-download" href={loaded.dataUrl} download={file.name} className="shrink-0 underline hover:text-white">Enregistrer</a>
-          : <button type="button" data-testid="oa-sent-reveal" onClick={() => { revealFile(loaded.diskPath).catch(() => setError('fichier introuvable')); }} className="shrink-0 underline hover:text-white">Afficher dans l’Explorateur</button>}
+          ? <a data-testid="oa-sent-download" href={loaded.dataUrl} download={file.name} className="shrink-0 underline hover:text-white">{t('sent.save')}</a>
+          : <button type="button" data-testid="oa-sent-reveal" onClick={() => { revealFile(loaded.diskPath).catch(() => setError(t('sent.notFound'))); }} className="shrink-0 underline hover:text-white">{t('sent.reveal')}</button>}
       </figcaption>
     </figure>
   );

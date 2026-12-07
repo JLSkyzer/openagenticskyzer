@@ -1,6 +1,7 @@
 import { diffLineKinds, type DiffLineKind } from '../state/tool-cards';
 import type { PerceptionReport } from '../state/perception-reports';
 import { PerceptionReports } from './PerceptionReports';
+import { useT } from '../i18n/useT';
 
 // Badge colors copied from chat.py: WRITE=green, RUN(shell)=blue, READ=orange,
 // SEARCH(network)=violet. category comes from AgentTool.category (workspace.mts etc.).
@@ -42,8 +43,9 @@ interface ToolMessageProps {
 }
 
 export function ToolMessage({ tool, category, detail, content, reports, rawBody = true, pending = false }: ToolMessageProps) {
+  const t = useT();
   const known = category ? CATEGORY_STYLE[category] : undefined;
-  const style = known ?? NEUTRAL_STYLE;
+  const style = known ?? { ...NEUTRAL_STYLE, label: t('tool.badge') };
   const isDiff = !pending && looksLikeDiff(content);
   const lines = isDiff ? content.split('\n') : [];
   const kinds = isDiff ? diffLineKinds(lines) : [];
@@ -57,7 +59,7 @@ export function ToolMessage({ tool, category, detail, content, reports, rawBody 
         >
           {style.label}
         </span>
-        <span data-testid="oa-tool-name" className="max-w-[45%] shrink-0 truncate text-gray-400">{tool ?? 'outil'}</span>
+        <span data-testid="oa-tool-name" className="max-w-[45%] shrink-0 truncate text-gray-400">{tool ?? t('tool.unnamed')}</span>
         {detail && (
           <span data-testid="oa-tool-detail" title={detail} className="min-w-0 flex-1 truncate font-mono text-gray-500">
             {detail}

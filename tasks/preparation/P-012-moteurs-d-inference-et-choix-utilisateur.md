@@ -1,7 +1,7 @@
 # P-012 — Moteurs d'inférence : faut-il offrir un choix, et lequel ?
 
 - **Date** : 2026-12-05
-- **Statut** : brouillon
+- **Statut** : abandonné (2026-12-08) — ik_llama.cpp n'a aucune release avec binaire Windows (seule `t0002`, sans fichier), il faudrait le compiler et maintenir un second chemin de moteur ; gain non mesuré. À rouvrir si un binaire fiable apparaît.
 - **Question posée** : d'autres moteurs que llama.cpp sont-ils plus rapides sur certains matériels, et peut-on proposer à l'utilisateur de choisir son moteur, avec une explication de ce que chaque choix apporte et de ce qui est possible sur sa machine ?
 - **Point de départ** : une réponse de Gemini citant MLX, ExLlamaV2/V3, vLLM, TensorRT-LLM, ik_llama.cpp et KTransformers. Ses chiffres ont été vérifiés un par un ci-dessous.
 

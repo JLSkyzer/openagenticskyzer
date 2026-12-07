@@ -14,7 +14,7 @@ import { TurnLog, pruneTurnLogs, pruneTurnLogsBySize, mcpSecretValues } from './
 import { removeObsoleteSettings, readMaintenance, recordMaintenance } from './core/data-maintenance.mts';
 import { McpStatusCache } from './core/mcp-status-cache.mts';
 import { readPerformance } from './core/perf-summary.mts';
-import { perfLevers, SHIPPED_LEVERS } from './core/perf-levers.mts';
+import { perfLevers, perfLeversAllowed, SHIPPED_LEVERS } from './core/perf-levers.mts';
 import { isSensitiveFile, protectedPathMatcher } from './core/file-filter.mts';
 import { EstimateCache, estimateAndRemember, estimateKey, hardwareKey, ESTIMATE_BUSY } from './core/offload-estimate.mts';
 import { EstimateJobs } from './core/estimate-jobs.mts';
@@ -2268,12 +2268,13 @@ async function handle(message) {
     if (op === 'estimate-cancel') result = { cancelled: estimateJobs.cancel(String(payload.estimateId ?? '')) };
     if (op === 'git-status') result = await gitStatus(payload.folder);
     // OPENAGENT_HF_ENDPOINT lets tests point this at a local fake server instead of the real
-    // HuggingFace API — never set outside tests.
+    // HuggingFace API. Ignored by the packaged app (perfLeversAllowed is false there): the token is sent as a Bearer
+    // to this URL, so an environment variable must never be able to redirect it.
     if (op === 'anthropic-models') {
       if (!payload.anthropicKey) throw new Error(NO_ANTHROPIC_KEY);
       result = await listAnthropicModels({ apiKey: payload.anthropicKey, ...anthropicEndpoint() });
     }
-    if (op === 'test-hf-token') result = await testHfToken(payload.token, process.env.OPENAGENT_HF_ENDPOINT ? { baseUrl: process.env.OPENAGENT_HF_ENDPOINT } : undefined);
+    if (op === 'test-hf-token') result = await testHfToken(payload.token, perfLeversAllowed() && process.env.OPENAGENT_HF_ENDPOINT ? { baseUrl: process.env.OPENAGENT_HF_ENDPOINT } : undefined);
     if (op === 'migrate-data-dir') {
       // One migration at a time, and none once the data home has moved: `dataHome` stays the old folder until the
       // restart, so a second move would work on it (and a refused one would reopen the catalogue there).

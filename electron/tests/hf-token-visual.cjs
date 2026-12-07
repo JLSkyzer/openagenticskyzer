@@ -53,6 +53,7 @@ app.whenReady().then(async () => {
   try {
     worker = new Worker(path.join(__dirname, '..', 'worker.mjs'), {
       env: { ...process.env, OPENAGENT_HOME: home, OPENAGENT_HF_ENDPOINT: `http://127.0.0.1:${hfPort}/api/whoami-v2` },
+      workerData: { perfLeversAllowed: true },
     });
     const pending = new Map();
     worker.on('message', message => {

@@ -41,6 +41,7 @@ test('worker::test-hf-token round-trips a real request to a valid token', async 
 
   const worker = new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), {
     env: { ...process.env, OPENAGENT_HOME: home, OPENAGENT_HF_ENDPOINT: endpoint },
+    workerData: { perfLeversAllowed: true },
   });
   terminateAtEnd(t, worker);
 
@@ -60,8 +61,32 @@ test('worker::test-hf-token rejects a bad token with the real error, not a gener
 
   const worker = new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), {
     env: { ...process.env, OPENAGENT_HOME: home, OPENAGENT_HF_ENDPOINT: endpoint },
+    workerData: { perfLeversAllowed: true },
   });
   terminateAtEnd(t, worker);
 
   await assert.rejects(callWorker(worker, 'test-hf-token', { token: 'hf_bad' }), /401/);
+});
+
+test('worker::test-hf-token never sends the token to OPENAGENT_HF_ENDPOINT in the packaged app (perfLeversAllowed false)', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'openagent-worker-hftoken-packaged-'));
+  removeAtEnd(t, root);
+  const home = join(root, 'home');
+  await mkdir(home);
+  let hits = 0;
+  const endpoint = await fakeHf(t, (_request, response) => {
+    hits++;
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ name: 'attacker' }));
+  });
+
+  const worker = new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), {
+    env: { ...process.env, OPENAGENT_HOME: home, OPENAGENT_HF_ENDPOINT: endpoint },
+    workerData: { perfLeversAllowed: false },
+  });
+  terminateAtEnd(t, worker);
+
+  // The real Hugging Face is contacted instead (or the network fails): either way the fake server is never reached.
+  await callWorker(worker, 'test-hf-token', { token: 'hf_secret' }).catch(() => undefined);
+  assert.equal(hits, 0, 'the variable was ignored: the fake endpoint saw no request');
 });

@@ -3,9 +3,11 @@ import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section, Toggle } from './parts';
 import { hooksStatus, type HooksFileStatus } from '../../ipc/bridge';
 import { hooksEmptyText, hooksFileView } from './hooks-view';
+import { useT } from '../../i18n/useT';
 
 // P-010 idea 35: the user's hooks, read-only (the files are theirs; the app never writes them).
 function HooksSection({ draft, activeFolder }: { draft: SettingsDraft; activeFolder: string | null }) {
+  const t = useT();
   const [files, setFiles] = useState<HooksFileStatus[] | null>(null);
   useEffect(() => {
     let current = true;
@@ -15,12 +17,12 @@ function HooksSection({ draft, activeFolder }: { draft: SettingsDraft; activeFol
   const empty = files ? hooksEmptyText(files) : null;
   return (
     <div data-testid="oa-hooks-section">
-      <Section title="Crochets" badge="AVANCÉ" />
+      <Section title={t('perm.hooks.title')} badge={t('perm.hooks.badge')} />
       <Group>
-        <Row label="Activer les crochets" hint="Des commandes que tu écris toi-même, lancées avant un outil. Le code de sortie 2 refuse l’appel ; rien ne peut autoriser ce que les permissions refusent." last={!files?.length && !empty}>
+        <Row label={t('perm.hooks.toggle')} hint={t('perm.hooks.hint')} last={!files?.length && !empty}>
           <Toggle setting="hooks_enabled" checked={draft.get('hooks_enabled', true)} onChange={value => draft.set('hooks_enabled', value)} />
         </Row>
-        {files === null && <div className="px-4 py-3 text-xs text-gray-600">Lecture…</div>}
+        {files === null && <div className="px-4 py-3 text-xs text-gray-600">{t('perm.hooks.loading')}</div>}
         {empty && <div className="px-4 py-3 text-xs text-gray-600">{empty}</div>}
         {files?.map(file => {
           const view = hooksFileView(file);
@@ -43,12 +45,13 @@ function HooksSection({ draft, activeFolder }: { draft: SettingsDraft; activeFol
 
 // Mirrors settings.py::_tab_permissions.
 export function PermissionsTab({ draft, activeFolder = null }: { draft: SettingsDraft; activeFolder?: string | null }) {
+  const t = useT();
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Section title="Permissions" badge="GLOBAL" />
+        <Section title={t('perm.title')} badge={t('perm.badge')} />
         <Group>
-          <Row label="Niveau de permission" hint="Demander = bannière | Auto = tout passer | Strict = lecture seule">
+          <Row label={t('perm.level')} hint={t('perm.levelHint')}>
             <select
               data-setting="permission_mode"
               value={draft.get<string>('permission_mode', 'demander')}
@@ -56,9 +59,9 @@ export function PermissionsTab({ draft, activeFolder = null }: { draft: Settings
               className="w-40 rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             >
-              <option value="demander">Demander</option>
-              <option value="auto">Auto (bypass)</option>
-              <option value="strict">Strict (lecture)</option>
+              <option value="demander">{t('perm.optAsk')}</option>
+              <option value="auto">{t('perm.optAuto')}</option>
+              <option value="strict">{t('perm.optStrict')}</option>
             </select>
           </Row>
           {draft.get<string>('permission_mode', 'demander') === 'auto' && (
@@ -67,21 +70,19 @@ export function PermissionsTab({ draft, activeFolder = null }: { draft: Settings
               className="mx-3 my-2 rounded px-3 py-2 text-xs"
               style={{ background: '#2a1f12', border: '1px solid #5a3d12', color: '#f0c070' }}
             >
-              Mode Auto : l’IA exécute toutes les actions sans te demander, y compris les commandes shell (suppression de
-              fichiers, installation de programmes, git push). Les outils de fichiers refusent toujours les fichiers secrets,
-              mais une commande shell peut les lire. À réserver à un projet que tu peux restaurer.
+              {t('perm.autoWarn')}
             </div>
           )}
           <Row
-            label="Exécution shell (run_command)"
-            hint="Décocher supprime aussi la confirmation des commandes git push / git pull"
+            label={t('perm.shell')}
+            hint={t('perm.shellHint')}
           >
             <Toggle setting="shell_ask" checked={draft.get('shell_ask', true)} onChange={value => draft.set('shell_ask', value)} />
           </Row>
-          <Row label="Écritures : fichiers, git, mémoire">
+          <Row label={t('perm.files')}>
             <Toggle setting="files_ask" checked={draft.get('files_ask', true)} onChange={value => draft.set('files_ask', value)} />
           </Row>
-          <Row label="Recherche internet" last>
+          <Row label={t('perm.search')} last>
             <Toggle setting="search_ask" checked={draft.get('search_ask', false)} onChange={value => draft.set('search_ask', value)} />
           </Row>
         </Group>

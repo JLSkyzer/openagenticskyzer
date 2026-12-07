@@ -15,6 +15,7 @@ const { realLogDir } = require('./core/log-dir.cjs');
 const { killRecordedServers } = require('./core/perception-orphans.cjs');
 const anthropicKey = require('./core/anthropic-key.cjs');
 const cloudKeys = require('./core/cloud-keys.cjs');
+const hfTokenVault = require('./core/hf-token-vault.cjs');
 const { safeStorage } = require('electron');
 const { handleImageConvert, convertWebpToPng, closeImageConversions, ConvertError } = require('./image-convert.cjs');
 
@@ -662,13 +663,20 @@ async function handleBackendRequest(event, request) {
   if (!backend) throw new Error(WORKER_GONE);
   request = anthropicKey.withKey(request, startupDataHome, safeStorage);
   request = cloudKeys.withCloudKeys(request, startupDataHome, safeStorage);
+  // The Hugging Face token: taken out of a settings save and stored encrypted, then added to every op (replacing
+  // anything the page put there). `test-hf-token` carries the token the user typed: it stays as the page sent it.
+  if (startupDataHome) {
+    request = hfTokenVault.takeFromPatch(request, startupDataHome, safeStorage);
+    if (request.op !== 'test-hf-token') request = hfTokenVault.withToken(request, startupDataHome, safeStorage);
+  }
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const cap = ipcCapFor(request.op);
   return new Promise((resolve, reject) => {
     const timer = cap === null ? null : setTimeout(() => { pending.delete(id); reject(new Error('Délai IPC dépassé')); }, cap);
     const isExport = request.op === 'export-conversation';
     const exportFolder = isExport ? request.payload?.folder : null;
-    pending.set(id, { resolve: value => { clearTimeout(timer); if (isExport) rememberExport(exportFolder, value?.filename); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+    const settingsHome = startupDataHome;
+    pending.set(id, { resolve: value => { clearTimeout(timer); if (isExport) rememberExport(exportFolder, value?.filename); resolve(hfTokenVault.fixAnswer(request.op, value, settingsHome)); }, reject: error => { clearTimeout(timer); reject(error); } });
     backend.postMessage({ ...request, id });
   });
 }
@@ -709,6 +717,9 @@ if (launchedAsEntry()) {
         // The online-provider secrets are erased there too, before the worker starts (an erasure error never stops it).
         const { dataHome } = await prepareDataHome();
         startupDataHome = dataHome;
+        // P-003 idea 1: a Hugging Face token left in config.json moves into the encrypted vault (never lost: the
+        // plain copy is removed only once the encrypted one is written).
+        try { hfTokenVault.migrateFromConfig(dataHome, safeStorage); } catch (error) { console.error('[jeton HF] migration impossible :', error instanceof Error ? error.message : error); }
         gpuStart = await prepareGpuBackend(dataHome);
       } catch (error) {
         // Nothing has started yet (no window, no worker, no tray): say why, then exit at once with a non-zero code,

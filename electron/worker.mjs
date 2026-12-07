@@ -245,7 +245,13 @@ function track(promise, label) {
 // loopback URL (the tests' fake Hugging Face); anything else there stops the worker at start, and
 // main.cjs never passes it (tests/test-seam.test.mts), so the packaged app always reads huggingface.co.
 const hfBaseUrl = workerData?.hfBaseUrl == null ? HF_BASE_URL : checkHfTestBaseUrl(workerData.hfBaseUrl);
-const catalogueToken = () => settings.global().then(saved => (typeof saved.hf_token === 'string' && saved.hf_token ? saved.hf_token : undefined), () => undefined);
+// The Hugging Face token lives encrypted in the main process (core/hf-token-vault.cjs), which adds it to every op it
+// forwards (`payload.hfToken`) and once at the start ('hf-token' message). Kept here in memory only. config.json is the
+// fallback for a worker run without main (tests) and for a token not migrated yet.
+let hfTokenInMemory = '';
+const catalogueToken = () => hfTokenInMemory
+  ? Promise.resolve(hfTokenInMemory)
+  : settings.global().then(saved => (typeof saved.hf_token === 'string' && saved.hf_token ? saved.hf_token : undefined), () => undefined);
 const CATALOGUE_ENGINE_WAIT_MS = 20000;
 const CATALOGUE_ENGINE_STARTING = 'Le moteur démarre encore : réessaie le catalogue dans un instant.';
 // The templates of the listed models are checked in a thread of their own, with a time limit (ruling T1b).
@@ -1440,7 +1446,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     const globalConfig = await settings.global().catch(fallbackWith('réglages illisibles (début de tour)', null));
     if (globalConfig) {
       logLevel = globalConfig.turn_log;
-      hfToken = typeof globalConfig.hf_token === 'string' ? globalConfig.hf_token : '';
+      hfToken = hfTokenInMemory || (typeof globalConfig.hf_token === 'string' ? globalConfig.hf_token : '');
     }
     // The page already shows the user message (send-started), so the turn is assembled FIRST: from here on, any
     // failure (tools, instructions, the model) saves history + this message, and the file stays aligned with the
@@ -2095,6 +2101,8 @@ function reply(id, ok, result, error) { parentPort.postMessage({ type: 'response
 async function handle(message) {
   const { id, op, payload = {} } = message || {};
   if (!id || !ops.has(op)) { reply(id, false, null, 'Opération IPC inconnue'); return; }
+  // Main re-sends the token with every op: absent means there is none (cleared), so the memory follows it.
+  hfTokenInMemory = typeof payload.hfToken === 'string' ? payload.hfToken : '';
   try {
     let result;
     const writeRefusal = HOME_WRITE_OPS.has(op) ? homeWriteRefusal() : null;
@@ -2698,6 +2706,7 @@ function shutdownWorker(id) {
 parentPort?.on('message', message => {
   // The answer to a WebP conversion this worker asked for (convertImage): never an op.
   if (message?.type === 'image-converted') { pendingConversions.get(message.id)?.(message); return; }
+  if (message?.type === 'hf-token') { hfTokenInMemory = typeof message.token === 'string' ? message.token : ''; return; }
   if (message?.op === 'shutdown' && message.id) { shutdownWorker(message.id); return; }
   if (shuttingDown) { if (message?.id) reply(message.id, false, null, APP_CLOSING); return; }
   track(handle(message), `op ${typeof message?.op === 'string' ? message.op : '?'}`);

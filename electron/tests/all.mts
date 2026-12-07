@@ -31,6 +31,7 @@ import './context-usage.test.mts';
 import './worker-compact.test.mts';
 import './main-routing.test.mts';
 import './main-permissions.test.mts';
+import './hf-token-vault.test.mts';
 import './worker-mic.test.mts';
 import './mic-recorder.test.mts';
 import './mic-device.test.mts';

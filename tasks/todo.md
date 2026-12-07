@@ -3915,3 +3915,9 @@ Ordre actuel : le lot audio (tâches 3 à 9 de `docs/superpowers/plans/2026-12-0
 **Vérifié** : 9 tests (faux FFmpeg, vrais fichiers) + 79 tests voisins verts ; vrai FFmpeg n9.1 sur une vidéo de test de 6 s : 4 vrais JPEG, instant après la fin refusé avec un message clair.
 **Non vérifié** : aucun essai avec un vrai modèle de perception sur une vraie vidéo ; pas de rapport automatique des images à l'envoi d'une vidéo (la vidéo jointe est transcrite pour le son seulement, le modèle appelle `look_at_video` pour les images) ; pas de test de fenêtre.
 **A tester par l'utilisateur** : joindre un mp4 avec image et son, demander « que montre cette vidéo ? » ; FFmpeg doit être installé et un modèle de perception choisi.
+
+### Mise à jour (2026-12-07, fin de session)
+**Pack CUDA : décision RÉGLÉE, rien à décider.** La release GitHub v0.2.0 contient le pack (openagent-cuda-pack-3.21.1-win-x64.part1, 561616523 octets, identique au manifeste) et l'adresse répond 200. Empreinte non recontrôlée par téléchargement. Un changement de version de node-llama-cpp demandera de republier un pack (release-win.cjs, dry-run d'abord).
+**Fait depuis** : lecteur vidéo dans la bulle, send_file sans limite de taille, sauvegarde de la conversation pendant le tour, P-010 (lots 1 à 5, idée 35 laissée de côté), find_skill. **P-011 sauté pour l'instant.** Build « au cas où » sauté.
+**Reste** : quatre tests de fenêtre vers Réglages › Modèles ; tests utilisateur (Installer FFmpeg, undo_edit, use_skill/find_skill, sauvegarde pendant tour).
+

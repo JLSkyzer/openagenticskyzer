@@ -11,8 +11,8 @@ Une ligne par note. Statut : « brouillon » (pas encore relue par l'utilisateur
 | P-005 | Architecture, dette et suivi | 2026-12-04 | brouillon | Découpage du worker, liens tasks/git, note périmée ; idées 12 (écartée), 20, 21, 29 |
 | P-006 | Tests, documentation et packaging | 2026-12-04 | brouillon | Tests manquants, rapport honnête, signature (écartée) ; idées 18, 19 (écartée), 26 |
 | P-007 | Fonctionnalités, agents et perception | 2026-12-04 | fait (import et multi-modèles en attente) | Préalables aux outils, vision livrée ; idées 11, 22, 23, 27 |
-| P-008 | Source externe : Strata | 2026-12-04 | brouillon | Ce qu'on retient de Strata (MIT), faits vérifiés et non vérifiés |
-| P-009 | Source externe : hermes-agent | 2026-12-04 | brouillon | Ce qu'on retient de hermes-agent (MIT), faits vérifiés et non vérifiés |
+| P-008 | Source externe : Strata | 2026-12-04 | fait (idées reprises dans P-002, P-006) | Ce qu'on retient de Strata (MIT), faits vérifiés et non vérifiés |
+| P-009 | Source externe : hermes-agent | 2026-12-04 | fait (idée 25 faite, 11 documentée ; 9 et 10 sautées) | Ce qu'on retient de hermes-agent (MIT), faits vérifiés et non vérifiés |
 | P-010 | Ce que `~/.claude` a et que `~/.openagent` devrait avoir | 2026-12-04 | fait | Systèmes et fonctionnalités de `.claude` à reprendre pour les données de l'appli ; idées 30 à 44 : 13 retenues, 2 écartées |
 | P-011 | Compatibilité des plugins Claude et synchronisation avec `~/.claude` | 2026-12-04 | brouillon | Ce qui est portable (skills, MCP), règle de conflit sûre, contexte partagé ; idées 45 à 56 : 10 retenues, 2 écartées |
 | P-012 | Moteurs d'inférence : choix utilisateur, faisabilité et règle `.gguf` | 2026-12-05 | brouillon | Quels moteurs sont compatibles, quels gains sont vérifiés, quelle page de choix ; idées 57 à 60 : 3 retenues, 1 écartée |

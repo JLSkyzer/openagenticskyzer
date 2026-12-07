@@ -20,9 +20,9 @@ export function defaultExceptions(home: string): string[] {
   const env = process.env;
   const list = process.platform === 'win32'
     ? [env.SystemRoot ?? 'C:\\Windows', env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramW6432, env.ProgramData,
-      join(user, 'AppData'), join(user, '.ssh'), join(user, '.aws'), join(user, '.gnupg'), join(user, '.claude'), home]
+      join(user, 'AppData'), join(user, '.ssh'), join(user, '.aws'), join(user, '.gnupg'), home]
     : ['/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/var', '/sys', '/proc', '/boot', '/dev', '/root',
-      join(user, '.ssh'), join(user, '.aws'), join(user, '.gnupg'), join(user, '.claude'), home];
+      join(user, '.ssh'), join(user, '.aws'), join(user, '.gnupg'), home];
   return [...new Set(list.filter((item): item is string => typeof item === 'string' && isAbsolute(item)).map(item => resolve(item)))];
 }
 

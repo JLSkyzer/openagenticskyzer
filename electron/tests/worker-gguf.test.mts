@@ -25,7 +25,11 @@ test('worker::gguf-add/gguf-list/gguf-remove manage the real library on disk thr
   removeAtEnd(t, root);
   const home = join(root, 'home');
   const model = join(root, 'model.gguf');
-  await Promise.all([mkdir(home), writeFile(model, Buffer.alloc(4096))]);
+  const bytes = Buffer.alloc(4096);
+  bytes.write('GGUF', 0, 'latin1');
+  bytes.writeUInt32LE(3, 4);
+  const fake = join(root, 'fake.gguf');
+  await Promise.all([mkdir(home), writeFile(model, bytes), writeFile(fake, Buffer.alloc(4096))]);
   const worker = new Worker(fileURLToPath(new URL('../worker.mjs', import.meta.url)), { env: { ...process.env, OPENAGENT_HOME: home } });
   terminateAtEnd(t, worker);
 
@@ -35,6 +39,8 @@ test('worker::gguf-add/gguf-list/gguf-remove manage the real library on disk thr
   assert.equal(added.size_bytes, 4096);
   assert.deepEqual((await callWorker(worker, 'gguf-list')).map((e: any) => e.id), [added.id]);
   await assert.rejects(callWorker(worker, 'gguf-add', { path: join(root, 'absent.gguf') }), /introuvable/i);
+  await assert.rejects(callWorker(worker, 'gguf-add', { path: fake }), /pas un modèle GGUF/);
+  assert.equal((await callWorker(worker, 'gguf-list')).length, 1, 'a refused file is not recorded');
   const after = await callWorker(worker, 'gguf-remove', { id: added.id });
   assert.deepEqual(after, []);
 });

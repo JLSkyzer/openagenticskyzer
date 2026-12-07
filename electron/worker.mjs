@@ -9,6 +9,7 @@ import { Conversations } from './core/conversations.mts';
 import { FoldersService, folderKey } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
+import { assertGgufHeader } from './core/gguf-header.mts';
 import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
 import { TurnLog, pruneTurnLogs, pruneTurnLogsBySize, mcpSecretValues } from './core/turn-log.mts';
 import { removeObsoleteSettings, readMaintenance, recordMaintenance } from './core/data-maintenance.mts';
@@ -2108,7 +2109,7 @@ async function handle(message) {
     const writeRefusal = HOME_WRITE_OPS.has(op) ? homeWriteRefusal() : null;
     if (writeRefusal) throw new Error(writeRefusal);
     if (op === 'gguf-list') result = await ggufLibrary.list();
-    if (op === 'gguf-add') result = await ggufLibrary.add(payload.path);
+    if (op === 'gguf-add') { await assertGgufHeader(payload.path); result = await ggufLibrary.add(payload.path); }
     if (op === 'gguf-remove') result = await ggufLibrary.remove(payload.id);
     // The catalogue (core/catalogue-service.mts). An install takes the files Hugging Face lists now for that variant,
     // never a list from the page, into the models folder of this moment; it answers the queued job at once, and its

@@ -10,7 +10,8 @@ import { FoldersService, folderKey } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
 import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
-import { TurnLog, pruneTurnLogs, mcpSecretValues } from './core/turn-log.mts';
+import { TurnLog, pruneTurnLogs, pruneTurnLogsBySize, mcpSecretValues } from './core/turn-log.mts';
+import { removeObsoleteSettings, readMaintenance, recordMaintenance } from './core/data-maintenance.mts';
 import { perfLevers, SHIPPED_LEVERS } from './core/perf-levers.mts';
 import { isSensitiveFile, protectedPathMatcher } from './core/file-filter.mts';
 import { EstimateCache, estimateAndRemember, estimateKey, hardwareKey, ESTIMATE_BUSY } from './core/offload-estimate.mts';
@@ -374,7 +375,9 @@ async function triggerIndexing(folder) {
 // Archives (core/cleanup.mts: moves into <dataHome>/retention-archive/, never deletes) the conversation history of
 // projects unused beyond session_retention_days (0 = keep forever). Run once at startup, before the worker starts
 // taking requests. Never let a corrupt config/folders file crash the worker.
-await cleanupOldFolders(folders, (await settings.global().catch(() => ({ session_retention_days: 0 }))).session_retention_days, dataHome).catch(() => {});
+// P-010 (idea 42): the keys the app no longer reads are dropped from config.json, once.
+await removeObsoleteSettings(dataHome).catch(error => console.error(`[data-home] clés obsolètes non retirées : ${error instanceof Error ? error.message : error}`));
+const cleanupResult = await cleanupOldFolders(folders, (await settings.global().catch(() => ({ session_retention_days: 0 }))).session_retention_days, dataHome).catch(() => ({ cleaned: 0, failed: 0 }));
 // The data folder explains itself (core/data-folders.mts): knowledge/, tools/ and logs/ created when missing, and
 // LISEZMOI.txt — the one file the app rewrites there — regenerated. In the data home only (a redirected home, not the
 // default one). A failure is logged and never stops the worker; no existing file is modified or moved.
@@ -382,7 +385,11 @@ await ensureDataFolders(dataHome).catch(error => console.error(`[data-home] doss
 await writeReadme(dataHome).catch(error => console.error(`[data-home] LISEZMOI.txt non écrit : ${error instanceof Error ? error.message : error}`));
 // The turn log (core/turn-log.mts): one file per day, kept 14 days — expired days are removed here, once, at start.
 const turnLog = new TurnLog(dataHome);
-await pruneTurnLogs(dataHome, new Date()).catch(error => console.error(`[turn-log] nettoyage impossible : ${error instanceof Error ? error.message : error}`));
+const prunedLogs = await pruneTurnLogs(dataHome, new Date()).catch(error => { console.error(`[turn-log] nettoyage impossible : ${error instanceof Error ? error.message : error}`); return []; });
+// P-010 (idea 33): and the folder stays under 50 Mo, the oldest day going first. Idea 41: the purge's date is recorded.
+const prunedBySize = await pruneTurnLogsBySize(dataHome).catch(error => { console.error(`[turn-log] plafond non appliqué : ${error instanceof Error ? error.message : error}`); return []; });
+await recordMaintenance(dataHome, { archived: cleanupResult.cleaned, failed: cleanupResult.failed, logsRemoved: prunedLogs.length + prunedBySize.length })
+  .catch(error => console.error(`[data-home] date de purge non écrite : ${error instanceof Error ? error.message : error}`));
 // index_status parity: main.py sets state.active_folder to the last-used folder at startup when
 // restore_last_folder is on, and a background thread indexes it from there. This worker mirrors
 // that for the INDEX only (pre-warms it) — it does not select a folder as "active" in the renderer,
@@ -421,7 +428,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'maintenance-status', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -2543,6 +2550,7 @@ async function handle(message) {
       result = await readSentFile(payload.folder, dataHome, effective.ignored_patterns, payload.path);
     }
     if (op === 'transcribe-mic') result = await transcribeMic(payload);
+    if (op === 'maintenance-status') result = await readMaintenance(dataHome);
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {
       refuseUnreadHistory(payload.folder);

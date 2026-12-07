@@ -340,6 +340,12 @@ export function transcribeMic(folder: string, wav: Uint8Array): Promise<{ text: 
   return request('transcribe-mic', { folder, wav });
 }
 
+// When the automatic purge last ran at start-up (archived histories, removed turn logs); lastCleanup is null before the first.
+export interface MaintenanceStatus { lastCleanup: string | null; archived: number; failed: number; logsRemoved: number }
+export function maintenanceStatus(): Promise<MaintenanceStatus> {
+  return request('maintenance-status', {});
+}
+
 export function listBranches(folder: string): Promise<BranchInfo[]> {
   return request('list-branches', { folder });
 }

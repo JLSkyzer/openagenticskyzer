@@ -3,9 +3,9 @@ import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section, Toggle } from './parts';
 import { ClaudeSection } from './ClaudeSection';
 import { CloudSection } from './CloudSection';
-import { checkForUpdates, getUpdateStatus, migrateDataDir, onUpdateStatus, openTurnLogs, pickDataDir, restartApp, testHfToken, type UpdateStatus } from '../../ipc/bridge';
+import { checkForUpdates, getUpdateStatus, maintenanceStatus, migrateDataDir, onUpdateStatus, openTurnLogs, pickDataDir, restartApp, testHfToken, type MaintenanceStatus, type UpdateStatus } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
-import { TURN_LOG_OPTIONS } from './general-view';
+import { TURN_LOG_OPTIONS, lastCleanupText } from './general-view';
 import { useToast } from '../../state/ToastProvider';
 import { migrationSummary } from '../../state/data-dir';
 
@@ -53,6 +53,12 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
   const [openingLogs, setOpeningLogs] = useState(false);
   const openingLogsRef = useRef(false);
   const { notify } = useToast();
+  const [maintenance, setMaintenance] = useState<MaintenanceStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    maintenanceStatus().then(status => { if (alive) setMaintenance(status); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   useEffect(() => {
@@ -242,7 +248,7 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
             )}
           </div>
           <div className="border-t border-gray-900">
-            <Row label="Journal des tours" hint="Complet : tout le tour, textes compris, jetons et secrets connus masqués. Sans contenu : événements et durées seulement. Conservé 14 jours." last>
+            <Row label="Journal des tours" hint="Complet : tout le tour, textes compris, jetons et secrets connus masqués. Sans contenu : événements et durées seulement. Conservé 14 jours, et 50 Mo au plus : les plus anciens jours partent d’abord.">
               <select
                 data-setting="turn_log"
                 value={draft.get<string>('turn_log', 'full')}
@@ -267,6 +273,9 @@ export function GeneralTab({ draft }: { draft: SettingsDraft }) {
                 Ouvrir le dossier des journaux
               </button>
             </div>
+            <Row label="Dernière purge automatique" hint="Au démarrage : les historiques de projets inutilisés sont archivés (jamais supprimés), les vieux journaux supprimés." last>
+              <span data-testid="oa-last-cleanup" className="text-xs text-gray-400">{lastCleanupText(maintenance)}</span>
+            </Row>
           </div>
         </Group>
       </div>

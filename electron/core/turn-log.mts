@@ -304,6 +304,35 @@ export async function pruneTurnLogs(dataHome: string, now: Date, days: number = 
   return removed.sort();
 }
 
+export const TURN_LOG_MAX_BYTES = 50 * 1024 * 1024;
+
+/** Keeps `<dataHome>/logs/turns/` under `maxBytes` (P-010, idea 33): while the day files together are larger, the
+ * OLDEST day file goes. Only regular files named like a day file count, and the newest one is never removed (it may be
+ * being written, and a single huge day is still a day). Returns the removed names, oldest first. A missing folder
+ * removes nothing. Like pruneTurnLogs, it never follows a link. */
+export async function pruneTurnLogsBySize(dataHome: string, maxBytes: number = TURN_LOG_MAX_BYTES): Promise<string[]> {
+  const dir = await realLogDir(dataHome, { create: false });
+  if (dir === null) return [];
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); }
+  catch (error: any) { if (error?.code === 'ENOENT') return []; throw error; }
+  const days: Array<{ name: string; size: number }> = [];
+  for (const entry of entries) {
+    if (!DAY_FILE.test(entry.name) || !entry.isFile()) continue;
+    days.push({ name: entry.name, size: (await lstat(join(dir, entry.name))).size });
+  }
+  days.sort((a, b) => a.name.localeCompare(b.name));
+  let total = days.reduce((sum, day) => sum + day.size, 0);
+  const removed: string[] = [];
+  for (const day of days.slice(0, -1)) {
+    if (total <= maxBytes) break;
+    await unlink(join(dir, day.name));
+    total -= day.size;
+    removed.push(day.name);
+  }
+  return removed;
+}
+
 /**
  * Appends `line` to the day file `file` only when it is the app's own: missing (then created), or a regular file with a
  * single link. A link, a junction or a hard link planted under that name is left alone and the line is not written

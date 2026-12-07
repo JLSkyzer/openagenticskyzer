@@ -20,6 +20,9 @@ export const globalDefaults = {
   models_dir: '',
   // « Contexte des modèles locaux »: the engine context asked for, capped by the model (context-budget.mts::localContextSize).
   local_context: 32768 as number | 'max',
+  // « Libérer le modèle après » (Matériel): minutes without any turn before the local model is unloaded (core/idle-unload.mts).
+  // 0: never — the model stays loaded as before.
+  idle_unload_minutes: 0,
   // « Longueur maximale de la réflexion » (Matériel): the built-in engine's cap on thought tokens per reply. null: no
   // limit, and no `budgets` sent at all — the request is today's (local-engine.mts::thoughtBudget).
   max_thought_tokens: null as number | null,
@@ -65,6 +68,7 @@ const globalRules: Record<string, Rule> = {
   agent_mode: choice('ask', 'auto', 'plan'), auto_compact: bool, compact_threshold: integer(40, 95),
   max_tokens: v => v === null || integer(2048, 2097152)(v), reserved_tokens: integer(1, 65536), max_steps: integer(20, 2000),
   local_context: choice(16384, 32768, 65536, 131072, 'max'),
+  idle_unload_minutes: choice(0, 5, 15, 30, 60),
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),
   index_gpu: bool,

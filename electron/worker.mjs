@@ -10,7 +10,8 @@ import { FoldersService, folderKey } from './core/folders.mts';
 import { ProjectModels } from './core/project-models.mts';
 import { GgufLibrary } from './core/gguf-library.mts';
 import { assertGgufHeader } from './core/gguf-header.mts';
-import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath } from './core/local-engine.mts';
+import { localProvider, plannedContextSize, loadedChatWrapper, loadedOutcome, outcomeNote, replacementCheck, replaceLoaded, generationsIdle, setLayerLimits, disposeEngine, holdFreedEngine, warmModelPath, isEngineLoaded } from './core/local-engine.mts';
+import { IdleUnloader } from './core/idle-unload.mts';
 import { TurnLog, pruneTurnLogs, pruneTurnLogsBySize, mcpSecretValues } from './core/turn-log.mts';
 import { removeObsoleteSettings, readMaintenance, recordMaintenance } from './core/data-maintenance.mts';
 import { McpStatusCache } from './core/mcp-status-cache.mts';
@@ -1872,6 +1873,15 @@ let shuttingDown = false;
 function cancelReplacement() {
   replacement?.controller.abort();
 }
+// P-002 idea 4: the model is freed after « Libérer le modèle après » minutes without a turn, a compaction or a send in
+// preparation. Polled once a minute (unref'd: it never keeps the worker alive); 0 = never, the default.
+const idleUnloader = new IdleUnloader({
+  minutes: async () => Number((await settings.global().catch(fallbackWith('réglages illisibles (libération à l’inactivité)', { idle_unload_minutes: 0 }))).idle_unload_minutes) || 0,
+  busy: () => active.size > 0 || pendingSends > 0 || replacement !== null || migrating || shuttingDown,
+  loaded: isEngineLoaded,
+  unload: async () => { const release = await holdFreedEngine(); release(); },
+});
+setInterval(() => { void idleUnloader.tick(); }, testReplacement?.idleTickMs ?? 60_000).unref();
 // `folder`: the turn's, as on its own 'model' event. The fallback notice is the turn's to say, once (T6 review M4): a
 // re-placement event never repeats it.
 function postReplacing(model, replacing, folder) {

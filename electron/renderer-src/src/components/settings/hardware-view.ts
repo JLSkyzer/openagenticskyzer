@@ -37,6 +37,15 @@ export const LOCAL_CONTEXT_OPTIONS: ReadonlyArray<{ value: LocalContextSetting; 
   { value: 'max', label: 'max du modèle' },
 ];
 
+/** « Libérer le modèle après »: the values of settings.mts::idle_unload_minutes; 0 never frees it. */
+export const IDLE_UNLOAD_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: 'jamais (défaut)' },
+  { value: 5, label: '5 minutes' },
+  { value: 15, label: '15 minutes' },
+  { value: 30, label: '30 minutes' },
+  { value: 60, label: '1 heure' },
+];
+
 /** « Longueur maximale de la réflexion »: the values of settings.mts::max_thought_tokens, in tokens; null is no limit. */
 export const THOUGHT_BUDGET_OPTIONS: ReadonlyArray<{ value: number | null; label: string }> = [
   { value: null, label: 'Sans limite (défaut)' },

@@ -19,7 +19,7 @@ import {
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { DEFAULT_LOCAL_CONTEXT, type LocalContextSetting } from '../../../../core/context-budget.mts';
-import { adoptInstall, backendChoiceView, cudaAdvice, cudaPackView, GPU_BACKEND_OPTIONS, hardwareLines, LOCAL_CONTEXT_OPTIONS, THOUGHT_BUDGET_OPTIONS } from './hardware-view';
+import { adoptInstall, backendChoiceView, cudaAdvice, cudaPackView, GPU_BACKEND_OPTIONS, hardwareLines, IDLE_UNLOAD_OPTIONS, LOCAL_CONTEXT_OPTIONS, THOUGHT_BUDGET_OPTIONS } from './hardware-view';
 import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section } from './parts';
 
@@ -275,6 +275,22 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
             >
               {LOCAL_CONTEXT_OPTIONS.map(option => (
                 <option key={String(option.value)} value={String(option.value)}>{option.label}</option>
+              ))}
+            </select>
+          </Row>
+          <Row
+            label="Libérer le modèle après"
+            hint="Sans message pendant ce temps, le modèle local quitte la mémoire (utile si tu joues). Il se recharge au message suivant, ce qui prend quelques secondes."
+          >
+            <select
+              data-setting="idle_unload_minutes"
+              value={String(draft.get<number>('idle_unload_minutes', 0))}
+              onChange={event => draft.set('idle_unload_minutes', Number(event.target.value))}
+              className="w-36 rounded px-2 py-1 text-xs text-gray-200 outline-none"
+              style={selectStyle}
+            >
+              {IDLE_UNLOAD_OPTIONS.map(option => (
+                <option key={option.value} value={String(option.value)}>{option.label}</option>
               ))}
             </select>
           </Row>

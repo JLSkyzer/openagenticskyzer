@@ -712,6 +712,11 @@ export function holdFreedEngine(signal?: AbortSignal): Promise<Release> {
   return holdEngineFreed({ gate: engineGate, idle: generationsIdle, dispose: disposeEngine }, signal);
 }
 
+/** Whether a model is loaded now (idle-unload.mts: nothing to free otherwise). */
+export function isEngineLoaded(): boolean {
+  return loaded !== null;
+}
+
 /** The context size `modelPath` runs with if it is the model loaded now, else null. Never loads anything: the
  * model-status op reads it without waking a model the user has not used yet. */
 export function loadedContextSize(modelPath: string): number | null {

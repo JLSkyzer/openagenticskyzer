@@ -21,6 +21,17 @@ export function PermissionsTab({ draft }: { draft: SettingsDraft }) {
               <option value="strict">Strict (lecture)</option>
             </select>
           </Row>
+          {draft.get<string>('permission_mode', 'demander') === 'auto' && (
+            <div
+              data-setting-warning="permission_mode_auto"
+              className="mx-3 my-2 rounded px-3 py-2 text-xs"
+              style={{ background: '#2a1f12', border: '1px solid #5a3d12', color: '#f0c070' }}
+            >
+              Mode Auto : l’IA exécute toutes les actions sans te demander, y compris les commandes shell (suppression de
+              fichiers, installation de programmes, git push). Les outils de fichiers refusent toujours les fichiers secrets,
+              mais une commande shell peut les lire. À réserver à un projet que tu peux restaurer.
+            </div>
+          )}
           <Row
             label="Exécution shell (run_command)"
             hint="Décocher supprime aussi la confirmation des commandes git push / git pull"

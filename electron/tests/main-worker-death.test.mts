@@ -11,16 +11,19 @@ function deps(overrides: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const events: any[] = [];
   const lines: string[] = [];
+  const sleeps: number[] = [];
   let release!: () => void;
   const cleanUp = new Promise<void>(resolve => { release = resolve; });
   return {
-    calls, events, lines, release,
+    calls, events, lines, sleeps, release,
     options: {
       code: 1,
       error: new Error('Cannot read properties of undefined'),
       cleanUp,
       quitting: false,
-      state: { restarted: false },
+      state: { restarts: 0 },
+      delays: [1000, 5000],
+      sleep: async (ms: number) => { sleeps.push(ms); },
       restart: () => { calls.push('restart'); },
       notify: (event: any) => { events.push(event); },
       log: (line: string) => { lines.push(line); },
@@ -44,17 +47,22 @@ test('C4: a worker that dies is logged with its code and cause, the page is told
   d.release();
   await done;
   assert.deepEqual(d.calls, ['restart']);
-  assert.equal(d.options.state.restarted, true);
+  assert.equal(d.options.state.restarts, 1);
+  assert.deepEqual(d.sleeps, [1000]);
 });
 
-test('C4: a second death is never restarted (no loop): the page is told to restart the app', async () => {
-  const d = deps({ state: { restarted: true } });
+test('C4: restarts back off (1 s, then 5 s) and stop once the attempts are used: the page is told to restart the app', async () => {
+  const d = deps();
   d.release();
   await main.afterWorkerDeath(d.options);
-  assert.deepEqual(d.calls, []);
-  assert.equal(d.events[0].restarting, false);
-  assert.match(d.events[0].message, /redémarre openagent/);
-  assert.match(d.lines[0], /pas de nouvelle relance/);
+  await main.afterWorkerDeath(d.options);
+  assert.deepEqual(d.sleeps, [1000, 5000]);
+  assert.deepEqual(d.calls, ['restart', 'restart']);
+  await main.afterWorkerDeath(d.options);
+  assert.deepEqual(d.calls, ['restart', 'restart'], 'no third restart');
+  assert.equal(d.events[2].restarting, false);
+  assert.match(d.events[2].message, /redémarre openagent/);
+  assert.match(d.lines[2], /pas de nouvelle relance/);
 });
 
 test('C4: a death while the app quits is logged, never restarted', async () => {

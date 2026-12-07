@@ -274,18 +274,21 @@ function handleWorkerExit({ superseded, dataHome, options, reason = 'Moteur Node
 // refused with this, and any later one with WORKER_GONE until a worker runs again.
 const WORKER_DIED = 'Le moteur de l’app s’est arrêté de façon inattendue : cette action n’a pas abouti. Réessaie dans un instant.';
 const WORKER_GONE = 'Le moteur de l’app ne répond plus : redémarre openagent pour continuer.';
-// One restart per app session (never a loop): a worker that dies again stays down, and the page says to restart.
-const workerRestart = { restarted: false };
+// Restarts with a growing delay, at most WORKER_RESTART_DELAYS.length per app session (never an endless loop): past that
+// the worker stays down and the page says to restart the app.
+const WORKER_RESTART_DELAYS = [1000, 5000, 15000, 60000, 60000];
+const workerRestart = { restarts: 0 };
 
 /**
  * After the worker's thread died on its own (C4): logs its exit code and cause, tells the page (a 'backend-stopped'
  * event on the channel of the worker's events), then — once, never while the app quits — starts a new worker, after
  * the clean-up of the perception servers the dead one left (`cleanUp`). Every dependency is a parameter for tests.
  */
-async function afterWorkerDeath({ code, error, cleanUp, quitting = appQuitting, state = workerRestart, restart = startBackend, notify = sendToPage, log = line => console.error(line) }) {
+async function afterWorkerDeath({ code, error, cleanUp, quitting = appQuitting, state = workerRestart, delays = WORKER_RESTART_DELAYS, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), restart = startBackend, notify = sendToPage, log = line => console.error(line) }) {
   const cause = error ? (error instanceof Error ? (error.stack || error.message) : String(error)) : 'aucune erreur transmise par le fil';
-  const willRestart = !quitting && !state.restarted;
-  const outcome = quitting ? 'l’app se ferme' : willRestart ? 'relance du moteur' : 'déjà relancé une fois, pas de nouvelle relance';
+  const willRestart = !quitting && state.restarts < delays.length;
+  const delay = willRestart ? delays[state.restarts] : 0;
+  const outcome = quitting ? 'l’app se ferme' : willRestart ? `relance du moteur dans ${delay} ms (tentative ${state.restarts + 1}/${delays.length})` : `${delays.length} relances déjà faites, pas de nouvelle relance`;
   log(`[moteur] le fil du moteur s’est arrêté de lui-même (code ${code}) — ${outcome} : ${cause}`);
   if (!quitting) {
     notify({
@@ -296,8 +299,9 @@ async function afterWorkerDeath({ code, error, cleanUp, quitting = appQuitting, 
     });
   }
   if (!willRestart) return;
-  state.restarted = true;
+  state.restarts += 1;
   await cleanUp;
+  await sleep(delay);
   if (!appQuitting && !backend) restart();
 }
 

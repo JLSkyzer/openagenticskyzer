@@ -19,7 +19,8 @@ import {
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
 import { DEFAULT_LOCAL_CONTEXT, type LocalContextSetting } from '../../../../core/context-budget.mts';
-import { adoptInstall, backendChoiceView, cudaAdvice, cudaPackView, GPU_BACKEND_OPTIONS, hardwareLines, IDLE_UNLOAD_OPTIONS, LOCAL_CONTEXT_OPTIONS, THOUGHT_BUDGET_OPTIONS } from './hardware-view';
+import { useT } from '../../i18n/useT';
+import { adoptInstall, backendChoiceView, cudaAdvice, cudaPackView, gpuBackendOptions, hardwareLines, idleUnloadOptions, localContextOptions, thoughtBudgetOptions } from './hardware-view';
 import type { SettingsDraft } from './useSettingsDraft';
 import { Group, Row, Section } from './parts';
 
@@ -30,6 +31,7 @@ const buttonClass = 'self-start rounded-lg border border-gray-700 bg-gray-900 px
 // (gpu_backend) and the global « Contexte des modèles locaux » setting, saved by « Enregistrer » like every other tab,
 // and the optional CUDA pack (hardware and offload, Task 11), installed or removed at once, used after a restart.
 export function HardwareTab({ draft }: { draft: SettingsDraft }) {
+  const t = useT();
   const [info, setInfo] = useState<HardwareInfo | null>(null);
   // The engine is still starting (worker.mjs, HARDWARE_WAIT_MS): read again on its 'engine' event.
   const [initializing, setInitializing] = useState(false);
@@ -171,12 +173,12 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
   return (
     <div className="flex flex-col gap-5">
       <div data-testid="oa-hardware" data-reads={reads}>
-        <Section title="Matériel" badge="GLOBAL" />
+        <Section title={t('hwt.title')} badge={t('hwt.badge')} />
         <Group>
           <div className="flex flex-col gap-1 px-4 py-3">
             {info === null && !error && (
               <span data-testid={initializing ? 'oa-hardware-initializing' : undefined} className="text-xs text-gray-600">
-                {initializing ? 'Moteur en cours d’initialisation…' : 'Lecture du matériel…'}
+                {initializing ? t('hwt.initializing') : t('hwt.reading')}
               </span>
             )}
             {info !== null && hardwareLines(info).map(line => (
@@ -197,14 +199,14 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
               onClick={() => void read(true)}
               className={'mt-2 ' + buttonClass}
             >
-              Relire
+              {t('hwt.refresh')}
             </button>
           </div>
         </Group>
       </div>
       <div>
         <Group>
-          <Row label="Moteur" hint="Appliqué au prochain démarrage de l'app.">
+          <Row label={t('hwt.engine')} hint={t('hwt.engineHint')}>
             <select
               data-testid="oa-gpu-backend"
               data-setting="gpu_backend"
@@ -213,7 +215,7 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
               className="w-auto min-w-0 max-w-full rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={selectStyle}
             >
-              {GPU_BACKEND_OPTIONS.map(option => (
+              {gpuBackendOptions().map(option => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
@@ -235,7 +237,7 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
           )}
           {cuda && (
             <div data-testid="oa-cuda-pack" data-state={cuda.state} className="flex flex-col gap-2 border-b border-gray-800 px-4 py-3">
-              <span className="text-xs font-semibold text-gray-300">Pack CUDA</span>
+              <span className="text-xs font-semibold text-gray-300">{t('hwt.cudaPack')}</span>
               <span className={'text-xs ' + (cuda.state === 'failed' || cuda.state === 'mismatch' || cuda.state === 'restart' ? 'text-yellow-600' : 'text-gray-400')}>
                 {cuda.text}
               </span>
@@ -263,8 +265,8 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
           )}
           {packError && <span data-testid="oa-cuda-error" className="block px-4 py-2 text-xs text-red-400">{packError}</span>}
           <Row
-            label="Contexte des modèles locaux"
-            hint="Plafonné par ce que le modèle supporte et par la limite de contexte (Contexte & Mémoire). Changer la valeur recharge le modèle au message suivant."
+            label={t('hwt.localContext')}
+            hint={t('hwt.localContextHint')}
           >
             <select
               data-setting="local_context"
@@ -273,14 +275,14 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
               className="w-36 rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={selectStyle}
             >
-              {LOCAL_CONTEXT_OPTIONS.map(option => (
+              {localContextOptions().map(option => (
                 <option key={String(option.value)} value={String(option.value)}>{option.label}</option>
               ))}
             </select>
           </Row>
           <Row
-            label="Libérer le modèle après"
-            hint="Sans message pendant ce temps, le modèle local quitte la mémoire (utile si tu joues). Il se recharge au message suivant, ce qui prend quelques secondes."
+            label={t('hwt.idle')}
+            hint={t('hwt.idleHint')}
           >
             <select
               data-setting="idle_unload_minutes"
@@ -289,14 +291,14 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
               className="w-36 rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={selectStyle}
             >
-              {IDLE_UNLOAD_OPTIONS.map(option => (
+              {idleUnloadOptions().map(option => (
                 <option key={option.value} value={String(option.value)}>{option.label}</option>
               ))}
             </select>
           </Row>
           <Row
-            label="Longueur maximale de la réflexion"
-            hint="En jetons. Au-delà, le modèle arrête de réfléchir et écrit sa réponse."
+            label={t('hwt.thought')}
+            hint={t('hwt.thoughtHint')}
             last
           >
             <select
@@ -306,7 +308,7 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
               className="w-36 rounded px-2 py-1 text-xs text-gray-200 outline-none"
               style={selectStyle}
             >
-              {THOUGHT_BUDGET_OPTIONS.map(option => (
+              {thoughtBudgetOptions().map(option => (
                 <option key={String(option.value)} value={option.value === null ? 'none' : String(option.value)}>{option.label}</option>
               ))}
             </select>
@@ -322,6 +324,7 @@ export function HardwareTab({ draft }: { draft: SettingsDraft }) {
 // « Enregistrer » like the rest of the tab. Changing it moves nothing: the models already there stay in the library, and
 // a download already started finishes in the folder it started in.
 function ModelsDirGroup({ draft }: { draft: SettingsDraft }) {
+  const t = useT();
   const modelsDir = draft.get<string>('models_dir', '');
   const [error, setError] = useState<string | null>(null);
   const choose = async () => {
@@ -337,20 +340,20 @@ function ModelsDirGroup({ draft }: { draft: SettingsDraft }) {
     <div>
       <Group>
         <div data-testid="oa-models-dir" className="flex flex-col gap-2 px-4 py-3">
-          <span className="text-xs font-medium text-gray-300">Dossier des modèles</span>
+          <span className="text-xs font-medium text-gray-300">{t('hwt.modelsDir')}</span>
           <span className="text-xs text-gray-600">
-            Où le catalogue télécharge les modèles. En changer ne déplace rien : les modèles déjà téléchargés restent utilisables là où ils sont.
+            {t('hwt.modelsDirHint')}
           </span>
           <span data-testid="oa-models-dir-value" className="truncate font-mono text-xs text-blue-400">
-            {modelsDir === '' ? 'Par défaut : le dossier « models » des données de l’app' : modelsDir}
+            {modelsDir === '' ? t('hwt.modelsDirDefault') : modelsDir}
           </span>
           <div className="flex items-center gap-2">
             <button type="button" data-testid="oa-models-dir-pick-btn" onClick={() => void choose()} className={buttonClass}>
-              Choisir un dossier…
+              {t('hwt.modelsDirPick')}
             </button>
             {modelsDir !== '' && (
               <button type="button" data-testid="oa-models-dir-default-btn" onClick={() => draft.set('models_dir', '')} className={buttonClass}>
-                Revenir au dossier par défaut
+                {t('hwt.modelsDirReset')}
               </button>
             )}
           </div>
@@ -364,6 +367,7 @@ function ModelsDirGroup({ draft }: { draft: SettingsDraft }) {
 // « Indexation sur la carte graphique »: DirectML (Windows). Ticking it downloads the fp32 model once (about 90 Mo); the
 // next indexing then runs on the card, and falls back to the processor by itself if the card cannot.
 function IndexGpuRow({ draft }: { draft: SettingsDraft }) {
+  const t = useT();
   const [view, setView] = useState<IndexGpuView | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => { void indexGpuStatus().then(setView).catch(() => {}); }, []);
@@ -381,19 +385,19 @@ function IndexGpuRow({ draft }: { draft: SettingsDraft }) {
     }
   };
   const percent = view && view.total > 0 ? Math.min(100, Math.round((view.done / view.total) * 100)) : 0;
-  const hint = !view ? 'Lecture…'
-    : !view.available ? 'Disponible sous Windows uniquement (DirectML).'
-    : view.installing ? `Téléchargement du modèle : ${percent} %`
+  const hint = !view ? t('hwt.indexGpu.reading')
+    : !view.available ? t('hwt.indexGpu.unavailable')
+    : view.installing ? t('hwt.indexGpu.installing', { percent })
     : view.error || failure ? (view.error ?? failure ?? '')
-    : view.ready ? 'Modèle prêt. Appliqué à la prochaine indexation ; retour automatique au processeur si la carte échoue.'
-    : 'Télécharge un modèle de 90 Mo, une fois. Utilise la carte pendant l’indexation (à laisser décochée si tu joues).';
+    : view.ready ? t('hwt.indexGpu.ready')
+    : t('hwt.indexGpu.idle');
   return (
-    <Row label="Indexation sur la carte graphique" hint={hint}>
+    <Row label={t('hwt.indexGpu')} hint={hint}>
       <div className="flex items-center gap-3">
         <input data-testid="oa-index-gpu" data-setting="index_gpu" type="checkbox" checked={on} disabled={!view?.available} onChange={event => void change(event.target.checked)} />
         {view?.ready && (
           <button type="button" className={buttonClass} onClick={() => void indexGpuRemove().then(setView).catch(error => setFailure(cleanIpcError(error)))}>
-            Supprimer le modèle
+            {t('hwt.indexGpu.remove')}
           </button>
         )}
       </div>

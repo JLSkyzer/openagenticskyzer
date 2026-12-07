@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  adoptInstall, backendChoiceView, CUDA_ADVICE, cudaAdvice, CUDA_PACK_UNAVAILABLE_TEXT, cudaMismatchText, cudaPackView, GPU_BACKEND_OPTIONS, hardwareLines,
-  isPackFailureNotice, LOCAL_CONTEXT_OPTIONS, maxTokensSliderMax, THOUGHT_BUDGET_OPTIONS,
+  adoptInstall, backendChoiceView, cudaAdviceText, cudaAdvice, cudaPackUnavailableText, cudaMismatchText, cudaPackView, gpuBackendOptions, hardwareLines,
+  isPackFailureNotice, localContextOptions, maxTokensSliderMax, thoughtBudgetOptions,
 } from '../renderer-src/src/components/settings/hardware-view.ts';
 // What op hardware-info answers: core/hardware.mts::HardwareInfo plus the worker's backendChoice and restartRequired.
 import type { CudaPackView, HardwareInfo } from '../renderer-src/src/ipc/types.ts';
@@ -40,7 +40,7 @@ test('hardwareLines in French for a card and for the processor alone; the contex
   assert.deepEqual(withNotice[withNotice.length - 1], { field: 'notice', text: notice }, 'the notice comes last');
   assert.equal(hardwareLines({ ...card, backend: 'cuda', gpuNames: ['A', 'B'] })[1].text, 'Carte : A + B');
 
-  assert.deepEqual(LOCAL_CONTEXT_OPTIONS, [
+  assert.deepEqual(localContextOptions(), [
     { value: 16384, label: '16k' },
     { value: 32768, label: '32k (défaut)' },
     { value: 65536, label: '64k' },
@@ -64,8 +64,8 @@ const absentPack: CudaPackView = {
 const installedPack: CudaPackView = { ...absentPack, state: 'installed', installedVersion: '3.18.1' };
 
 test('THOUGHT_BUDGET_OPTIONS: « Sans limite (défaut) » first, then 512 to 8k', () => {
-  assert.deepEqual(THOUGHT_BUDGET_OPTIONS.map(o => o.label), ['Sans limite (défaut)', '512', '1k', '2k', '4k', '8k']);
-  assert.deepEqual(THOUGHT_BUDGET_OPTIONS.map(o => o.value), [null, 512, 1024, 2048, 4096, 8192]);
+  assert.deepEqual(thoughtBudgetOptions().map(o => o.label), ['Sans limite (défaut)', '512', '1k', '2k', '4k', '8k']);
+  assert.deepEqual(thoughtBudgetOptions().map(o => o.value), [null, 512, 1024, 2048, 4096, 8192]);
 });
 
 test('cudaPackView: hidden without NVIDIA, the size before download, progress and cancel, installed, restart, mismatch, failed', () => {
@@ -116,7 +116,7 @@ test('cudaPackView: hidden without NVIDIA, the size before download, progress an
 test('the renderer\'s CUDA texts are the core\'s own, exactly (no drift)', async () => {
   const core = await import('../core/cuda-pack.mts');
   const runtime = await import('../core/llama-runtime.mts');
-  assert.equal(CUDA_PACK_UNAVAILABLE_TEXT, core.CUDA_PACK_UNAVAILABLE);
+  assert.equal(cudaPackUnavailableText(), core.CUDA_PACK_UNAVAILABLE);
   assert.equal(cudaMismatchText('3.0.0', '3.18.1'), runtime.cudaMismatchNotice('3.0.0', '3.18.1'));
   for (const backend of ['cuda', 'vulkan', 'metal', 'cpu'] as const) {
     assert.equal(isPackFailureNotice(runtime.cudaFallbackNotice(backend)), true, `cudaFallbackNotice(${backend})`);
@@ -131,7 +131,7 @@ test('the renderer\'s CUDA texts are the core\'s own, exactly (no drift)', async
 });
 
 test('backendChoiceView: the four choices in French; the restart offer once, only when the choice or the pack differs', () => {
-  assert.deepEqual(GPU_BACKEND_OPTIONS, [
+  assert.deepEqual(gpuBackendOptions(), [
     { value: 'auto', label: 'Automatique (CUDA si le pack est installé, sinon Vulkan)' },
     { value: 'cuda', label: 'CUDA' },
     { value: 'vulkan', label: 'Vulkan' },
@@ -159,10 +159,10 @@ test('adoptInstall: a view mounted mid-install takes over its id and progress; n
 
 test('cudaAdvice: only Vulkan on an NVIDIA card', () => {
   assert.equal(
-    CUDA_ADVICE,
+    cudaAdviceText(),
     'Sur les cartes NVIDIA, le pack CUDA est recommandé : avec Vulkan, une partie du modèle peut déborder en mémoire partagée et ralentir fortement les réponses.',
   );
-  assert.equal(cudaAdvice(card), CUDA_ADVICE, 'vulkan + nvidia');
+  assert.equal(cudaAdvice(card), cudaAdviceText(), 'vulkan + nvidia');
   assert.equal(cudaAdvice({ ...card, backend: 'cuda' }), null, 'cuda + nvidia');
   assert.equal(cudaAdvice({ ...card, gpuNames: ['AMD Radeon RX 7800 XT'], nvidia: false }), null, 'vulkan + AMD');
   assert.equal(cudaAdvice({ ...card, backend: 'cpu', gpuNames: [], vram: null, nvidia: false }), null, 'cpu');

@@ -108,7 +108,7 @@ app.whenReady().then(async () => {
   let restartRequests = 0;
   let workerStuck = null;
   try {
-    const { CUDA_ADVICE, hardwareLines } = await import(pathToFileURL(join(__dirname, '..', 'renderer-src', 'src', 'components', 'settings', 'hardware-view.ts')).href);
+    const { cudaAdviceText, hardwareLines } = await import(pathToFileURL(join(__dirname, '..', 'renderer-src', 'src', 'components', 'settings', 'hardware-view.ts')).href);
     const { formatBytes } = await import(pathToFileURL(join(__dirname, '..', 'core', 'units.mts')).href);
     const { writePack } = await import(pathToFileURL(join(__dirname, '..', 'core', 'cuda-pack-format.mts')).href);
     // A synthetic pack of this engine's version: random bytes (gzip cannot shrink them), so a throttled download
@@ -214,7 +214,7 @@ app.whenReady().then(async () => {
     const info = await callWorker('hardware-info', { refresh: false });
     const adviceExpected = info.backend === 'vulkan' && info.nvidia;
     const adviceShown = await js(`document.querySelector('[data-testid="oa-cuda-advice"]')?.textContent ?? null`);
-    if (adviceExpected) assert.equal(adviceShown, CUDA_ADVICE, 'Vulkan on an NVIDIA card: the CUDA pack is recommended, word for word');
+    if (adviceExpected) assert.equal(adviceShown, cudaAdviceText(), 'Vulkan on an NVIDIA card: the CUDA pack is recommended, word for word');
     else assert.equal(adviceShown, null, `no CUDA advice on backend ${info.backend}, nvidia ${info.nvidia}`);
     const adviceSummary = `CUDA advice ${adviceExpected ? 'shown' : 'absent'} (backend ${info.backend}, nvidia ${info.nvidia})`;
 

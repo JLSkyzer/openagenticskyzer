@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 // P-013 « cliquet » : le nombre de lignes de code qui contiennent un texte accentué écrit en dur (hors catalogues et hors
 // commentaires). Il ne doit jamais augmenter ; chaque lot migré le fait baisser, et on met alors BASELINE à jour.
 // Un nouveau texte visible passe par `t()` et les catalogues, pas par un littéral.
-const BASELINE = 1357; // mesuré le 2026-12-08, après les bannières, lightbox, médias joints, pastilles, connaissances, bulles du chat
+const BASELINE = 1322; // mesuré le 2026-12-08, après le cadre de Réglages, Apparence et Général
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ACCENT = /[àâäçéèêëîïôöùûüÿœÀÂÇÉÈÊËÎÏÔÙÛÜŒ]/;

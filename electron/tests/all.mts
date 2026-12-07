@@ -153,6 +153,8 @@ import './perf-summary.test.mts';
 import './project-memory-mirror.test.mts';
 import './file-history.test.mts';
 import './skills.test.mts';
+import './hooks.test.mts';
+import './hooks-view.test.mts';
 import './worker-turn-log.test.mts';
 import './turn-status.test.mts';
 import './data-folders.test.mts';

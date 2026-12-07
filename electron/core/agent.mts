@@ -25,6 +25,9 @@ export interface AgentOptions {
   contextWindow?: number;
   confirm: (request: { tool: string; arguments: Record<string, unknown> }, signal: AbortSignal) => Promise<boolean>;
   emit?: (event: { type: string; [key: string]: unknown }) => void;
+  // P-010 idea 35: asked before a validated call runs (and before its permission prompt). It can only restrict: a `block`
+  // refuses the call with that reason; `warnings` are appended to the result. It never grants anything.
+  beforeTool?: (call: { tool: string; category: string; arguments: Record<string, unknown> }, signal: AbortSignal) => Promise<{ block?: string; warnings: string[] }>;
 }
 
 /** The one rule for a tool name, from any source. Exported so the plugin loader rejects a bad name
@@ -184,6 +187,12 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
         try { object(args); tool.validate(args); }
         catch (e) { throw new Error(`Arguments invalides pour ${tool.name} : ${e instanceof Error ? e.message : 'refusés'}`); }
         const decision = policy(tool, settings);
+        // A hook runs only for a call the permissions do not already refuse, and only restricts.
+        if (decision !== 'deny' && options.beforeTool) {
+          const hooked = await options.beforeTool({ tool: tool.name, category: tool.category, arguments: structuredClone(args) }, signal);
+          if (hooked.warnings.length) warning = [warning, ...hooked.warnings].filter(Boolean).join('\n');
+          if (hooked.block !== undefined) throw new Error(`Exécution refusée par un crochet : ${hooked.block}`);
+        }
         if (decision === 'deny' || (decision === 'ask' && !await approval(confirm({ tool: tool.name, arguments: structuredClone(args) }, signal), signal))) {
           throw new Error('Exécution refusée par les permissions');
         }

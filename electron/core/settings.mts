@@ -23,6 +23,8 @@ export const globalDefaults = {
   // « Libérer le modèle après » (Matériel): minutes without any turn before the local model is unloaded (core/idle-unload.mts).
   // 0: never — the model stays loaded as before.
   idle_unload_minutes: 0,
+  // « Crochets » (Réglages › Permissions, P-010 idea 35): the user's hooks.json files run before tool calls. false cuts them all.
+  hooks_enabled: true,
   // « Longueur maximale de la réflexion » (Matériel): the built-in engine's cap on thought tokens per reply. null: no
   // limit, and no `budgets` sent at all — the request is today's (local-engine.mts::thoughtBudget).
   max_thought_tokens: null as number | null,
@@ -69,6 +71,7 @@ const globalRules: Record<string, Rule> = {
   max_tokens: v => v === null || integer(2048, 2097152)(v), reserved_tokens: integer(1, 65536), max_steps: integer(20, 2000),
   local_context: choice(16384, 32768, 65536, 131072, 'max'),
   idle_unload_minutes: choice(0, 5, 15, 30, 60),
+  hooks_enabled: bool,
   max_thought_tokens: v => v === null || choice(512, 1024, 2048, 4096, 8192)(v),
   gpu_backend: choice('auto', 'cuda', 'vulkan', 'cpu'),
   index_gpu: bool,

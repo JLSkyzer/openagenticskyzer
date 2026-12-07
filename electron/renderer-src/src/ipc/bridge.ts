@@ -347,6 +347,15 @@ export function maintenanceStatus(): Promise<MaintenanceStatus> {
   return request('maintenance-status', {});
 }
 
+// The user's hooks files (core/hooks.mts): each with its commands, its validity and, for a project's, its approval. Read-only.
+export interface HooksFileStatus {
+  scope: 'global' | 'projet'; file: string; error: string | null; approved: boolean;
+  hooks: Array<{ tool: string; command: string; timeout: number }>;
+}
+export function hooksStatus(folder: string | null): Promise<HooksFileStatus[]> {
+  return request('hooks-status', { folder });
+}
+
 // The speed board (core/perf-summary.mts): figures read back from the turn log, the last 14 days at most.
 export type { PerformanceSummary };
 export function performanceSummary(): Promise<PerformanceSummary> {

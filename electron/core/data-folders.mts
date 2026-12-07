@@ -55,6 +55,8 @@ export const DATA_HOME_ENTRIES: ReadonlyArray<{ name: string; role: string }> = 
   { name: 'logs/process-errors.jsonl', role: 'Le journal des erreurs que personne n’a rattrapées dans le processus principal : date, type, message et pile, jamais le contenu d’une conversation. Il garde les 200 dernières lignes.' },
   { name: 'skills/', role: 'Vos compétences globales : un dossier par compétence, avec un fichier SKILL.md (en-tête name et description, puis les instructions). L’agent ne voit que le nom et la description, et charge le reste à la demande. L’app ne les écrit jamais ; chaque projet peut avoir les siennes dans .openagent/skills/ (elles priment).' },
   { name: 'logs/skill-runs.jsonl', role: 'Le journal des compétences chargées : date, nom, portée et réussite, jamais le contenu. Il garde les 500 dernières lignes.' },
+  { name: 'hooks.json', role: 'Vos crochets globaux : des commandes lancées avant un outil de l’agent (une liste « hooks » ; event before_tool, tool, command, timeout). Le code de sortie 2 refuse l’appel, tout autre résultat le laisse passer. L’app ne l’écrit jamais ; chaque projet peut avoir le sien dans .openagent/hooks.json, qui ne tourne qu’après votre accord.' },
+  { name: 'hooks-approved.json', role: 'Les crochets de projet que vous avez acceptés : le chemin du projet et l’empreinte du fichier. Modifier le fichier du projet annule l’accord.' },
   { name: README_FILE, role: 'Ce fichier.' },
   { name: '<projet>/.openagent/', role: 'Dans chaque dossier de projet : config.json (réglages du projet), conversations.json (l’historique et ses branches ; chat_history.json, celui de l’ancienne version, n’est plus que lu), memory.md et learnings.jsonl (mémoire et apprentissages du projet), index/ (l’index de recherche), trash/ (les fichiers supprimés par l’agent, récupérables) et tools/ (les outils du projet).' },
 ];
@@ -72,7 +74,7 @@ export type DataCategory = typeof DATA_CATEGORIES[number]['id'];
 
 const CATEGORY_OF: Readonly<Record<string, DataCategory>> = {
   'config.json': 'reglages', 'backups/': 'reglages', '*.pre-electron.bak': 'reglages', 'folders.json': 'reglages',
-  'gguf-library.json': 'reglages', 'mcp.json': 'reglages', 'prompts.json': 'reglages', 'trusted-projects.json': 'reglages',
+  'gguf-library.json': 'reglages', 'mcp.json': 'reglages', 'prompts.json': 'reglages', 'trusted-projects.json': 'reglages', 'hooks.json': 'reglages', 'hooks-approved.json': 'reglages',
   'project-models.json': 'reglages', 'perception-models.json': 'reglages', 'project-perception.json': 'reglages', 'redirect.json': 'reglages',
   'memory.md': 'donnees', 'learnings.jsonl': 'donnees', 'skills/': 'donnees', 'logs/skill-runs.jsonl': 'journaux', 'logs/process-errors.jsonl': 'journaux', 'knowledge/': 'donnees', 'tools/': 'donnees', 'models/': 'donnees',
   'models/perception/': 'donnees', 'project-memory/': 'donnees', 'retention-archive/': 'donnees', '<projet>/.openagent/': 'donnees',

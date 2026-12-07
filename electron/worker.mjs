@@ -31,6 +31,7 @@ import { builtInTools } from './core/builtin-tools.mts';
 import { readSentFile, sentFileTools } from './core/sent-files.mts';
 import { undoTools } from './core/file-history-tools.mts';
 import { skillTools } from './core/skills-tools.mts';
+import { approveHooksFile, hooksStatus, isHooksFileApproved, loadHookFiles, runBeforeToolHooks } from './core/hooks.mts';
 import { stopAllServers, backgroundShellTools } from './core/shell-tool.mts';
 import { askQuestionsTool } from './core/ask-questions-tool.mts';
 import { FolderAccess } from './core/folder-access.mts';
@@ -453,7 +454,7 @@ const mcpPool = perfLevers().mcpKeepAlive ? new McpPool() : null;
 const mcpPoolFolders = new Set();
 // 'shutdown' is internal: main.cjs sends it directly when the app closes; it is not in main's
 // renderer-facing allow-list, so the page cannot call it.
-const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'maintenance-status', 'performance-summary', 'shutdown']);
+const ops = new Set(['global-settings', 'project-settings', 'save-global-settings', 'save-project-settings', 'list-branches', 'messages', 'save-messages', 'fork', 'list_folders', 'activate_folder', 'settings', 'save_settings', 'send', 'stop', 'permission-decision', 'question-answer', 'folder-access-get', 'folder-access-set', 'clear-history', 'remove-folder', 'reset-global-settings', 'compact', 'anthropic-models', 'chat-choice-get', 'chat-choice-set','list-prompts', 'read-project-memory', 'export-conversation', 'gguf-list', 'gguf-add', 'gguf-remove', 'git-status', 'test-hf-token', 'model-status', 'hardware-info', 'estimate-model', 'estimate-cancel', 'index-gpu-status', 'index-gpu-install', 'index-gpu-remove', 'cuda-pack-status', 'cuda-pack-install', 'cuda-pack-cancel', 'cuda-pack-uninstall', 'migrate-data-dir', 'init-project', 'mcp-list', 'mcp-add', 'mcp-add-remote', 'mcp-remove', 'index-status', 'knowledge-list', 'knowledge-add', 'knowledge-remove', 'plugin-list', 'project-trust', 'trust-project', 'catalogue-list', 'catalogue-variants', 'catalogue-install', 'catalogue-cancel', 'catalogue-downloads', 'project-model-get', 'project-model-set', 'folder-runs', 'perception-status', 'perception-runtime-install', 'perception-runtime-cancel', 'perception-runtime-uninstall', 'media-runtime-install', 'media-runtime-cancel', 'media-runtime-uninstall', 'cloud-test', 'perception-model-download', 'perception-model-cancel', 'perception-model-remove', 'perception-project-set', 'read-sent-file', 'transcribe-mic', 'hooks-status', 'maintenance-status', 'performance-summary', 'shutdown']);
 
 // Anything in `active` on this folder — an agent run or a compaction — is writing its transcript.
 function runningIn(folder) {
@@ -1685,6 +1686,31 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
       // `folder`: a page showing another folder says which one waits (Sidebar, state/waiting-permissions.ts).
       post({ kind: 'permission-request', folder, ...shown });
     });
+    // P-010 idea 35: the user's hooks (core/hooks.mts), read at the first tool call of the turn. A project's own hooks file runs
+    // only once the user approved that exact file (the permission banner shows every command); a refusal skips it for this turn.
+    let hookList = null;
+    const loadHooks = async signal => {
+      const global = await settings.global().catch(() => ({}));
+      if (global.hooks_enabled === false) return [];
+      const hooks = [];
+      for (const file of await loadHookFiles(dataHome, folder)) {
+        if (file.error || !file.hooks.length) continue;
+        if (file.scope === 'projet' && !(await isHooksFileApproved(dataHome, folder, file.fingerprint))) {
+          let approved = false;
+          // askUser, not confirm: « Toujours (cette session) » must never approve a hooks file that changed afterwards.
+          try { approved = await askUser({ tool: 'crochets-du-projet', arguments: { fichier: file.file, commandes: file.hooks.map(hook => `${hook.tool} → ${hook.command}`) } }, signal); }
+          catch (error) { if (signal.aborted) throw error; }
+          if (!approved) continue;
+          await approveHooksFile(dataHome, folder, file.fingerprint).catch(() => {});
+        }
+        hooks.push(...file.hooks);
+      }
+      return hooks;
+    };
+    const beforeTool = async (call, signal) => {
+      hookList ??= await loadHooks(signal);
+      return hookList.length ? runBeforeToolHooks(hookList, { folder, ...call }, signal) : { warnings: [] };
+    };
     let messageReports = [];
     if (session && images.length) {
       // Awaited as it is, never cut short: the session is closed (finally) only once the analysis has ended.
@@ -1734,7 +1760,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
     const result = await runAgent({
       provider: chatProvider, messages: collected, instructions, tools, contextWindow: contextTokens,
       settings: agentSettings, maxSteps: Number.isInteger(effective.max_steps) ? effective.max_steps : undefined,
-      signal: controller.signal, confirm, emit,
+      signal: controller.signal, confirm, emit, beforeTool,
     });
     const timing = clock.timing();
     withTiming(result, collected.length, timing);
@@ -2585,6 +2611,7 @@ async function handle(message) {
     }
     if (op === 'transcribe-mic') result = await transcribeMic(payload);
     if (op === 'maintenance-status') result = await readMaintenance(dataHome);
+    if (op === 'hooks-status') result = await hooksStatus(dataHome, typeof payload.folder === 'string' && payload.folder ? payload.folder : null);
     if (op === 'performance-summary') result = await readPerformance(dataHome);
     if (op === 'messages') result = servedMessages(await readHistory(payload.folder, payload.branchId || 'main'));
     if (op === 'save-messages') {

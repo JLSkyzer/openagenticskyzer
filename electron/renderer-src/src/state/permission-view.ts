@@ -21,7 +21,10 @@ export interface PermissionView {
 
 export function permissionView(pending: { tool: string; category?: string; arguments: Record<string, unknown> }): PermissionView {
   const args = pending.arguments ?? {};
-  const command = pending.category === 'shell' && typeof args.command === 'string' ? args.command : null;
+  // The project's hooks (worker.mjs): every command it would run, in full, in the same block as a shell command.
+  const hookLines = pending.tool === 'crochets-du-projet' && Array.isArray(args.commandes) ? args.commandes.filter(c => typeof c === 'string') : null;
+  const command = hookLines ? `Ce projet veut lancer ces commandes avant ses outils :\n${hookLines.join('\n')}`
+    : pending.category === 'shell' && typeof args.command === 'string' ? args.command : null;
   const targets: PermissionView['targets'] = [];
   for (const name of TARGET_ARGUMENTS) {
     const value = args[name];

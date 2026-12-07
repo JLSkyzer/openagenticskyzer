@@ -117,7 +117,7 @@ export function SettingsDialog({ activeFolder, initialTab = 'general', tabReques
     hardware: <HardwareTab draft={draft} />,
     models: <ModelsTab activeFolder={activeFolder} />,
     perception: <PerceptionTab activeFolder={activeFolder} />,
-    permissions: <PermissionsTab draft={draft} />,
+    permissions: <PermissionsTab draft={draft} activeFolder={activeFolder} />,
     tools: <ToolsTab activeFolder={activeFolder} />,
     folder: <FolderTab activeFolder={activeFolder} draft={projectDraft} />,
     danger: (

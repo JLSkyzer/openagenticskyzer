@@ -323,8 +323,15 @@ export function getMessages(folder: string, branchId = 'main'): Promise<ChatMess
 
 // A file the model attached to its reply (send_file): read from the project with the same refusals as read_file, as a
 // data URI the page shows or plays (core/sent-files.mts).
-export function readSentFile(folder: string, path: string): Promise<{ path: string; name: string; kind: 'image' | 'video' | 'audio' | 'file'; mime: string; size: number; dataUrl: string }> {
+// `dataUrl` is null for a sound, a video or a file over 20 Mio: those are played (mediaUrl) or revealed (revealFile)
+// from `diskPath`.
+export function readSentFile(folder: string, path: string): Promise<{ path: string; name: string; kind: 'image' | 'video' | 'audio' | 'file'; mime: string; size: number; dataUrl: string | null; diskPath: string }> {
   return request('read-sent-file', { folder, path });
+}
+
+// Shows a file selected in Explorer (a sent file too big to be handed to the page).
+export function revealFile(path: string): Promise<{ revealed: boolean }> {
+  return request('reveal-file', { path });
 }
 
 // The microphone's recording (a 16 kHz mono 16-bit WAV, audio/mic-recorder.ts) as text: transcribed in memory, nothing is

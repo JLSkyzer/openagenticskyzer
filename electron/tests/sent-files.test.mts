@@ -48,10 +48,13 @@ test('readSentFile returns the real bytes as a data URI of the right type', asyn
   const png = await read('logo.png');
   assert.equal(png.dataUrl, `data:image/png;base64,${PNG.toString('base64')}`);
   assert.equal((await read('dessin.svg')).mime, 'image/svg+xml');
-  assert.equal((await read('film.mp4')).kind, 'video');
+  const film = await read('film.mp4');
+  assert.equal(film.kind, 'video');
+  assert.equal(film.dataUrl, null, 'a video is streamed from the disk, never read into a data URI');
+  assert.match(film.diskPath, /film\.mp4$/);
   const text = await read('notes.txt');
   assert.equal(text.kind, 'file');
-  assert.equal(Buffer.from(text.dataUrl.split(',')[1], 'base64').toString(), 'bonjour');
+  assert.equal(Buffer.from(text.dataUrl!.split(',')[1], 'base64').toString(), 'bonjour');
 });
 
 test('what read_file refuses, send_file and the page refuse too', async () => {
@@ -62,10 +65,13 @@ test('what read_file refuses, send_file and the page refuse too', async () => {
   for (const bad of [undefined, null, 42, '', 'x'.repeat(5000)]) await assert.rejects(read(bad));
 });
 
-test('a file past the size limit is refused before it is read', async () => {
+test('no file is refused for its size: a big one is left on the disk, not read into the page', async () => {
   await writeFile(join(project, 'gros.bin'), Buffer.alloc(SENT_FILE_MAX_BYTES + 1));
-  await assert.rejects(send('gros.bin'), /trop volumineux/);
-  await assert.rejects(read('gros.bin'), /trop volumineux/);
+  const out = await send('gros.bin') as { saved: { sent: { size: number } } };
+  assert.equal(out.saved.sent.size, SENT_FILE_MAX_BYTES + 1);
+  const big = await read('gros.bin');
+  assert.equal(big.dataUrl, null);
+  assert.match(big.diskPath, /gros\.bin$/);
 });
 
 test('the agent keeps `sent` on the tool message, and the page finds it under the final reply only', async () => {

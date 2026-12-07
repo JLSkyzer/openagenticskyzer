@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, shell, dialog, session, protocol, Notification, Tray, Menu, nativeImage } = require('electron');
 const path = require('node:path');
 const { homedir } = require('node:os');
-const { writeFileSync, readFileSync } = require('node:fs');
+const { writeFileSync, readFileSync, existsSync } = require('node:fs');
 const { mkdir } = require('node:fs/promises');
 const { Worker } = require('node:worker_threads');
 const artifactProtocol = require('./artifact-protocol.cjs');
@@ -83,9 +83,12 @@ function installPermissionHandlers(sess, appOrigin) {
   };
   const audioOnly = types => Array.isArray(types) && types.length === 1 && types[0] === 'audio';
   sess.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    // `fullscreen`: the full-screen button of a video player in the chat, for the app's own page only.
+    if (permission === 'fullscreen') return callback(fromApp(details && details.requestingUrl));
     callback(permission === 'media' && audioOnly(details && details.mediaTypes) && fromApp(details && details.requestingUrl));
   });
   sess.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) => {
+    if (permission === 'fullscreen') return fromApp(requestingOrigin);
     if (permission !== 'media') return false;
     const type = details && details.mediaType;
     return type === 'audio' && fromApp(requestingOrigin);
@@ -601,6 +604,13 @@ async function handleBackendRequest(event, request) {
   if (request.op === 'artifact-put') return artifacts.put(request.payload?.kind, request.payload?.html);
   // A sound or video the user attached by path: answers the oa-media: URL that plays it (media-protocol.cjs).
   if (request.op === 'media-url') return mediaFiles.register(request.payload?.path);
+  // A file the model sent that is too big for the page: shown selected in Explorer (nothing is opened or run).
+  if (request.op === 'reveal-file') {
+    const target = request.payload?.path;
+    if (typeof target !== 'string' || !path.isAbsolute(target) || !existsSync(target)) throw new Error('Fichier introuvable');
+    shell.showItemInFolder(target);
+    return { revealed: true };
+  }
   // Updates live in the main process (electron-updater must run there); the worker never sees them.
   if (request.op === 'update-status') {
     return updater ? updater.status() : { enabled: false, packaged: app.isPackaged, currentVersion: app.getVersion(), status: 'idle', at: null };

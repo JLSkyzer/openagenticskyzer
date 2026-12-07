@@ -13,9 +13,11 @@ import { defineTool } from './tool-kit.mts';
 export type SentKind = 'image' | 'video' | 'audio' | 'file';
 /** What a `send_file` call saves on its tool message, and what the page asks `read-sent-file` for. */
 export interface SentFile { path: string; name: string; kind: SentKind; mime: string; size: number }
-export interface SentFileData extends SentFile { dataUrl: string }
+/** `dataUrl` is null for a sound/video (played from `diskPath` through oa-media:) or a file too big for a data URI. */
+export interface SentFileData extends SentFile { dataUrl: string | null; diskPath: string }
 
-/** Largest file attached: it travels to the page as a data URI. */
+/** Largest file the page receives as a data URI (images, other files). Nothing is refused for its size: a bigger one, and
+ * every sound or video, is left on the disk and streamed or revealed from there. */
 export const SENT_FILE_MAX_BYTES = 20 * 1024 * 1024;
 
 // Only formats Chromium shows or plays by itself. The SVG goes through <img> (no script runs there).
@@ -33,7 +35,7 @@ export function sentType(name: string): { kind: SentKind; mime: string } {
 }
 
 /** The checked file: inside the project (or a folder granted to it), not protected, ignored nor key material, a real
- * file of at most SENT_FILE_MAX_BYTES. Returns its path on disk and its description. */
+ * file (any size). Returns its path on disk and its description. */
 async function checkedFile(folder: string, dataHome: string, ignoredPatterns: string, value: string): Promise<{ file: string; info: SentFile }> {
   if (!isAbsolute(folder)) throw new Error('Dossier projet absolu requis');
   const root = await realpath(folder);
@@ -47,17 +49,19 @@ async function checkedFile(folder: string, dataHome: string, ignoredPatterns: st
   if (isSensitiveFile(onDisk)) throw new Error(refused);
   const stat = await lstat(file);
   if (!stat.isFile()) throw new Error('Ce chemin n’est pas un fichier');
-  if (stat.size > SENT_FILE_MAX_BYTES) throw new Error(`Fichier trop volumineux pour être joint (${SENT_FILE_MAX_BYTES / 1024 / 1024} Mio au plus)`);
   const name = basename(file);
   return { file, info: { path: value, name, size: stat.size, ...sentType(name) } };
 }
 
-/** The file for the page: refused as `send_file` refuses it, then read whole into a data URI. */
+/** The file for the page: refused as `send_file` refuses it. An image or a file within SENT_FILE_MAX_BYTES comes as a data
+ * URI; a sound, a video or a bigger file only as its path on disk (no byte is read). */
 export async function readSentFile(folder: string, dataHome: string, ignoredPatterns: string, value: unknown): Promise<SentFileData> {
   if (typeof value !== 'string' || !value || value.length > 4096) throw new Error('Chemin invalide');
   const { file, info } = await checkedFile(folder, dataHome, ignoredPatterns, value);
+  const streamed = info.kind === 'video' || info.kind === 'audio' || info.size > SENT_FILE_MAX_BYTES;
+  if (streamed) return { ...info, dataUrl: null, diskPath: file };
   const bytes = await readFile(file);
-  return { ...info, dataUrl: `data:${info.mime};base64,${bytes.toString('base64')}` };
+  return { ...info, dataUrl: `data:${info.mime};base64,${bytes.toString('base64')}`, diskPath: file };
 }
 
 /** send_file, beside the built-in set (pinned by tool-contracts.test.mts): it reads, never writes, so it is `read`. */
@@ -65,7 +69,7 @@ export function sentFileTools(folder: string, dataHome: string, ignoredPatterns:
   return [
     defineTool({
       name: 'send_file',
-      description: 'Joindre un fichier du projet à ta réponse finale (aperçu pour image, vidéo, son). Un appel par fichier, 20 Mio au plus.',
+      description: 'Joindre un fichier du projet à ta réponse finale (aperçu pour image, vidéo, son). Un appel par fichier, quelle que soit sa taille.',
       category: 'read',
       properties: { path: { type: 'string', maxLength: 4096 } },
       required: ['path'],

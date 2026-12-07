@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { readSentFile } from '../ipc/bridge';
+import { mediaUrl, readSentFile, revealFile } from '../ipc/bridge';
 import type { SentRef } from '../state/sent-files';
 import { ImageLightbox } from './ImageLightbox';
+import { VideoLightbox } from './VideoLightbox';
 
-type Loaded = { dataUrl: string; mime: string; size: number };
+// `src` is what the player or image shows (a data URI, or an oa-media: URL); `dataUrl` only exists for what is small enough
+// to be saved from the page, `diskPath` for what is shown in Explorer instead.
+type Loaded = { src: string | null; dataUrl: string | null; diskPath: string; size: number };
 
 function size(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} Ko` : `${(bytes / 1024 / 1024).toFixed(1)} Mo`;
@@ -21,7 +24,11 @@ function SentFile({ folder, file }: { folder: string; file: SentRef }) {
     setLoaded(null);
     setError(null);
     readSentFile(folder, file.path)
-      .then(data => { if (alive) setLoaded({ dataUrl: data.dataUrl, mime: data.mime, size: data.size }); })
+      .then(async data => {
+        // A sound or video is streamed from the disk (seeking, any size); an image comes as a data URI.
+        const src = data.dataUrl ?? (data.kind === 'video' || data.kind === 'audio' ? (await mediaUrl(data.diskPath)).url : null);
+        if (alive) setLoaded({ src, dataUrl: data.dataUrl, diskPath: data.diskPath, size: data.size });
+      })
       .catch((e: unknown) => { if (alive) setError(e instanceof Error ? e.message : 'fichier illisible'); });
     return () => { alive = false; };
   }, [folder, file.path]);
@@ -35,25 +42,33 @@ function SentFile({ folder, file }: { folder: string; file: SentRef }) {
   }
   return (
     <figure data-testid="oa-sent-file" data-kind={file.kind} className="m-0 flex max-w-full flex-col gap-1">
-      {file.kind === 'image' && (
+      {file.kind === 'image' && loaded.src && (
         <>
           <img
             data-testid="oa-sent-image"
-            src={loaded.dataUrl}
+            src={loaded.src}
             alt={file.name}
             title={`${file.name} — cliquer pour agrandir`}
             onClick={() => setZoom(true)}
             className="block cursor-zoom-in rounded-lg object-contain"
             style={{ ...frame, maxWidth: 420, maxHeight: 300 }}
           />
-          {zoom && <ImageLightbox src={loaded.dataUrl} name={file.name} onClose={() => setZoom(false)} />}
+          {zoom && <ImageLightbox src={loaded.src} name={file.name} onClose={() => setZoom(false)} />}
         </>
       )}
-      {file.kind === 'video' && <video data-testid="oa-sent-video" src={loaded.dataUrl} controls preload="metadata" className="block rounded-lg" style={{ ...frame, maxWidth: 480, maxHeight: 320 }} />}
-      {file.kind === 'audio' && <audio data-testid="oa-sent-audio" src={loaded.dataUrl} controls preload="metadata" className="block" />}
+      {file.kind === 'video' && loaded.src && (
+        <>
+          <video data-testid="oa-sent-video" src={loaded.src} controls preload="metadata" className="block rounded-lg" style={{ ...frame, maxWidth: 480, maxHeight: 320 }} />
+          <button type="button" data-testid="oa-sent-video-zoom" onClick={() => setZoom(true)} className="self-start text-[10px] text-gray-400 underline hover:text-white">⛶ Agrandir</button>
+          {zoom && <VideoLightbox src={loaded.src} name={file.name} onClose={() => setZoom(false)} />}
+        </>
+      )}
+      {file.kind === 'audio' && loaded.src && <audio data-testid="oa-sent-audio" src={loaded.src} controls preload="metadata" className="block" />}
       <figcaption className="flex items-center gap-2 text-[10px]" style={{ color: '#888' }}>
-        <span className="truncate" title={file.path}>{file.kind === 'file' ? '📎 ' : ''}{file.name} · {size(loaded.size)}</span>
-        <a data-testid="oa-sent-download" href={loaded.dataUrl} download={file.name} className="shrink-0 underline hover:text-white">Enregistrer</a>
+        <span className="truncate" title={loaded.diskPath}>{file.kind === 'file' ? '📎 ' : ''}{file.name} · {size(loaded.size)}</span>
+        {loaded.dataUrl
+          ? <a data-testid="oa-sent-download" href={loaded.dataUrl} download={file.name} className="shrink-0 underline hover:text-white">Enregistrer</a>
+          : <button type="button" data-testid="oa-sent-reveal" onClick={() => { revealFile(loaded.diskPath).catch(() => setError('fichier introuvable')); }} className="shrink-0 underline hover:text-white">Afficher dans l’Explorateur</button>}
       </figcaption>
     </figure>
   );

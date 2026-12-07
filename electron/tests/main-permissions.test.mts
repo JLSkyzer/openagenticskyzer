@@ -42,9 +42,18 @@ test('another origin never gets the microphone', () => {
   assert.equal(check('media', 'https://example.com', { mediaType: 'audio' }), false);
 });
 
+test('full screen (a video player in the chat) is for the app page only', () => {
+  const { ask, check } = install(BUILT);
+  assert.equal(ask('fullscreen', { requestingUrl: PAGE }), true);
+  assert.equal(check('fullscreen', PAGE, {}), true);
+  assert.equal(ask('fullscreen', { requestingUrl: 'https://example.com/' }), false);
+  assert.equal(check('fullscreen', 'https://example.com', {}), false);
+  assert.equal(ask('fullscreen', {}), false);
+});
+
 test('every other permission is refused, even for the app page', () => {
   const { ask, check } = install(BUILT);
-  for (const permission of ['notifications', 'geolocation', 'clipboard-read', 'midi', 'display-capture', 'openExternal', 'fullscreen']) {
+  for (const permission of ['notifications', 'geolocation', 'clipboard-read', 'midi', 'display-capture', 'openExternal']) {
     assert.equal(ask(permission, { requestingUrl: PAGE, mediaTypes: ['audio'] }), false, permission);
     assert.equal(check(permission, PAGE, { mediaType: 'audio' }), false, permission);
   }

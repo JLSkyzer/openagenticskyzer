@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { mediaUrl } from '../ipc/bridge';
 import type { Attachment } from '../ipc/bridge';
+import { VideoLightbox } from './VideoLightbox';
 
 const AUDIO = /\.(wav|mp3|flac|ogg|opus|m4a|aac|wma)$/i;
 
@@ -9,6 +10,7 @@ const AUDIO = /\.(wav|mp3|flac|ogg|opus|m4a|aac|wma)$/i;
 export function AttachedMedia({ attachment }: { attachment: Attachment }) {
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -26,7 +28,14 @@ export function AttachedMedia({ attachment }: { attachment: Attachment }) {
   if (!source) {
     return <span data-testid="oa-message-media-loading" className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-500">🎞️ {attachment.name} — chargement…</span>;
   }
-  return AUDIO.test(attachment.name)
-    ? <audio data-testid="oa-message-audio" src={source} controls preload="metadata" title={attachment.name} className="block" />
-    : <video data-testid="oa-message-video" src={source} controls preload="metadata" title={attachment.name} className="block rounded-lg bg-black" style={{ maxWidth: 360, maxHeight: 240 }} />;
+  if (AUDIO.test(attachment.name)) {
+    return <audio data-testid="oa-message-audio" src={source} controls preload="metadata" title={attachment.name} className="block" />;
+  }
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <video data-testid="oa-message-video" src={source} controls preload="metadata" title={attachment.name} className="block rounded-lg bg-black" style={{ maxWidth: 360, maxHeight: 240 }} />
+      <button type="button" data-testid="oa-message-video-zoom" onClick={() => setZoom(true)} className="text-[10px] text-gray-400 underline hover:text-white">⛶ Agrandir</button>
+      {zoom && <VideoLightbox src={source} name={attachment.name} onClose={() => setZoom(false)} />}
+    </div>
+  );
 }

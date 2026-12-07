@@ -14,7 +14,7 @@ const SCHEME = 'oa-media';
 const HOST = 'm';
 const ID = /^\/([0-9a-f-]{36})$/;
 const MIME = {
-  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.ogv': 'video/ogg', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
   '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wma': 'audio/x-ms-wma',
 };

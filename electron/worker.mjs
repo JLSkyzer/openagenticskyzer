@@ -48,6 +48,15 @@ import { CLOUD_PROVIDERS, cloudProvider } from './core/openai-compatible-provide
 import { providerChain } from './core/provider-chain.mts';
 
 const NO_CLOUD_KEY = 'Aucune clé API disponible pour les modèles en ligne choisis : ajoute-en une dans Réglages › Modèles en ligne.';
+
+/** A fallback that is no longer silent (P-004, idea 17): the reason is logged once, then `value` is returned. Used where
+ * an unreadable file (settings, history) would otherwise look like « nothing set ». */
+function fallbackWith(label, value) {
+  return error => {
+    console.warn(`[repli] ${label} : ${error instanceof Error ? error.message : error}`);
+    return value;
+  };
+}
 import { buildHtml, buildJson, buildMarkdown, exportFilename, renderEntries } from './core/export.mts';
 import { cleanupOldFolders } from './core/cleanup.mts';
 import { ensureDataFolders, writeReadme } from './core/data-folders.mts';
@@ -366,7 +375,7 @@ async function triggerIndexing(folder) {
     // it): an ignored or secret file is never indexed, and the rebuild purges what an older index held of it. An
     // unreadable project config ends in 'error' with nothing written.
     const { ignored_patterns: ignoredPatterns } = await settings.project(folder);
-    const wantsGpu = gpuAvailable() && (await settings.global().catch(() => ({}))).index_gpu === true && await gpuModelReady(dataHome);
+    const wantsGpu = gpuAvailable() && (await settings.global().catch(fallbackWith('réglages illisibles (index GPU)', {}))).index_gpu === true && await gpuModelReady(dataHome);
     await runIndexThread({ folder, home: dataHome, ignoredPatterns, modelsDir: workerData?.modelsDir ?? DEFAULT_MODELS_DIR, gpuDir: wantsGpu ? gpuModelsDir(dataHome) : null }, (current, total) => postIndexEvent(folder, { state: 'indexing', current, total }), abort.signal);
     postIndexEvent(folder, { state: 'ready', current: undefined, total: undefined, message: undefined });
   } catch (error) {
@@ -381,7 +390,7 @@ async function triggerIndexing(folder) {
 // taking requests. Never let a corrupt config/folders file crash the worker.
 // P-010 (idea 42): the keys the app no longer reads are dropped from config.json, once.
 await removeObsoleteSettings(dataHome).catch(error => console.error(`[data-home] clés obsolètes non retirées : ${error instanceof Error ? error.message : error}`));
-const cleanupResult = await cleanupOldFolders(folders, (await settings.global().catch(() => ({ session_retention_days: 0 }))).session_retention_days, dataHome).catch(() => ({ cleaned: 0, failed: 0 }));
+const cleanupResult = await cleanupOldFolders(folders, (await settings.global().catch(fallbackWith('réglages illisibles (rétention des sessions)', { session_retention_days: 0 }))).session_retention_days, dataHome).catch(fallbackWith('nettoyage des anciens dossiers impossible', { cleaned: 0, failed: 0 }));
 // The data folder explains itself (core/data-folders.mts): knowledge/, tools/ and logs/ created when missing, and
 // LISEZMOI.txt — the one file the app rewrites there — regenerated. In the data home only (a redirected home, not the
 // default one). A failure is logged and never stops the worker; no existing file is modified or moved.
@@ -399,8 +408,8 @@ await recordMaintenance(dataHome, { archived: cleanupResult.cleaned, failed: cle
 // that for the INDEX only (pre-warms it) — it does not select a folder as "active" in the renderer,
 // which never auto-restores one today (a separate, pre-existing gap: verified Sidebar.tsx/App.tsx
 // never call activate_folder on mount either way, so this is not a regression introduced here).
-if ((await settings.global().catch(() => ({ restore_last_folder: true }))).restore_last_folder) {
-  const [mostRecent] = await folders.list().catch(() => []);
+if ((await settings.global().catch(fallbackWith('réglages illisibles (dernier dossier)', { restore_last_folder: true }))).restore_last_folder) {
+  const [mostRecent] = await folders.list().catch(fallbackWith('historique des dossiers illisible', []));
   if (mostRecent?.path) track(triggerIndexing(mostRecent.path), 'indexation');
 }
 const active = new Map();
@@ -1203,7 +1212,7 @@ async function transcribeMic(payload) {
   const pcm = pcmFromWav(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   if (micRun) throw new Error('Une transcription du micro est déjà en cours.');
   if (active.size > 0 || pendingSends > 0) throw new Error(MIC_BUSY);
-  const config = await settings.global().catch(() => null);
+  const config = await settings.global().catch(fallbackWith('réglages illisibles (micro)', null));
   const hearing = await turnListening(String(payload.folder ?? ''), config, { needsMedia: false });
   if (!hearing.ready) throw new Error(LISTENING_NOT_READY_TEXT[hearing.reason] ?? hearing.reason);
   const controller = new AbortController();
@@ -1428,7 +1437,7 @@ async function runSend(runId, folder, branchId, text, keep, attachments, { provi
   touchFolder(folder);
   try {
     phase('preparing');
-    const globalConfig = await settings.global().catch(() => null);
+    const globalConfig = await settings.global().catch(fallbackWith('réglages illisibles (début de tour)', null));
     if (globalConfig) {
       logLevel = globalConfig.turn_log;
       hfToken = typeof globalConfig.hf_token === 'string' ? globalConfig.hf_token : '';

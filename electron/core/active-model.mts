@@ -104,7 +104,10 @@ async function cachedEstimate(cache: EstimateCache, path: string, contextSize: n
  * default one; a project model whose file is gone gives way to the default one with `fallback` and its notice (and,
  * with no default model either, it is the one reported missing). Without `folder`, the default model. */
 export async function modelStatus(settings: SettingsService, library: GgufLibrary, cache: EstimateCache, folder?: string | null): Promise<ModelStatus> {
-  const { chosen, unreadable } = await projectChoice(settings, folder).catch(() => ({ chosen: null, unreadable: false }));
+  const { chosen, unreadable } = await projectChoice(settings, folder).catch(error => {
+    console.warn(`[repli] choix du modèle du projet illisible : ${error instanceof Error ? error.message : error}`);
+    return { chosen: null, unreadable: false };
+  });
   const own = chosen ? (await library.list()).find(candidate => candidate.id === chosen) ?? null : null;
   const fallback = unreadable || (Boolean(chosen) && !own);
   let { id, entry } = own ? { id: own.id, entry: own } : await lookup(settings, library);

@@ -23,6 +23,7 @@ import { HfError, type CatalogueModel, type ModelVariant } from '../core/hf-cata
 import { HASH_MISMATCH, type DownloadJob } from '../core/model-download.mts';
 import type { HardwareInfo } from '../core/hardware.mts';
 import { startFakeHf } from './support/fake-hf.mts';
+import { withTrainContext } from './support/gguf-fixture.mts';
 import { TEST_PROVIDER_MODULE } from './support/test-model-provider.mts';
 import { callWorker, recordAgentEvents } from './support/worker-events.mts';
 import { removeAtEnd, terminateAtEnd } from './teardown.mts';
@@ -589,9 +590,9 @@ test('worker migrate-data-dir: the model loaded by the last turn is unloaded fir
   const { root, home, folder, worker } = await setup(t, { workerData: { testCrossDriveMove: true } });
   await mkdir(join(home, 'models'));
   const toy = join(home, 'models', 'toy.gguf');
-  await copyFile(STORIES, toy);
+  await withTrainContext(STORIES, toy, 131072);
   const entry = await callWorker(worker, 'gguf-add', { path: toy });
-  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: entry.id } });
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: entry.id, local_context: 65536 } });
   const rec = recordAgentEvents(worker);
   const { runId } = await callWorker(worker, 'send', { folder, branchId: 'main', text: 'Once upon a time' });
   const turn = await rec.until(runId, { timeoutMs: 240_000 });
@@ -657,11 +658,14 @@ test('worker migrate-data-dir: refused while a send is reserved or a turn runs, 
 test('worker: an install that completes during a turn — the turn\'s model is the old one, the next send the new one', { timeout: 300_000 }, async t => {
   const { hf, root, folder, worker } = await setup(t);
   const old = join(root, 'ancien.gguf');
-  await copyFile(STORIES, old);
+  await withTrainContext(STORIES, old, 131072);
   const before = await callWorker(worker, 'gguf-add', { path: old });
-  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: before.id } });
+  await callWorker(worker, 'save-global-settings', { patch: { active_local_model: before.id, local_context: 65536 } });
   let release!: () => void;
-  hf.setFile('owner/new-GGUF/new-Q4.gguf', STORIES_BYTES, { gate: new Promise<void>(resolve => { release = resolve; }) });
+  // The new model gets the same wide train context, so the next send is not capped at 16 384 tokens either.
+  const wide = join(root, 'nouveau-large.gguf');
+  await withTrainContext(STORIES, wide, 131072);
+  hf.setFile('owner/new-GGUF/new-Q4.gguf', new Uint8Array(readFileSync(wide)), { gate: new Promise<void>(resolve => { release = resolve; }) });
   t.after(() => release());
 
   const models: any[] = [];

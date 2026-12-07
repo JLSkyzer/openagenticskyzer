@@ -99,6 +99,22 @@ test('the versions of a repository past 20 pages are said incomplete; a reposito
   assert.equal('truncated' in await catalogue.variants('owner/short'), false);
 });
 
+test('a version without a sha256 is flagged not installable and is never the one chosen', async t => {
+  const hf = await server(t);
+  hf.setFile('owner/mix/signed.gguf', new Uint8Array(1000));
+  hf.setFile('owner/mix/plain.gguf', new Uint8Array(2000), { lfs: false });
+  const detail = await service({ baseUrl: hf.baseUrl }).variants('owner/mix');
+  const byName = Object.fromEntries(detail.variants.map(v => [v.name, v.hashed]));
+  assert.deepEqual(byName, { signed: true, plain: false });
+  assert.equal(detail.chosen, 'signed', 'the larger variant has no hash: it must not be chosen');
+
+  const onlyPlain = await server(t);
+  onlyPlain.setFile('owner/none/plain.gguf', new Uint8Array(1000), { lfs: false });
+  const none = await service({ baseUrl: onlyPlain.baseUrl }).variants('owner/none');
+  assert.equal(none.variants[0].hashed, false);
+  assert.equal(none.chosen, null, 'nothing installable: nothing chosen');
+});
+
 test('429 on every file tree: the listing says the request limit', async () => {
   const catalogue = service({
     search: async () => [model('owner/a'), model('owner/b')],

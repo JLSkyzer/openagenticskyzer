@@ -219,6 +219,16 @@ export function placementLogLine(p: { backend: string; gpuLayers: number; totalL
   return `[placement] backend ${p.backend} · couches ${p.gpuLayers}/${p.totalLayers} sur la carte${note ? ` · ${note}` : ''} · mmap ${p.useMmap ? 'oui' : 'non'} · VRAM avant chargement : ${before} · marge VRAM ${mib(p.padding)} · contexte ${p.contextSize}`;
 }
 
+/** The second line a load logs (idea 7 of P-002): the VRAM read after the load against the one read before it, so a
+ * Vulkan overflow can be compared with what node-llama-cpp assumed. A measurement of the whole card (other programs
+ * included), not of this process: the line says so. */
+export function vramDeltaLogLine(p: { before: VramState | null; after: VramState | null; gpuLayers: number }): string {
+  if (!p.before || !p.after) return '[placement] VRAM après chargement : illisible';
+  const grew = p.after.used - p.before.used;
+  const sign = grew < 0 ? '-' : '+';
+  return `[placement] VRAM après chargement : libre ${mib(p.after.free)} / total ${mib(p.after.total)} (utilisée ${mib(p.after.used)}) · variation de la carte entière ${sign}${mib(Math.abs(grew))} pour ${p.gpuLayers} couches (mesure de la carte, autres programmes compris)`;
+}
+
 /** At most this many loads with fewer layers after createContext refused the context, before the processor. */
 export const MAX_STEP_DOWNS = 3;
 
@@ -376,6 +386,10 @@ async function loadFresh(modelPath: string, contextSize: number, { signal, onLoa
   const kept = async (model: LlamaModel, context: LlamaContext, outcome: LoadOutcome) => {
     const result = keep({ modelPath, contextSize, generation, llama, model, context, vramBefore, outcome: limit === null ? outcome : { ...outcome, limit }, startedAt, onLoad, stages, architecture });
     await rememberLimit({ modelPath, contextSize, loaded: result, refused, record: remembered?.record ?? null });
+    if (llama.gpu !== false) {
+      const after = await llama.getVramState().catch(() => null);
+      console.info(vramDeltaLogLine({ before: vramBefore, after, gpuLayers: model.gpuLayers }));
+    }
     return result;
   };
   // The cap of the next fitContext load: the remembered limit, else none at first.

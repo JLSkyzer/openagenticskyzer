@@ -12,7 +12,7 @@ import { copyFile, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readGgufFileInfo, GgufInsights } from 'node-llama-cpp';
-import { cpuFallback, placementLogLine, outcomeNote, stepDownMax, MAX_STEP_DOWNS, limitStillHolds, LIMIT_RETRY_MIN_BYTES } from '../core/local-engine.mts';
+import { cpuFallback, placementLogLine, vramDeltaLogLine, outcomeNote, stepDownMax, MAX_STEP_DOWNS, limitStillHolds, LIMIT_RETRY_MIN_BYTES } from '../core/local-engine.mts';
 import { runtimeLlama, envGpuChoice, vramPaddingFor } from '../core/llama-runtime.mts';
 import { removeAtEnd } from './teardown.mts';
 
@@ -83,7 +83,7 @@ test('a full card (setVramCap(1)): stories260K at 16384 tokens loads on the proc
   assert.equal(out.live, 0, 'nothing leaked');
   assert.equal(out.estimate.gpuLayers, 0, 'the estimate gives 0 layers');
   assert.equal(out.estimate.fit, 'cpu', 'the estimate says « processeur seul », not « ne tient pas »');
-  const placement = stdout.split('\n').filter(line => line.startsWith('[placement]'));
+  const placement = stdout.split('\n').filter(line => line.startsWith('[placement] backend'));
   assert.equal(placement.length, 1, stdout.slice(-2000));
   assert.match(placement[0], /couches 0\/\d+/);
   assert.match(placement[0], /repli processeur/);
@@ -134,7 +134,7 @@ test('A: createContext refusing the context once (InsufficientMemoryError) retri
   assert.equal(out.liveLoaded, 1, 'the refused model was freed');
   assert.equal(out.live, 0, 'nothing leaked');
   assert.deepEqual(out.outcome, { kind: 'step-down', refused: [out.refusedAt] });
-  const placement = stdout.split('\n').filter(line => line.startsWith('[placement]'));
+  const placement = stdout.split('\n').filter(line => line.startsWith('[placement] backend'));
   assert.equal(placement.length, 1, stdout.slice(-2000));
   assert.doesNotMatch(placement[0], /repli/);
   assert.doesNotMatch(placement[0], /carte pleine/);
@@ -172,7 +172,7 @@ test('a context refused at every step-down ends on the processor after MAX_STEP_
   assert.deepEqual(out.outcome, { kind: 'fallback', cause: 'createContext', refused: out.layers });
   assert.deepEqual(out.events, ['start', 'retry:fewer-layers', 'retry:fewer-layers', 'retry:fewer-layers', 'retry:cpu', 'end'], 'each new load is announced');
   assert.equal(out.live, 0);
-  const placement = stdout.split('\n').filter(line => line.startsWith('[placement]'));
+  const placement = stdout.split('\n').filter(line => line.startsWith('[placement] backend'));
   assert.equal(placement.length, 1);
   assert.match(placement[0], /repli processeur : le contexte ne tenait toujours pas/);
   assert.doesNotMatch(placement[0], /carte pleine/);
@@ -328,7 +328,7 @@ test('B: a plain Error from createContext comes out unchanged, with no retry and
   assert.equal(out.loads, 1, 'no retry, no fallback load');
   assert.equal(out.live, 0, 'the model was freed');
   assert.equal(out.warm, null);
-  assert.equal(stdout.split('\n').filter(line => line.startsWith('[placement]')).length, 0);
+  assert.equal(stdout.split('\n').filter(line => line.startsWith('[placement] backend')).length, 0);
 });
 
 test('C: nothing the app does lowers the free VRAM the resolver reads: no cap, no reservation, the padding of the backend, before and after a load and a cancelled estimate', { timeout: 200000 }, async t => {
@@ -393,6 +393,19 @@ test('the [placement] line says how the load got there: as placed, fewer layers,
   // A remembered limit (layer-limits.v1.json) is said first, alone or before what happened under it.
   assert.match(placementLogLine({ ...base, gpuLayers: 19, totalLayers: 66, outcome: { kind: 'direct', limit: 19 } }), /couches 19\/66 sur la carte · limite mémorisée : 19 couches · mmap/);
   assert.equal(outcomeNote({ kind: 'step-down', refused: [19], limit: 19 }), 'limite mémorisée : 19 couches · moins de couches : le contexte ne tenait pas sur la carte avec 19 couches');
+});
+
+test('vramDeltaLogLine: the card before and after a load, growth signed, unreadable said so, never a throw', () => {
+  const MIB = 1024 ** 2;
+  const state = (used: number) => ({ total: 8192 * MIB, used: used * MIB, free: (8192 - used) * MIB });
+  const grown = vramDeltaLogLine({ before: state(1000), after: state(5200), gpuLayers: 30 });
+  assert.match(grown, /^\[placement\] VRAM après chargement : libre 2992 Mio \/ total 8192 Mio \(utilisée 5200 Mio\)/);
+  assert.match(grown, /variation de la carte entière \+4200 Mio pour 30 couches/);
+  assert.match(grown, /autres programmes compris/);
+  assert.match(vramDeltaLogLine({ before: state(5000), after: state(4000), gpuLayers: 0 }), /variation de la carte entière -1000 Mio pour 0 couches/);
+  assert.match(vramDeltaLogLine({ before: state(5000), after: state(5000), gpuLayers: 1 }), /\+0 Mio/);
+  assert.equal(vramDeltaLogLine({ before: null, after: state(1), gpuLayers: 1 }), '[placement] VRAM après chargement : illisible');
+  assert.equal(vramDeltaLogLine({ before: state(1), after: null, gpuLayers: 1 }), '[placement] VRAM après chargement : illisible');
 });
 
 test('limitStillHolds: a remembered limit applies unless the free VRAM grew by max(REPLACE_MIN_LAYERS layers, 512 MiB) since it was noted', () => {

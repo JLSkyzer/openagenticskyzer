@@ -582,8 +582,12 @@ async function disposeLocked(): Promise<void> {
   if (!loaded) return;
   const { context, model } = loaded;
   loaded = null;
-  await context.dispose();
-  await disposeModel(model);
+  // The model is freed even when the context's dispose throws: it can hold several gigabytes.
+  try {
+    await context.dispose();
+  } finally {
+    await disposeModel(model);
+  }
 }
 
 /**

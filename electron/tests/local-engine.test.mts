@@ -55,6 +55,23 @@ test('the model stays warm across two calls on the same path, and disposeEngine 
   assert.equal(warmModelPath(), null, 'really unloaded');
 });
 
+test('disposeEngine frees the model even when the context\'s dispose throws (P-002 idea 2)', { timeout: 60000 }, async t => {
+  t.after(() => disposeEngine());
+  await disposeEngine();
+  await completeLocal({ modelPath, messages: [{ role: 'user', content: 'Hi' }], maxTokens: 4 });
+  const context = warmContext();
+  assert.ok(context, 'a real context is loaded');
+  assert.equal(liveModelCount(), 1);
+  const realDispose = context.dispose.bind(context);
+  context.dispose = async () => {
+    await realDispose();
+    throw new Error('dispose failed');
+  };
+  await assert.rejects(() => disposeEngine(), /dispose failed/, 'the failure is still reported');
+  assert.equal(warmModelPath(), null, 'nothing is left marked as loaded');
+  assert.equal(liveModelCount(), 0, 'the model itself was freed, not kept in memory');
+});
+
 test('a real AbortSignal really stops generation and rejects — the exact contract agent.mts\'s Stop button relies on', { timeout: 60000 }, async t => {
   t.after(() => disposeEngine());
   const controller = new AbortController();

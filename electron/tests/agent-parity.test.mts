@@ -251,3 +251,15 @@ test('an empty reply after a tool is asked again with a reminder that is never s
   assert.doesNotMatch(JSON.stringify(result), /Rappel automatique/, 'the reminder is not saved');
   assert.ok(!result.some(message => message.role === 'assistant' && !message.content && !message.tool_calls), 'the empty reply is not kept');
 });
+
+test('empty replies scattered along a long task are each asked again: only EMPTY_NUDGES in a row end the turn', async () => {
+  const sent: any[] = [];
+  const call = (n: number) => ({ role: 'assistant', content: '', tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'step', arguments: JSON.stringify({ n }) } }] });
+  const empty = { role: 'assistant', content: '' };
+  // Three empty replies in one run, as the 4B local model did (2026-12-07), then three in a row at the end.
+  const answers = [call(0), empty, call(1), empty, call(2), empty, call(3), empty, empty, empty, { role: 'assistant', content: 'jamais lu' }];
+  const provider = { name: 'scripted', outputCap: () => undefined, complete: async (options: any) => { sent.push(options.messages); return answers[sent.length - 1]; } } as any;
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'travaille' }], instructions: '', tools: [step({ runs: 0 })], settings: auto, confirm: async () => true });
+  assert.equal(result.filter(message => message.role === 'tool').length, 4, 'the task went on after each lone empty reply');
+  assert.equal(sent.length, 10, 'the third empty reply in a row ends the turn');
+});

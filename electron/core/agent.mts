@@ -152,11 +152,15 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
     });
     signal.throwIfAborted();
     nudge = null;
-    if (!answer.content?.trim() && !answer.tool_calls?.length && !answer.truncated && step > 0 && nudges < EMPTY_NUDGES) {
+    const empty = !answer.content?.trim() && !answer.tool_calls?.length && !answer.truncated;
+    if (empty && step > 0 && nudges < EMPTY_NUDGES) {
       nudges++;
       nudge = { role: 'user', content: EMPTY_REPLY_NUDGE };
       continue;
     }
+    // Counted in a row, not over the run: a small local model answers nothing now and then all along a long task
+    // (three times in one run, 2026-12-07); only EMPTY_NUDGES empty replies in a row end the turn.
+    if (!empty) nudges = 0;
     // The cut is the provider's report: the conversation keeps a visible notice, never the flag itself.
     const { truncated, ...reply } = answer;
     if (truncated) reply.content = reply.content ? `${reply.content}\n\n${TRUNCATED_NOTICE}` : TRUNCATED_NOTICE;

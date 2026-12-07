@@ -11,7 +11,7 @@ import { readGgufFileInfo, GgufInsights, LlamaChat, JinjaTemplateChatWrapper, Qw
 import type { GgufFunctions, GgufHistoryItem } from '../core/local-provider.mts';
 import { commonPrefixLength, type PromptCheckpointFigures } from '../core/reuse.mts';
 import { SHIPPED_LEVERS } from '../core/perf-levers.mts';
-import { GenerationMeter, generationLimits, completeLocal, disposeEngine, warmModelPath, LOCAL_OUTPUT_CAP, engineContextSize, loadedContextSize, localProvider, loadLocalModel, loadedPlacement, localModelTooBig, warmContext, nativeLoadCount, liveModelCount, loadedChatWrapper, chatWrapperLogLine, sequenceOptions, stablePromptLength, checkpointPromptEnd, chatHistoryOf, TurnLock, thoughtBudget } from '../core/local-engine.mts';
+import { GenerationMeter, generationLimits, completeLocal, disposeEngine, warmModelPath, LOCAL_OUTPUT_CAP, engineContextSize, loadedContextSize, localProvider, loadLocalModel, loadedPlacement, localModelTooBig, warmContext, nativeLoadCount, liveModelCount, loadedChatWrapper, chatWrapperLogLine, sequenceOptions, stablePromptLength, checkpointPromptEnd, chatHistoryOf, TurnLock, thoughtBudget, evaluateInSlices } from '../core/local-engine.mts';
 import type { GenerationStats, LoadEvent } from '../core/model-types.mts';
 import { runtimeLlama, backendOf } from '../core/llama-runtime.mts';
 import { removeAtEnd } from './teardown.mts';
@@ -589,4 +589,21 @@ test('TurnLock: one task at a time in call order; a stopped waiter is released a
   release();
   await Promise.all([first, third]);
   assert.deepEqual(order, ['first start', 'first end', 'third']);
+});
+
+test('a Stop during the reading of a long prompt stops after the slice in progress, not at the end of the prompt', { timeout: 60000 }, async t => {
+  const model = await (await runtimeLlama()).loadModel({ modelPath });
+  const context = await model.createContext({ contextSize: 2048 });
+  t.after(async () => { await context.dispose(); await model.dispose(); });
+  const sequence = context.getSequence();
+  const tokens = model.tokenize('Once upon a time there was a little cat. '.repeat(60));
+  assert.ok(tokens.length > 200);
+  let checks = 0;
+  // Aborted once two slices are read (the check before the third slice throws).
+  const signal = { throwIfAborted() { if (++checks > 2) throw new DOMException('stop', 'AbortError'); } } as unknown as AbortSignal;
+  await assert.rejects(evaluateInSlices(sequence, tokens, signal, 32), { name: 'AbortError' });
+  assert.equal(sequence.nextTokenIndex, 64, 'two slices read, the rest of the prompt left');
+  await sequence.clearHistory();
+  await evaluateInSlices(sequence, tokens, undefined, 32);
+  assert.deepEqual(sequence.contextTokens, tokens, 'without a Stop the whole prompt is read, in order');
 });

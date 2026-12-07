@@ -169,3 +169,4 @@
 
  
 [2026-12-07] | Un remplacement global de 'transcribe-mic' par script a aussi touché la ligne `if (op === 'transcribe-mic')` du worker et l'a cassée en `if (op === 'transcribe-mic', 'x')` (virgule : toujours vrai, l'op s'exécutait pour tout) | le texte cherché apparaissait à deux endroits et j'ai remplacé toutes les occurrences | pour ajouter un nom à une liste d'ops, éditer avec edit_file sur la ligne exacte, puis grep le nom pour compter les occurrences attendues. 
+- 2026-12-07 | Stop pendant la lecture d'un long prompt en local restait « Arrêt en cours » des minutes | node-llama-cpp 3.21.1 lit tout le prompt (evaluateWithoutGeneratingNewTokens) sans regarder le signal | lire le prompt nous-mêmes par tranches (evaluateInSlices) avec le signal vérifié entre chaque ; ne jamais supposer qu'un signal passé à la bibliothèque coupe aussi la lecture du prompt

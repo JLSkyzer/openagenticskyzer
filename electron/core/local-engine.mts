@@ -525,10 +525,36 @@ export async function checkpointPromptEnd(sequence: LlamaContextSequence, wrappe
   // The state already holds past the stable end (the same prompt sent again): nothing to evaluate, and a checkpoint
   // there would need the held tokens erased.
   if (from >= stable) return { prompt: tokens.length, stable, from, index: null };
-  await sequence.evaluateWithoutGeneratingNewTokens(tokens.slice(from, stable));
+  await evaluateInSlices(sequence, tokens.slice(from, stable), signal);
   const index = sequence.nextTokenIndex - 1;
   await sequence.takeCheckpoint();
   return { prompt: tokens.length, stable, from, index };
+}
+
+/** Tokens read per decode before a Stop is looked at again. node-llama-cpp 3.21.1 reads a whole prompt in one
+ * evaluateWithoutGeneratingNewTokens and never checks the signal: a long history on the processor kept « Arrêt en
+ * cours » for minutes (2026-12-07). Read here in slices, a Stop waits for one slice at most. */
+export const PREFILL_SLICE = 256;
+export async function evaluateInSlices(sequence: LlamaContextSequence, tokens: readonly Token[], signal?: AbortSignal, slice = PREFILL_SLICE): Promise<void> {
+  for (let start = 0; start < tokens.length; start += slice) {
+    signal?.throwIfAborted();
+    await sequence.evaluateWithoutGeneratingNewTokens(tokens.slice(start, start + slice));
+  }
+  signal?.throwIfAborted();
+}
+
+/** Before generateResponse on any model: aligns the sequence with the prompt as LlamaChat would (every token but the
+ * last) and reads what it does not hold yet in slices, so that a Stop stops the reading. LlamaChat then finds the
+ * prompt as its prefix and reads only its last token. Nothing when the prompt does not fit the window (LlamaChat
+ * would compress the history: other tokens). */
+export async function prefillPrompt(sequence: LlamaContextSequence, wrapper: ChatWrapper, history: readonly GgufHistoryItem[], functions: GgufFunctions | undefined, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  const { tokens } = stablePromptLength(wrapper, sequence.model.tokenizer, history, functions);
+  if (tokens.length + 1 >= sequence.contextSize) return;
+  await sequence.adaptStateToTokens(tokens.slice(0, -1), false);
+  signal?.throwIfAborted();
+  const from = sequence.nextTokenIndex;
+  if (from < tokens.length - 1) await evaluateInSlices(sequence, tokens.slice(from, tokens.length - 1), signal);
 }
 
 function keep(p: { modelPath: string; contextSize: number; generation: number; llama: Llama; model: LlamaModel; context: LlamaContext; vramBefore: VramState | null; outcome: LoadOutcome; startedAt: number; onLoad?: EngineOptions['onLoad']; stages: readonly LoadStage[]; architecture: ModelArchitecture }): Loaded {
@@ -882,7 +908,13 @@ async function completeHeld(options: LocalCompletionOptions): Promise<ChatMessag
       signal: options.signal,
       ...generationLimits(levers, options.maxTokens, options.generation?.thoughtTokens ?? null),
     }));
-    response = !checkpointing ? await generate() : await promptTurns.run(async () => {
+    response = !checkpointing ? await promptTurns.run(async () => {
+      // The prompt read in slices first (prefillPrompt), under the same turn lock as the checkpoint path below.
+      options.signal?.throwIfAborted();
+      await untilAborted(generationsIdle(), options.signal);
+      await tracked(prefillPrompt(sequence, chat.chatWrapper, history, functions, options.signal));
+      return generate();
+    }, options.signal) : await promptTurns.run(async () => {
       // Outside LlamaChat's lock, hence the turn lock: a stopped generation still unwinding must be done before the
       // sequence is touched, and this evaluation is tracked like one (nothing between turns may touch the engine
       // before it ends). A stop cuts the wait short and skips the decode (review I1).

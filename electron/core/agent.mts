@@ -40,6 +40,8 @@ export const TOOL_NAME_PATTERN = /^[\w.-]{1,128}$/;
  * hours), so the default is 400 and the user sets it in Réglages › Contexte, up to MAX_STEPS_LIMIT. */
 export const DEFAULT_MAX_STEPS = 400;
 export const MAX_STEPS_LIMIT = 2000;
+export const EMPTY_NUDGES = 2;
+export const EMPTY_REPLY_NUDGE = '[Rappel automatique de l’app] Ta réponse était vide. Continue la tâche : appelle un outil, ou réponds à l’utilisateur si elle est terminée.';
 export const TRUNCATED_NOTICE = '[Réponse tronquée : limite de sortie atteinte]';
 export const TRUNCATED_ARGUMENTS = 'arguments tronqués par la limite de sortie — découpe le travail en appels plus petits';
 /** Cut calls in a row after which the turn ends (audit A2): a model that keeps writing too long a call cannot loop. */
@@ -121,6 +123,10 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
   const loops = createLoopWatch();
   let cutsInARow = 0;
   let cutsInTurn = 0;
+  // An empty reply (no text, no call) after tools ended the turn as « done » in the middle of a task (a small local
+  // model, 2026-12-07): it is asked again, with a reminder that is sent but never saved, at most EMPTY_NUDGES times.
+  let nudges = 0;
+  let nudge: ChatMessage | null = null;
   for (let step = 0; step < maxSteps; step++) {
     signal.throwIfAborted();
     emit?.({ type: 'turn', step });
@@ -135,7 +141,7 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
     const cap = options.contextWindow === undefined ? undefined : provider.outputCap();
     const maxTokens = cap === undefined ? undefined
       : Math.max(1, Math.min(cap, options.contextWindow! - estimateRequestTokens(instructions, schemas, fitted)));
-    const answer = await provider.complete({ messages: [messages[0], ...fitted], tools: schemas, signal,
+    const answer = await provider.complete({ messages: [messages[0], ...fitted, ...(nudge ? [nudge] : [])], tools: schemas, signal,
       ...(maxTokens === undefined ? {} : { maxTokens }),
       onDelta: text => emit?.({ type: 'delta', text }),
       // The reasoning apart from the answer (`moved`: what was streamed as the answer was reasoning; `movedBack`:
@@ -145,6 +151,12 @@ export async function runAgent(options: AgentOptions): Promise<ChatMessage[]> {
       onStats: stats => emit?.({ type: 'stats', ...stats }),
     });
     signal.throwIfAborted();
+    nudge = null;
+    if (!answer.content?.trim() && !answer.tool_calls?.length && !answer.truncated && step > 0 && nudges < EMPTY_NUDGES) {
+      nudges++;
+      nudge = { role: 'user', content: EMPTY_REPLY_NUDGE };
+      continue;
+    }
     // The cut is the provider's report: the conversation keeps a visible notice, never the flag itself.
     const { truncated, ...reply } = answer;
     if (truncated) reply.content = reply.content ? `${reply.content}\n\n${TRUNCATED_NOTICE}` : TRUNCATED_NOTICE;

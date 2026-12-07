@@ -16,7 +16,7 @@ const WINDOW_CAP = 128_000;
 /** The free quota is spent (HTTP 429, or a quota message): the next provider of the order may take over. */
 export class QuotaExhaustedError extends Error {
   readonly quota = true;
-  constructor(provider: string) { super(`${provider} : quota gratuit épuisé pour le moment.`); this.name = 'QuotaExhaustedError'; }
+  constructor(provider: string, message?: string) { super(message ?? `${provider} : quota gratuit épuisé pour le moment.`); this.name = 'QuotaExhaustedError'; }
 }
 
 export interface CloudOptions { provider: CloudProviderId; apiKey: string; model: string; baseURL?: string }

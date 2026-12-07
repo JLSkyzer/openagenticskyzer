@@ -234,3 +234,20 @@ test('cut calls alternating with good ones still end the turn: 6 cuts in a turn 
   assert.equal(count.runs, 5);
   assert.deepEqual(result.at(-1), { role: 'assistant', content: `Je crée le fichier.\n\n${TRUNCATED_NOTICE}` });
 });
+
+test('an empty reply after a tool is asked again with a reminder that is never saved; the task goes on', async () => {
+  const sent: any[] = [];
+  const answers = [
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c0', type: 'function', function: { name: 'step', arguments: JSON.stringify({ n: 1 }) } }] },
+    { role: 'assistant', content: '' },
+    { role: 'assistant', content: 'Fini.' },
+  ];
+  const provider = { name: 'scripted', outputCap: () => undefined, complete: async (options: any) => { sent.push(options.messages); return answers[sent.length - 1]; } } as any;
+  const count = { runs: 0 };
+  const result = await runAgent({ provider, messages: [{ role: 'user', content: 'travaille' }], instructions: '', tools: [step(count)], settings: auto, confirm: async () => true });
+  assert.equal(result.at(-1)?.content, 'Fini.');
+  assert.equal(sent.length, 3);
+  assert.match(JSON.stringify(sent[2]), /Rappel automatique/);
+  assert.doesNotMatch(JSON.stringify(result), /Rappel automatique/, 'the reminder is not saved');
+  assert.ok(!result.some(message => message.role === 'assistant' && !message.content && !message.tool_calls), 'the empty reply is not kept');
+});

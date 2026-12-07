@@ -4,6 +4,7 @@
 // replayed block would not survive, and adaptive thinking does not require them.
 import Anthropic from '@anthropic-ai/sdk';
 import type { ChatMessage, CompletionOptions, ModelProvider, ToolCall, ToolSchema } from './model-types.mts';
+import { QuotaExhaustedError } from './openai-compatible-provider.mts';
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 export const ANTHROPIC_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -84,7 +85,10 @@ export function anthropicError(error: unknown): Error {
   if (error instanceof Anthropic.AuthenticationError) return new Error('Clé API Claude refusée : vérifie-la dans Réglages › Claude.');
   if (error instanceof Anthropic.PermissionDeniedError) return new Error(`Accès refusé par l’API Claude : ${error.message}`);
   if (error instanceof Anthropic.NotFoundError) return new Error('Modèle Claude introuvable pour ta clé : choisis-en un autre dans Réglages › Claude.');
-  if (error instanceof Anthropic.RateLimitError) return new Error('Limite de requêtes de l’API Claude atteinte : réessaie dans un moment.');
+  // A spent quota (429, or the 400 « You have reached your specified API usage limits » / « credit balance is too low »)
+  // is a QuotaExhaustedError: the fallback order (provider-chain.mts) goes on to the next provider instead of stopping.
+  if (error instanceof Anthropic.RateLimitError) return new QuotaExhaustedError('Claude', 'Limite de requêtes de l’API Claude atteinte : passage au modèle suivant de l’ordre de repli.');
+  if (error instanceof Anthropic.APIError && /usage limits|credit balance|billing|quota/i.test(error.message)) return new QuotaExhaustedError('Claude', `Quota de l’API Claude épuisé : ${error.message}`);
   if (error instanceof Anthropic.APIConnectionError) return new Error('API Claude injoignable : vérifie ta connexion à internet.');
   if (error instanceof Anthropic.APIError) return new Error(`L’API Claude a refusé la requête (${error.status ?? '?'}) : ${error.message}`);
   return error instanceof Error ? error : new Error(String(error));

@@ -13,6 +13,7 @@ import { editCancelledBy } from '../state/editing';
 import { sendBlock } from '../state/send-gate';
 import { pluginCommandExpand, pluginCommandsList, type Attachment, type PluginCommandView } from '../ipc/bridge';
 import { matchedCommand, slashSuggestions } from '../state/slash-commands';
+import { useT } from '../i18n/useT';
 
 // Uncontrolled textarea (ref, not useState) — matches input_bar.py's intent (plain text
 // box, no per-keystroke React state) and avoids re-rendering the whole bar on every key.
@@ -30,6 +31,7 @@ export function InputBar() {
   const holdQueue = useRef(false);
   const [queueTick, setQueueTick] = useState(0);
   const { notify } = useToast();
+  const t = useT();
 
   // P-014 idea 62: slash commands of the plugins the user enabled. Empty (the usual case) leaves the box as it was.
   const [slashCommands, setSlashCommands] = useState<PluginCommandView[]>([]);
@@ -114,9 +116,9 @@ export function InputBar() {
           : await processUpload(file.name, new Uint8Array(await file.arrayBuffer()));
         if (attachment) {
           setAttachments(current => [...current, attachment]);
-          notify(`📎 ${file.name} ajouté`, 'positive');
+          notify(t('input.added', { name: file.name }), 'positive');
         } else {
-          notify(`Format non supporté : ${file.name}`, 'warning');
+          notify(t('input.unsupported', { name: file.name }), 'warning');
         }
       } catch (error) {
         notify(`Erreur upload : ${error instanceof Error ? error.message : String(error)}`, 'negative');
@@ -292,8 +294,8 @@ export function InputBar() {
         <button
           id="oa-prompt-btn"
           type="button"
-          title="Bibliothèque de prompts"
-          aria-label="Bibliothèque de prompts"
+          title={t('input.prompts')}
+          aria-label={t('input.prompts')}
           onClick={() => setPickerOpen(true)}
           className="flex h-10 w-8 shrink-0 items-center justify-center rounded-lg text-sm text-purple-400 hover:text-purple-300"
           style={{ background: '#111827', border: '1px solid #1f2937' }}
@@ -332,7 +334,7 @@ export function InputBar() {
           id="oa-send-btn"
           onClick={() => { if (state.agentRunning) { holdQueue.current = true; stopRun(); } else void handleSend(); }}
           disabled={state.stopping || (!state.agentRunning && readingFiles > 0)}
-          {...(state.stopping ? { title: 'Arrêt en cours…', 'aria-label': 'Arrêt en cours…' } : {})}
+          {...(state.stopping ? { title: t('input.stopping'), 'aria-label': t('input.stopping') } : {})}
           {...(!state.agentRunning && readingFiles > 0 ? { title: 'Lecture des fichiers joints en cours…', 'aria-label': 'Lecture des fichiers joints en cours…' } : {})}
           className="oa-send-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white"
           style={{ background: state.agentRunning ? '#b91c1c' : '#9333ea', border: 'none', cursor: state.stopping ? 'wait' : 'pointer', opacity: state.stopping ? 0.6 : 1 }}
@@ -350,7 +352,7 @@ export function InputBar() {
               <span className="min-w-0 flex-1 truncate text-gray-500">{command.description}</span>
             </button>
           ))}
-          <span className="px-3 py-1 text-[10px] text-gray-600">Tab : compléter · Échap : fermer</span>
+          <span className="px-3 py-1 text-[10px] text-gray-600">{t('input.slashHelp')}</span>
         </div>
       )}
       {queue.length > 0 && (
@@ -379,7 +381,7 @@ export function InputBar() {
       )}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px]" style={{ color: 'var(--text-muted, #6b7280)' }}>
-          Entrée → envoyer · Shift+Entrée → nouvelle ligne · Ctrl+K → commandes
+          {t('input.help')}
         </span>
         <ChatChoiceBar activeFolder={activeFolder} />
       </div>

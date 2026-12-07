@@ -31,4 +31,10 @@ export const fr: Record<string, string> = {
   'sidebar.emptyPath': 'chemin vide',
   'sidebar.openFirst': "Ouvre un dossier d'abord.",
   'sidebar.initFailed': "Impossible d'initialiser le projet.",
+  'input.added': '📎 {name} ajouté',
+  'input.unsupported': 'Format non supporté : {name}',
+  'input.prompts': 'Bibliothèque de prompts',
+  'input.stopping': 'Arrêt en cours…',
+  'input.slashHelp': 'Tab : compléter · Échap : fermer',
+  'input.help': 'Entrée → envoyer · Shift+Entrée → nouvelle ligne · Ctrl+K → commandes',
 };

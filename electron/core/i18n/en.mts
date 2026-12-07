@@ -29,4 +29,10 @@ export const en: Record<string, string> = {
   'sidebar.emptyPath': 'empty path',
   'sidebar.openFirst': 'Open a folder first.',
   'sidebar.initFailed': 'Unable to initialize the project.',
+  'input.added': '📎 {name} added',
+  'input.unsupported': 'Unsupported format: {name}',
+  'input.prompts': 'Prompt library',
+  'input.stopping': 'Stopping…',
+  'input.slashHelp': 'Tab: complete · Esc: close',
+  'input.help': 'Enter → send · Shift+Enter → new line · Ctrl+K → commands',
 };

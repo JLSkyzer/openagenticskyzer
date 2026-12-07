@@ -2,17 +2,13 @@
 // model is good and bad at, what it takes, whether it runs here. Every size and memory figure is an estimate and says
 // so. Pure: tested from electron/tests (perception-view.test.mts).
 import { formatBytes } from '../../../../core/units.mts';
+import { t } from '../../../../core/i18n/index.mts';
 import type {
   DownloadJob, ModelFit, PerceptionLevel, PerceptionModelView, PerceptionRuntimeView, PerceptionStatusView, ProjectPerceptionMode,
 } from '../../ipc/types';
 
 /** core/perception-catalogue.mts::LEVEL_LABELS (a core module is not bundled into the page; the test pins the texts). */
-export const LEVEL_LABELS: Record<PerceptionLevel, string> = {
-  light: 'Léger',
-  medium: 'Moyen',
-  strong: 'Fort',
-  'very-strong': 'Très fort',
-};
+export const levelLabel = (level: PerceptionLevel): string => t(`pc.level.${level}`);
 
 export const LLAMA_CPP_URL = 'https://github.com/ggml-org/llama.cpp';
 
@@ -22,30 +18,25 @@ const percentOf = (received: number, total: number) => (total > 0 ? Math.min(100
 
 export type RuntimeAction = 'install' | 'cancel' | 'update' | 'remove';
 
-export const RUNTIME_ACTION_LABELS: Record<RuntimeAction, string> = {
-  install: 'Installer',
-  cancel: 'Annuler',
-  update: 'Mettre à jour',
-  remove: 'Supprimer',
-};
+export const runtimeActionLabel = (action: RuntimeAction): string => t(`pc.act.${action}`);
 
 /** Said beside « Supprimer »: the removal also deletes a download of the program left unfinished. */
-export const RUNTIME_REMOVE_NOTE = '« Supprimer » retire le programme, et aussi un téléchargement du programme resté inachevé.';
+export const runtimeRemoveNote = (): string => t('pc.removeNote');
 
 /** The program's state in one line, and the buttons it offers. `view.install`: the install running, with its progress. */
 export function runtimeLine(view: PerceptionRuntimeView): { text: string; actions: RuntimeAction[] } {
-  const size = `environ ${formatBytes(view.downloadBytes)} à télécharger`;
+  const size = t('pc.rt.size', { size: formatBytes(view.downloadBytes) });
   if (view.install !== null) {
-    return { text: `Téléchargement et installation… ${percentOf(view.install.receivedBytes, view.install.totalBytes)} %`, actions: ['cancel'] };
+    return { text: t('pc.rt.installing', { percent: percentOf(view.install.receivedBytes, view.install.totalBytes) }), actions: ['cancel'] };
   }
   if (view.state === 'outdated') {
     return {
-      text: `La version ${view.installedBuild ?? '?'} est installée : à mettre à jour vers ${view.expectedBuild} (${size}).`,
+      text: t('pc.rt.outdated', { installed: view.installedBuild ?? '?', expected: view.expectedBuild, size }),
       actions: ['update', 'remove'],
     };
   }
-  if (view.state === 'installed') return { text: `Installé (version ${view.installedBuild ?? view.expectedBuild}).`, actions: ['remove'] };
-  return { text: `Non installé : ${size}, depuis GitHub.`, actions: ['install'] };
+  if (view.state === 'installed') return { text: t('pc.rt.installed', { version: view.installedBuild ?? view.expectedBuild }), actions: ['remove'] };
+  return { text: t('pc.rt.absent', { size }), actions: ['install'] };
 }
 
 /** The followed install's progress applied to the program's view (an event is newer than the last status). */
@@ -58,24 +49,12 @@ export function withInstallProgress(view: PerceptionRuntimeView, install: { inst
 
 export type ModelAction = 'download' | 'cancel' | 'use' | 'remove';
 
-export const MODEL_ACTION_LABELS: Record<ModelAction, string> = {
-  download: 'Télécharger',
-  cancel: 'Annuler',
-  use: 'Utiliser',
-  remove: 'Supprimer',
-};
+export const modelActionText = (action: ModelAction): string => t(`pc.act.${action}`);
 
-export const RECOMMENDED_BADGE = 'Recommandé pour cette machine';
-export const USED_BADGE = 'Utilisé';
+export const recommendedBadge = (): string => t('pc.badge.recommended');
+export const usedBadge = (): string => t('pc.badge.used');
 
-const FIT_TEXT: Record<ModelFit, string> = {
-  full: 'Sur cette machine : tient en entier sur la carte graphique (estimation).',
-  partial: 'Sur cette machine : tient en partie sur la carte graphique, le reste en mémoire vive ; plus lent (estimation).',
-  slow: 'Sur cette machine : tient surtout en mémoire vive ; lent (estimation).',
-  none: 'Sur cette machine : trop gros, il ne tournera pas (estimation).',
-};
-const FIT_READING = 'Sur cette machine : lecture du matériel en cours…';
-const FIT_UNKNOWN = 'Sur cette machine : inconnu, le matériel n’a pas pu être lu.';
+const fitText = (fit: ModelFit): string => t(`pc.fit.${fit}`);
 
 /** How many times the tab reads the status again while the fits are unknown (null) before it stops and says so. */
 export const FIT_RETRIES = 12;
@@ -94,9 +73,7 @@ export function fitReading(status: PerceptionStatusView, p: { engineFailed: bool
 /** The page's line when the fit is unknown for good; null otherwise. */
 export function fitNotice(reading: FitReading, engineFailed: boolean): string | null {
   if (reading !== 'unknown') return null;
-  return engineFailed
-    ? 'Le moteur n’a pas démarré : l’adéquation des modèles à cette machine est inconnue.'
-    : 'Le matériel n’a pas pu être lu : l’adéquation des modèles à cette machine est inconnue.';
+  return engineFailed ? t('pc.fitNotice.engine') : t('pc.fitNotice.hardware');
 }
 
 const isActiveJob = (job: DownloadJob) => job.state === 'queued' || job.state === 'downloading' || job.state === 'verifying';
@@ -104,11 +81,13 @@ const isActiveJob = (job: DownloadJob) => job.state === 'queued' || job.state ==
 const isSuspendedJob = (job: DownloadJob) => isActiveJob(job) && job.error !== null;
 
 function downloadLine(job: DownloadJob): string | null {
-  if (isSuspendedJob(job)) return `Téléchargement en pause : ${job.error}`;
-  if (job.state === 'queued') return 'Téléchargement en attente : un autre téléchargement passe avant.';
-  if (job.state === 'verifying') return 'Vérification des fichiers téléchargés…';
-  if (job.state === 'downloading') return `Téléchargement… ${percentOf(job.receivedBytes, job.totalBytes)} % (${formatBytes(job.receivedBytes)} sur ${formatBytes(job.totalBytes)})`;
-  if (job.state === 'error') return `Le téléchargement a échoué : ${job.error ?? 'raison inconnue'}`;
+  if (isSuspendedJob(job)) return t('pc.dl.paused', { error: job.error ?? '' });
+  if (job.state === 'queued') return t('pc.dl.queued');
+  if (job.state === 'verifying') return t('pc.dl.verifying');
+  if (job.state === 'downloading') {
+    return t('pc.dl.progress', { percent: percentOf(job.receivedBytes, job.totalBytes), received: formatBytes(job.receivedBytes), total: formatBytes(job.totalBytes) });
+  }
+  if (job.state === 'error') return t('pc.dl.failed', { error: job.error ?? t('pc.dl.unknownReason') });
   return null;
 }
 
@@ -122,21 +101,21 @@ export function modelCard(model: PerceptionModelView, chosen: string, recommende
   title: string; badges: string[]; lines: string[]; actions: ModelAction[];
 } {
   const used = model.installed && model.id === chosen;
-  const badges = [LEVEL_LABELS[model.level] ?? model.level];
-  if (model.id === recommended) badges.push(RECOMMENDED_BADGE);
-  badges.push(model.tried ? 'essayé' : 'non essayé');
-  if (used) badges.push(USED_BADGE);
+  const badges = [levelLabel(model.level) ?? model.level];
+  if (model.id === recommended) badges.push(recommendedBadge());
+  badges.push(model.tried ? t('pc.badge.tried') : t('pc.badge.untried'));
+  if (used) badges.push(usedBadge());
 
   const lines = [
-    `Taille à télécharger : environ ${formatBytes(model.memory.downloadBytes)}`,
-    `Mémoire carte estimée : environ ${formatBytes(model.memory.vramBytes)}`,
-    `Mémoire vive estimée : environ ${formatBytes(model.memory.ramBytes)}, plus la part du modèle qui ne tient pas sur la carte`,
-    model.fit !== null ? FIT_TEXT[model.fit] : reading === 'unknown' ? FIT_UNKNOWN : FIT_READING,
-    `Forces : ${model.strengths}`,
-    `Faiblesses : ${model.weaknesses}`,
-    `Licence : ${model.licence}`,
+    t('pc.card.size', { size: formatBytes(model.memory.downloadBytes) }),
+    t('pc.card.vram', { size: formatBytes(model.memory.vramBytes) }),
+    t('pc.card.ram', { size: formatBytes(model.memory.ramBytes) }),
+    model.fit !== null ? fitText(model.fit) : reading === 'unknown' ? t('pc.fit.unknown') : t('pc.fit.reading'),
+    t('pc.card.strengths', { text: model.strengths }),
+    t('pc.card.weaknesses', { text: model.weaknesses }),
+    t('pc.card.licence', { text: model.licence }),
   ];
-  if (!model.installed && model.id === chosen) lines.push('Choisi, mais pas téléchargé : télécharge-le pour que la perception fonctionne.');
+  if (!model.installed && model.id === chosen) lines.push(t('pc.card.chosenMissing'));
 
   const job = model.download;
   const progress = job ? downloadLine(job) : null;
@@ -151,7 +130,7 @@ export function modelCard(model: PerceptionModelView, chosen: string, recommende
 
 /** The label of a card's button: « Réessayer » for the download of a model whose last download failed. */
 export function modelActionLabel(model: PerceptionModelView, action: ModelAction): string {
-  return action === 'download' && model.download?.state === 'error' ? 'Réessayer' : MODEL_ACTION_LABELS[action];
+  return action === 'download' && model.download?.state === 'error' ? t('pc.act.retry') : modelActionText(action);
 }
 
 /** A finished, failed or cancelled download event: the installed list (or the job) changed, the status is read again. */
@@ -168,19 +147,19 @@ export function withJob(status: PerceptionStatusView, job: DownloadJob): Percept
 
 /** Whether perception would run for the folder the status was read for (or globally without a folder). */
 export function readinessLine(status: PerceptionStatusView): { ready: boolean; text: string } {
-  if (status.readiness.ready) return { ready: true, text: 'Perception prête : les images jointes à un message seront analysées avant la réponse.' };
-  return { ready: false, text: `Perception pas prête : ${status.readiness.text}.` };
+  if (status.readiness.ready) return { ready: true, text: t('pc.ready.yes') };
+  return { ready: false, text: t('pc.ready.no', { reason: status.readiness.text }) };
 }
 
-export const PROJECT_MODE_OPTIONS: ReadonlyArray<{ value: ProjectPerceptionMode; label: string }> = [
-  { value: 'inherit', label: 'Hériter' },
-  { value: 'on', label: 'Activée' },
-  { value: 'off', label: 'Désactivée' },
+export const projectModeOptions = (): ReadonlyArray<{ value: ProjectPerceptionMode; label: string }> => [
+  { value: 'inherit', label: t('pc.mode.inherit') },
+  { value: 'on', label: t('pc.mode.on') },
+  { value: 'off', label: t('pc.mode.off') },
 ];
 
 /** What « Hériter » means now, from the global switch. */
 export function inheritHint(enabled: boolean): string {
-  return `« Hériter » suit le réglage global : la perception est actuellement ${enabled ? 'activée' : 'désactivée'}.`;
+  return t('pc.inherit', { state: enabled ? t('pc.inherit.on') : t('pc.inherit.off') });
 }
 
 // ── Hearing (sound and video): FFmpeg and the model that listens ──────────────────────────────────────────────────
@@ -188,12 +167,12 @@ export function inheritHint(enabled: boolean): string {
 export const FFMPEG_URL = 'https://ffmpeg.org/';
 
 /** Said under the listening choice: a transcriber, not a hearing person. */
-export const LISTENING_HONESTY = 'Le modèle d’écoute est un transcripteur : il se trompe, surtout sur les noms propres et les mots rares. Relis ce qu’il écrit avant de t’y fier.';
+export const listeningHonesty = (): string => t('pc.honesty');
 
 /** Whether sound and video would be listened to for the folder the status was read for. */
 export function listeningLine(status: PerceptionStatusView): { ready: boolean; text: string } {
-  if (status.listening.ready) return { ready: true, text: 'Écoute prête : les sons et les vidéos joints à un message seront transcrits avant la réponse.' };
-  return { ready: false, text: `Écoute pas prête : ${status.listening.text}.` };
+  if (status.listening.ready) return { ready: true, text: t('pc.listen.yes') };
+  return { ready: false, text: t('pc.listen.no', { reason: status.listening.text }) };
 }
 
 /**
@@ -208,10 +187,10 @@ export function audioModelCards(status: PerceptionStatusView): Array<{
     return {
       id: model.id,
       name: model.name,
-      sizeLine: `Taille à télécharger : environ ${formatBytes(model.memory.downloadBytes)}${model.installed ? '' : ' — non téléchargé'}`,
+      sizeLine: `${t('pc.card.size', { size: formatBytes(model.memory.downloadBytes) })}${model.installed ? '' : t('pc.audio.notDownloaded')}`,
       installed: model.installed,
       chosen,
-      note: chosen && !model.installed ? 'Choisi, mais pas téléchargé : télécharge-le (carte ci-dessus) pour que l’écoute fonctionne.' : null,
+      note: chosen && !model.installed ? t('pc.audio.chosenMissing') : null,
       download: model.download,
     };
   });
@@ -220,12 +199,12 @@ export function audioModelCards(status: PerceptionStatusView): Array<{
 /** The project's listening-model choices: « Modèle global » first, then the downloaded models that can listen. */
 export function projectAudioModelOptions(status: PerceptionStatusView): Array<{ value: string; label: string }> {
   const global = status.models.find(model => model.id === status.globalAudioModel && model.audio);
-  const options = [{ value: '', label: global ? `Modèle global (${global.name})` : 'Modèle global' }];
+  const options = [{ value: '', label: global ? t('pc.opt.globalNamed', { name: global.name }) : t('pc.opt.global') }];
   const kept = status.project?.audioModelId ?? null;
   for (const model of status.models) {
     if (!model.audio) continue;
     if (model.installed) options.push({ value: model.id, label: model.name });
-    else if (model.id === kept) options.push({ value: model.id, label: `${model.name} (pas téléchargé)` });
+    else if (model.id === kept) options.push({ value: model.id, label: t('pc.opt.notDownloaded', { name: model.name }) });
   }
   return options;
 }
@@ -234,11 +213,11 @@ export function projectAudioModelOptions(status: PerceptionStatusView): Array<{ 
  * downloaded stays listed so the select shows what is stored. */
 export function projectModelOptions(status: PerceptionStatusView): Array<{ value: string; label: string }> {
   const global = status.models.find(model => model.id === status.globalModel);
-  const options = [{ value: '', label: global ? `Modèle global (${global.name})` : 'Modèle global' }];
+  const options = [{ value: '', label: global ? t('pc.opt.globalNamed', { name: global.name }) : t('pc.opt.global') }];
   const kept = status.project?.modelId ?? null;
   for (const model of status.models) {
     if (model.installed) options.push({ value: model.id, label: model.name });
-    else if (model.id === kept) options.push({ value: model.id, label: `${model.name} (pas téléchargé)` });
+    else if (model.id === kept) options.push({ value: model.id, label: t('pc.opt.notDownloaded', { name: model.name }) });
   }
   return options;
 }

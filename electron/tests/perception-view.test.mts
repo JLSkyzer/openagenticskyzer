@@ -3,10 +3,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  audioModelCards, FFMPEG_URL, listeningLine, LISTENING_HONESTY, projectAudioModelOptions,
-  FIT_RETRIES, fitNotice, fitReading, inheritHint, isJobEnd, LEVEL_LABELS, modelActionLabel, modelCard, projectModelOptions, readinessLine, RECOMMENDED_BADGE,
-  runtimeLine, USED_BADGE, withInstallProgress, withJob,
+  audioModelCards, FFMPEG_URL, listeningLine, listeningHonesty, projectAudioModelOptions,
+  FIT_RETRIES, fitNotice, fitReading, inheritHint, isJobEnd, levelLabel, modelActionLabel, modelCard, projectModelOptions, readinessLine, recommendedBadge,
+  runtimeLine, usedBadge, withInstallProgress, withJob,
 } from '../renderer-src/src/components/settings/perception-view.ts';
+import type { PerceptionLevel } from '../renderer-src/src/ipc/types.ts';
+
+const LEVEL_LABELS = Object.fromEntries((['light', 'medium', 'strong', 'very-strong'] as PerceptionLevel[]).map(level => [level, levelLabel(level)]));
+const RECOMMENDED_BADGE = recommendedBadge();
+const USED_BADGE = usedBadge();
+const LISTENING_HONESTY = listeningHonesty();
 import type { DownloadJob, PerceptionModelView, PerceptionRuntimeView, PerceptionStatusView } from '../renderer-src/src/ipc/types.ts';
 import { FFMPEG_RUNTIME, LEVEL_LABELS as CORE_LEVEL_LABELS, LLAMA_CPP_LICENSE, PERCEPTION_MODELS, PERCEPTION_RUNTIME, perceptionMemory } from '../core/perception-catalogue.mts';
 import { formatBytes } from '../core/units.mts';

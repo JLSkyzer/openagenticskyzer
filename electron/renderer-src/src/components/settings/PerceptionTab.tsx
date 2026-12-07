@@ -19,10 +19,11 @@ import {
   type ProjectPerceptionMode,
 } from '../../ipc/bridge';
 import { cleanIpcError } from '../../ipc/errors';
+import { useT } from '../../i18n/useT';
 import {
-  audioModelCards, FFMPEG_URL, listeningLine, LISTENING_HONESTY, projectAudioModelOptions,
-  fitNotice, fitReading, inheritHint, isJobEnd, LEVEL_LABELS, LLAMA_CPP_URL, modelActionLabel, modelCard, projectModelOptions, PROJECT_MODE_OPTIONS,
-  readinessLine, RECOMMENDED_BADGE, RUNTIME_ACTION_LABELS, RUNTIME_REMOVE_NOTE, runtimeLine, USED_BADGE, withInstallProgress, withJob,
+  audioModelCards, FFMPEG_URL, listeningLine, listeningHonesty, projectAudioModelOptions,
+  fitNotice, fitReading, inheritHint, isJobEnd, levelLabel, LLAMA_CPP_URL, modelActionLabel, modelCard, projectModelOptions, projectModeOptions,
+  readinessLine, recommendedBadge, runtimeActionLabel, runtimeRemoveNote, runtimeLine, usedBadge, withInstallProgress, withJob,
   type FitReading, type ModelAction, type RuntimeAction,
 } from './perception-view';
 import { Group, Row, Section } from './parts';
@@ -42,6 +43,7 @@ const isHttps = (url: string) => url.startsWith('https://');
 // once, like the theme), the five model cards (download, use, remove) and, with a folder open, that project's choice.
 // Nothing downloads unless the user clicks. Every text from a repository or the worker is rendered as text.
 export function PerceptionTab({ activeFolder }: { activeFolder: string | null }) {
+  const t = useT();
   const [status, setStatus] = useState<PerceptionStatusView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -320,10 +322,10 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
   if (status === null) {
     return (
       <div data-testid="oa-perception" className="flex flex-col gap-3">
-        <Section title="Perception" badge="GLOBAL" />
+        <Section title={t('pc.tab.title')} badge="GLOBAL" />
         {error
           ? <span data-testid="oa-perception-error" className="text-xs text-red-400">{error}</span>
-          : <span className="text-xs text-gray-600">Lecture de l’état de la perception…</span>}
+          : <span className="text-xs text-gray-600">{t('pc.tab.reading')}</span>}
       </div>
     );
   }
@@ -340,17 +342,12 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
   return (
     <div data-testid="oa-perception" className="flex flex-col gap-5">
       <div>
-        <Section title="Perception" badge="GLOBAL" />
-        <p className="mb-2 max-w-3xl text-xs text-gray-400">
-          La perception permet à l’app de regarder les images que tu joins à un message : un modèle local décrit chaque
-          image, puis le modèle de discussion répond avec cette description. Tout reste sur ta machine.
-          Pour commencer : installe le programme, télécharge un modèle (celui marqué « {RECOMMENDED_BADGE} » si tu
-          hésites), puis active la perception.
-        </p>
+        <Section title={t('pc.tab.title')} badge="GLOBAL" />
+        <p className="mb-2 max-w-3xl text-xs text-gray-400">{t('pc.tab.intro', { badge: recommendedBadge() })}</p>
         {error && <span data-testid="oa-perception-error" className="mb-2 block text-xs text-red-400">{error}</span>}
         <Group>
           <div data-testid="oa-perception-runtime" data-state={runtimeView.install ? 'installing' : runtimeView.state} className="flex flex-col gap-2 border-b border-gray-900 px-4 py-3">
-            <span className="text-xs font-semibold text-gray-300">Programme llama.cpp {status.runtime.expectedBuild}</span>
+            <span className="text-xs font-semibold text-gray-300">{t('pc.tab.program', { build: status.runtime.expectedBuild })}</span>
             <span data-testid="oa-perception-runtime-text" className={'text-xs ' + (runtimeView.state === 'outdated' ? 'text-yellow-600' : 'text-gray-400')}>
               {runtime.text}
             </span>
@@ -372,21 +369,21 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                   onClick={() => void runtimeActions[action]()}
                   className={action === 'install' || action === 'update' ? primaryClass : buttonClass}
                 >
-                  {RUNTIME_ACTION_LABELS[action]}
+                  {runtimeActionLabel(action)}
                 </button>
               ))}
             </div>
-            {runtime.actions.includes('remove') && <span className="text-xs text-gray-600">{RUNTIME_REMOVE_NOTE}</span>}
+            {runtime.actions.includes('remove') && <span className="text-xs text-gray-600">{runtimeRemoveNote()}</span>}
             {runtimeError && <span data-testid="oa-perception-runtime-error" className="text-xs text-red-400">{runtimeError}</span>}
             <details data-testid="oa-perception-licence" className="text-xs text-gray-500">
-              <summary className="cursor-pointer">Licence de llama.cpp (MIT)</summary>
+              <summary className="cursor-pointer">{t('pc.tab.licenceLlama')}</summary>
               <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded p-2 font-mono text-gray-400" style={{ background: '#0d0d0d' }}>
                 {status.runtime.licence}
               </pre>
               <a href={LLAMA_CPP_URL} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">{LLAMA_CPP_URL}</a>
             </details>
           </div>
-          <Row label="Perception activée" hint="Réglage global, enregistré immédiatement. Un projet peut le changer dans « Ce projet ».">
+          <Row label={t('pc.tab.enabled')} hint={t('pc.tab.enabledHint')}>
             <input
               type="checkbox"
               data-testid="oa-perception-switch"
@@ -407,19 +404,15 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
       </div>
 
       <div>
-        <Section title="Modèles de perception" />
-        <p className="mb-2 max-w-3xl text-xs text-gray-400">
-          Du plus léger au plus fort. Les tailles et la mémoire sont des estimations, pas des mesures. Pendant l’analyse
-          d’une image, le modèle de perception peut prendre la place du modèle de discussion sur la carte graphique ;
-          celui-ci est rechargé ensuite. « Utiliser » le choisit pour tous les projets qui héritent du réglage global.
-        </p>
+        <Section title={t('pc.tab.modelsTitle')} />
+        <p className="mb-2 max-w-3xl text-xs text-gray-400">{t('pc.tab.modelsIntro')}</p>
         {fitNotice(fitState, engineFailed) !== null && (
           <span data-testid="oa-perception-fit-unknown" className="mb-2 block text-xs text-yellow-600">{fitNotice(fitState, engineFailed)}</span>
         )}
         <div className="flex flex-col gap-4">
           {levels.map(level => (
             <div key={level} data-testid="oa-perception-level" data-level={level}>
-              <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500">{LEVEL_LABELS[level] ?? level}</div>
+              <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500">{levelLabel(level) ?? level}</div>
               <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
                 {status.models.filter(model => model.level === level).map(model => (
                   <ModelCardView
@@ -440,14 +433,11 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
       </div>
 
       <div data-testid="oa-listening">
-        <Section title="Écoute (sons et vidéos)" badge="GLOBAL" />
-        <p className="mb-2 max-w-3xl text-xs text-gray-400">
-          L’écoute permet à l’app de transcrire un son ou la bande-son d’une vidéo que tu joins, et aussi ta voix avec le
-          bouton micro. Il faut FFmpeg (pour lire les fichiers) et un modèle d’écoute téléchargé. Tout reste sur ta machine.
-        </p>
+        <Section title={t('pc.tab.listenTitle')} badge="GLOBAL" />
+        <p className="mb-2 max-w-3xl text-xs text-gray-400">{t('pc.tab.listenIntro')}</p>
         <Group>
           <div data-testid="oa-media-runtime" data-state={mediaView.install ? 'installing' : mediaView.state} className="flex flex-col gap-2 border-b border-gray-900 px-4 py-3">
-            <span className="text-xs font-semibold text-gray-300">Programme FFmpeg {status.media.expectedBuild}</span>
+            <span className="text-xs font-semibold text-gray-300">{t('pc.tab.programFfmpeg', { build: status.media.expectedBuild })}</span>
             <span data-testid="oa-media-runtime-text" className="text-xs text-gray-400">{media.text}</span>
             {mediaProgress !== null && (
               <progress
@@ -467,13 +457,13 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                   onClick={() => void mediaActions[action]()}
                   className={action === 'install' || action === 'update' ? primaryClass : buttonClass}
                 >
-                  {RUNTIME_ACTION_LABELS[action]}
+                  {runtimeActionLabel(action)}
                 </button>
               ))}
             </div>
             {mediaError && <span data-testid="oa-media-runtime-error" className="text-xs text-red-400">{mediaError}</span>}
             <details data-testid="oa-media-licence" className="text-xs text-gray-500">
-              <summary className="cursor-pointer">Licence de FFmpeg (LGPL)</summary>
+              <summary className="cursor-pointer">{t('pc.tab.licenceFfmpeg')}</summary>
               <pre className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded p-2 font-mono text-gray-400" style={{ background: '#0d0d0d' }}>
                 {status.media.licence}
               </pre>
@@ -481,14 +471,14 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
             </details>
           </div>
           <div className="flex flex-col gap-2 px-4 py-3">
-            <span className="text-xs font-semibold text-gray-300">Modèle qui écoute</span>
-            {audioCards.length === 0 && <span className="text-xs text-gray-600">Aucun modèle du catalogue ne sait écouter.</span>}
+            <span className="text-xs font-semibold text-gray-300">{t('pc.tab.listeningModel')}</span>
+            {audioCards.length === 0 && <span className="text-xs text-gray-600">{t('pc.tab.noAudioModel')}</span>}
             {audioCards.map(card => (
               <div key={card.id} data-testid="oa-listening-model" data-model={card.id} data-chosen={card.chosen} data-installed={card.installed} className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-gray-200">{card.name}</span>
                   <span className="text-xs text-gray-500">{card.sizeLine}</span>
-                  {card.chosen && card.installed && <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold" style={{ background: '#14532d', color: '#86efac' }}>{USED_BADGE}</span>}
+                  {card.chosen && card.installed && <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold" style={{ background: '#14532d', color: '#86efac' }}>{usedBadge()}</span>}
                   {!card.chosen && (
                     <button
                       type="button"
@@ -497,14 +487,14 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                       onClick={() => void useForListening(card.id)}
                       className={buttonClass}
                     >
-                      Utiliser pour l’écoute
+                      {t('pc.tab.useForListening')}
                     </button>
                   )}
                 </div>
                 {card.note && <span data-testid="oa-listening-note" className="text-xs text-yellow-600">{card.note}</span>}
               </div>
             ))}
-            <span className="text-xs text-gray-600">{LISTENING_HONESTY}</span>
+            <span className="text-xs text-gray-600">{listeningHonesty()}</span>
             <MicDevicePicker />
             {audioError && <span data-testid="oa-listening-error" className="text-xs text-red-400">{audioError}</span>}
             <span data-testid="oa-listening-readiness" data-ready={listening.ready} className={'text-xs ' + (listening.ready ? 'text-green-500' : 'text-yellow-600')}>
@@ -516,11 +506,11 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
 
       {activeFolder !== null && status.project !== null && (
         <div data-testid="oa-perception-project">
-          <Section title="Ce projet" badge="PROJET" />
+          <Section title={t('pc.tab.project')} badge="PROJET" />
           <Group>
-            <Row label="Perception dans ce projet" hint={inheritHint(status.enabled)}>
+            <Row label={t('pc.tab.projectPerception')} hint={inheritHint(status.enabled)}>
               <div className="flex gap-2">
-                {PROJECT_MODE_OPTIONS.map(option => (
+                {projectModeOptions().map(option => (
                   <button
                     key={option.value}
                     type="button"
@@ -540,7 +530,7 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                 ))}
               </div>
             </Row>
-            <Row label="Modèle d’écoute de ce projet" hint="Un modèle qui écoute, déjà téléchargé, ou le modèle global.">
+            <Row label={t('pc.tab.projectAudio')} hint={t('pc.tab.projectAudioHint')}>
               <select
                 data-testid="oa-perception-project-audio-model"
                 value={status.project.audioModelId ?? ''}
@@ -554,7 +544,7 @@ export function PerceptionTab({ activeFolder }: { activeFolder: string | null })
                 ))}
               </select>
             </Row>
-            <Row label="Modèle de ce projet" hint="Un modèle déjà téléchargé, ou le modèle global." last>
+            <Row label={t('pc.tab.projectModel')} hint={t('pc.tab.projectModelHint')} last>
               <select
                 data-testid="oa-perception-project-model"
                 value={status.project.modelId ?? ''}
@@ -585,6 +575,7 @@ function ModelCardView({ model, chosen, recommended, reading, busy, error, onAct
   error: string | null;
   onAction(action: ModelAction): void;
 }) {
+  const t = useT();
   const card = modelCard(model, chosen, recommended, reading);
   const job = model.download;
   const showProgress = job !== null && (job.state === 'downloading' || job.state === 'verifying') && job.error === null;
@@ -606,8 +597,8 @@ function ModelCardView({ model, chosen, recommended, reading, busy, error, onAct
             data-testid="oa-perception-card-badge"
             className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
             style={{
-              background: badge === RECOMMENDED_BADGE ? '#2e1065' : badge === USED_BADGE ? '#14532d' : '#1e1e2e',
-              color: badge === RECOMMENDED_BADGE ? '#c4b5fd' : badge === USED_BADGE ? '#86efac' : badge === 'non essayé' ? '#fbbf24' : '#a1a1aa',
+              background: badge === recommendedBadge() ? '#2e1065' : badge === usedBadge() ? '#14532d' : '#1e1e2e',
+              color: badge === recommendedBadge() ? '#c4b5fd' : badge === usedBadge() ? '#86efac' : badge === t('pc.badge.untried') ? '#fbbf24' : '#a1a1aa',
             }}
           >
             {badge}
@@ -620,7 +611,7 @@ function ModelCardView({ model, chosen, recommended, reading, busy, error, onAct
         ))}
         {isHttps(model.licenceUrl) && (
           <a href={model.licenceUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-400 hover:underline">
-            Voir le dépôt du modèle et sa licence
+            {t('pc.tab.repoLink')}
           </a>
         )}
       </div>

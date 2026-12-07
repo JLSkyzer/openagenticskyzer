@@ -1,18 +1,16 @@
 import type { McpServerConfig } from '../ipc/bridge';
+import { t } from '../../../core/i18n/index.mts';
 
 // Shared by the chat banner and the Outils tab, so both describe a project's content the same way.
 
-export const FIELD_LABELS: Record<string, string> = {
-  shell_ask: 'confirmation des commandes shell',
-  files_ask: 'confirmation des écritures : fichiers, git, mémoire',
-  search_ask: 'confirmation des recherches web',
-  permission_mode: 'mode de permission',
-  agent_mode: 'mode de l’agent',
-};
+const FIELD_KEYS = ['shell_ask', 'files_ask', 'search_ask', 'permission_mode', 'agent_mode'] as const;
+/** The label of a permission field, in the current language (getters: read at use time, never frozen at load). */
+export const FIELD_LABELS: Record<string, string> = {};
+for (const key of FIELD_KEYS) Object.defineProperty(FIELD_LABELS, key, { enumerable: true, get: () => t(`trust.field.${key}`) });
 
 export function describeValue(value: unknown): string {
-  if (value === true) return 'activée';
-  if (value === false) return 'désactivée';
+  if (value === true) return t('trust.on');
+  if (value === false) return t('trust.off');
   return String(value);
 }
 
@@ -25,5 +23,5 @@ export function serverLabel(server: McpServerConfig): string {
 export function secretNames(server: McpServerConfig): string | null {
   const names = Object.keys(('command' in server ? server.env : server.headers) ?? {});
   if (!names.length) return null;
-  return `${'command' in server ? 'variables d’environnement' : 'en-têtes'} : ${names.join(', ')} (valeurs masquées)`;
+  return t('trust.secretNames', { kind: 'command' in server ? t('trust.env') : t('trust.headers'), names: names.join(', ') });
 }

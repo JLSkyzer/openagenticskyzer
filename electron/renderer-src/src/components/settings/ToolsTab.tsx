@@ -4,29 +4,19 @@ import { cleanIpcError } from '../../ipc/errors';
 import { Group, Section } from './parts';
 import { useToast } from '../../state/ToastProvider';
 import { describeValue, FIELD_LABELS, secretNames, serverLabel } from '../trust-labels';
+import { useT } from '../../i18n/useT';
+import { t as translate } from '../../../../core/i18n/index.mts';
 
 const button = 'self-start rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-300';
 const EMPTY_PLUGINS: PluginListResult = { tools: [], errors: [], untrusted: [] };
-// The aggregate only says whether anything waits; each part below says what IS applied.
-const TRUST_TEXT: Record<ProjectTrustView['state'], string> = {
-  none: 'Ce projet n’apporte ni plugin, ni serveur MCP, ni assouplissement de permission.',
-  pending: 'Une partie de ce que ce projet apporte attend ta décision.',
-  trusted: 'Tout ce que ce projet apporte est approuvé et appliqué.',
-  ignored: 'Rien n’attend ta décision ; une partie de ce projet a été ignorée.',
-};
-const RELAXATION_TEXT: Record<ProjectTrustView['relaxationStatus'][string], string> = {
-  approved: 'approuvé, appliqué',
-  ignored: 'ignoré, non appliqué',
-  pending: 'en attente, non appliqué',
-};
 
 function contentText(trust: ProjectTrustView): string {
-  const what = 'Plugins et serveurs MCP du projet';
-  if (trust.unreadable) return `${what} : illisibles (fichier verrouillé, droits, .mcp.json…) — rien n’en est chargé.`;
-  if (trust.contentStatus === 'none') return `${what} : aucun.`;
-  if (trust.contentStatus === 'trusted') return `${what} : approuvés, chargés.`;
-  if (trust.contentStatus === 'ignored') return `${what} : ignorés, non chargés.`;
-  return trust.changed ? `${what} : modifiés depuis ton approbation, non chargés en attendant ta décision.` : `${what} : en attente de ta décision, non chargés.`;
+  const what = translate('tools.what');
+  if (trust.unreadable) return translate('tools.content.unreadable', { what });
+  if (trust.contentStatus === 'none') return translate('tools.content.none', { what });
+  if (trust.contentStatus === 'trusted') return translate('tools.content.trusted', { what });
+  if (trust.contentStatus === 'ignored') return translate('tools.content.ignored', { what });
+  return translate(trust.changed ? 'tools.content.changed' : 'tools.content.pending', { what });
 }
 
 // Mirrors settings.py::_tab_tools' "Plugins Python" (now a real Node loader, see
@@ -46,6 +36,7 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
   const [trust, setTrust] = useState<ProjectTrustView | null>(null);
   const [deciding, setDeciding] = useState(false);
   const { notify } = useToast();
+  const t = useT();
 
   // Only the latest read for the current folder may land: a slow answer for folder A must not
   // overwrite folder B's state, nor an older answer a newer one.
@@ -84,7 +75,7 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
       setTrust(await decideProjectTrust(activeFolder, decision, trust.token));
       await Promise.all([refresh(), refreshPlugins()]);
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Décision impossible.', 'negative');
+      notify(error instanceof Error ? error.message : t('tools.decisionFailed'), 'negative');
       await refreshTrust();
     } finally {
       setDeciding(false);
@@ -98,9 +89,9 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
       await addMcpServer(value);
       await refresh();
       setCommandLine('');
-      notify('Serveur MCP enregistré.', 'positive');
+      notify(t('tools.mcpSaved'), 'positive');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Impossible d’ajouter ce serveur.', 'negative');
+      notify(error instanceof Error ? error.message : t('tools.mcpAddFailed'), 'negative');
     } finally {
       setAdding(false);
     }
@@ -115,9 +106,9 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
       await refresh();
       setRemoteUrl('');
       setRemoteAuth('');
-      notify('Serveur MCP distant enregistré.', 'positive');
+      notify(t('tools.remoteSaved'), 'positive');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Impossible d’ajouter ce serveur distant.', 'negative');
+      notify(error instanceof Error ? error.message : t('tools.remoteAddFailed'), 'negative');
     } finally {
       setAddingRemote(false);
     }
@@ -125,7 +116,7 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
   const handleRemove = async (id: string) => {
     // The list keeps showing the last known-good state; the refusal says why instead of doing nothing.
     try { await removeMcpServer(id); await refresh(); }
-    catch (error) { notify(`Impossible de retirer ce serveur : ${cleanIpcError(error)}`, 'negative'); }
+    catch (error) { notify(t('tools.removeFailed', { reason: cleanIpcError(error) }), 'negative'); }
   };
 
   // Per part, never from the aggregate state: trusted plugins can sit beside a pending relaxation.
@@ -139,13 +130,13 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Section title="Outils et intégrations" badge="EXTENSIONS" />
+        <Section title={t('tools.title')} badge={t('tools.badge')} />
         {activeFolder && trust && trust.state !== 'none' && (
           <Group>
             <div className="flex flex-col gap-2 px-4 py-3">
-              <span className="text-xs font-medium text-gray-300">Confiance du projet</span>
+              <span className="text-xs font-medium text-gray-300">{t('tools.trustTitle')}</span>
               <span data-testid="oa-trust-state" data-state={trust.state} className="text-xs text-gray-500">
-                {trust.unreadable && !anythingOpen ? 'Rien à décider tant que son contenu reste illisible.' : TRUST_TEXT[trust.state]}
+                {trust.unreadable && !anythingOpen ? t('tools.unreadableNothing') : t(`tools.state.${trust.state}`)}
               </span>
               <div data-testid="oa-trust-content" data-status={trust.unreadable ? 'unreadable' : trust.contentStatus} className="text-xs text-gray-400">
                 {contentText(trust)}
@@ -166,36 +157,34 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
               </div>
               {relaxations.map(([field, { project, global }]) => (
                 <div key={field} data-testid="oa-trust-relaxation-row" data-field={field} data-status={trust.relaxationStatus[field]} className="text-xs text-gray-400">
-                  {FIELD_LABELS[field] ?? field} : projet {describeValue(project)}, global {describeValue(global)} — {RELAXATION_TEXT[trust.relaxationStatus[field]] ?? 'en attente, non appliqué'}
+                  {t('tools.relaxRow', { field: FIELD_LABELS[field] ?? field, project: describeValue(project), global: describeValue(global), status: t(`tools.relax.${trust.relaxationStatus[field] ?? 'pending'}`) })}
                 </div>
               ))}
               <div className="flex flex-wrap gap-2">
                 {anythingOpen && (
-                  <button id="oa-trust-approve" onClick={() => void handleTrust('trusted')} disabled={deciding} title="Approuve le contenu et chaque assouplissement listés ci-dessus" className={button + ' disabled:cursor-not-allowed disabled:opacity-60'}>
-                    Faire confiance
+                  <button id="oa-trust-approve" onClick={() => void handleTrust('trusted')} disabled={deciding} title={t('tools.trustApproveTip')} className={button + ' disabled:cursor-not-allowed disabled:opacity-60'}>
+                    {t('tools.trustApprove')}
                   </button>
                 )}
                 {anythingApproved && (
-                  <button id="oa-trust-revoke" onClick={() => void handleTrust('revoke')} disabled={deciding} title="Oublie toutes les décisions sur ce projet, y compris tes « Toujours »" className={button + ' disabled:cursor-not-allowed disabled:opacity-60'}>
-                    Retirer la confiance
+                  <button id="oa-trust-revoke" onClick={() => void handleTrust('revoke')} disabled={deciding} title={t('tools.trustRevokeTip')} className={button + ' disabled:cursor-not-allowed disabled:opacity-60'}>
+                    {t('tools.trustRevoke')}
                   </button>
                 )}
               </div>
               {anythingApproved && (
-                <span className="text-xs text-gray-600">« Retirer la confiance » oublie aussi tes « Toujours » enregistrés pour ce projet.</span>
+                <span className="text-xs text-gray-600">{t('tools.trustRevokeNote')}</span>
               )}
             </div>
           </Group>
         )}
         <Group>
           <div className="flex flex-col gap-2 px-4 py-3">
-            <span className="text-xs font-medium text-gray-300">Plugins</span>
-            <span className="text-xs text-gray-600">
-              Fichiers .mjs/.mts déposés dans ~/.openagent/tools ou tools/ du projet — chargés au démarrage de chaque tour de l'agent.
-            </span>
+            <span className="text-xs font-medium text-gray-300">{t('tools.pluginsTitle')}</span>
+            <span className="text-xs text-gray-600">{t('tools.pluginsHint')}</span>
             {plugins.tools.length === 0 ? (
               <span data-testid="oa-plugin-empty" className="text-xs text-gray-600">
-                Aucun plugin chargé.
+                {t('tools.pluginsNone')}
               </span>
             ) : (
               <div className="flex flex-col gap-1">
@@ -208,7 +197,7 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
             )}
             {plugins.untrusted.map(path => (
               <span key={path} data-testid="oa-plugin-untrusted" className="font-mono text-xs text-gray-500">
-                ⏸ {path} — non chargé (projet non approuvé)
+                ⏸ {t('tools.pluginNotLoaded', { path })}
               </span>
             ))}
             {plugins.errors.map((error, index) => (
@@ -220,13 +209,11 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
         </Group>
         <Group>
           <div className="flex flex-col gap-2 px-4 py-3">
-            <span className="text-xs font-medium text-gray-300">Serveurs MCP</span>
-            <span className="text-xs text-gray-600">
-              Globaux (gérés ici) et ceux du .mcp.json du projet actif (lecture seule, géré par fichier/git).
-            </span>
+            <span className="text-xs font-medium text-gray-300">{t('tools.mcpTitle')}</span>
+            <span className="text-xs text-gray-600">{t('tools.mcpHint')}</span>
             {servers.length === 0 ? (
               <span data-testid="oa-mcp-empty" className="text-xs text-gray-600">
-                Aucun serveur MCP configuré.
+                {t('tools.mcpNone')}
               </span>
             ) : (
               <div className="flex flex-col gap-1">
@@ -234,8 +221,8 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
                   <div key={server.id} data-testid="oa-mcp-entry" data-scope={server.scope} className={`flex flex-col gap-1 rounded px-2 py-1 ${server.trusted === false ? 'opacity-50' : ''}`} style={{ background: '#0a0a1a', border: '1px solid #1e1e3a' }}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-mono text-xs text-blue-400">
-                        {server.scope === 'project' && <span data-testid="oa-mcp-project-badge" className="mr-1 rounded bg-purple-900 px-1 text-[10px] text-purple-300">projet</span>}
-                        {server.trusted === false && <span data-testid="oa-mcp-untrusted-badge" className="mr-1 rounded bg-gray-800 px-1 text-[10px] text-gray-400">non approuvé</span>}
+                        {server.scope === 'project' && <span data-testid="oa-mcp-project-badge" className="mr-1 rounded bg-purple-900 px-1 text-[10px] text-purple-300">{t('tools.badgeProject')}</span>}
+                        {server.trusted === false && <span data-testid="oa-mcp-untrusted-badge" className="mr-1 rounded bg-gray-800 px-1 text-[10px] text-gray-400">{t('tools.badgeUntrusted')}</span>}
                         {serverLabel(server)}
                         {secretNames(server) && <span data-testid="oa-mcp-secret-names" className="ml-2 font-sans text-[10px] text-gray-500">{secretNames(server)}</span>}
                       </span>
@@ -244,7 +231,7 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
                         onClick={() => void handleRemove(server.id)}
                         disabled={server.scope === 'project'}
                         className="shrink-0 text-xs text-gray-500 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-30"
-                        title={server.scope === 'project' ? 'Géré par .mcp.json, pas depuis l’app' : 'Retirer'}
+                        title={server.scope === 'project' ? t('tools.removeProjectTip') : t('tools.remove')}
                       >
                         ✕
                       </button>
@@ -253,12 +240,12 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
                         unapproved project server stays « non approuvé »: no message will start it. */}
                     {server.trusted !== false && (Array.isArray(server.tools) ? (
                       <span data-testid="oa-mcp-tools" className="truncate font-mono text-[10px] text-gray-400">
-                        {server.tools.length ? server.tools.join(', ') : 'aucun outil'}
+                        {server.tools.length ? server.tools.join(', ') : t('tools.noTools')}
                       </span>
                     ) : server.error ? (
                       <span data-testid="oa-mcp-error" className="font-mono text-[10px] text-yellow-600">⚠️ {server.error}</span>
                     ) : (
-                      <span data-testid="oa-mcp-not-started" className="text-[10px] text-gray-500">non démarré — ses outils seront chargés au prochain message</span>
+                      <span data-testid="oa-mcp-not-started" className="text-[10px] text-gray-500">{t('tools.notStarted')}</span>
                     ))}
                   </div>
                 ))}
@@ -269,19 +256,19 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
               value={commandLine}
               onChange={event => setCommandLine(event.target.value)}
               onKeyDown={event => { if (event.key === 'Enter') void handleAdd(); }}
-              placeholder="Commande, ex. npx -y @modelcontextprotocol/server-filesystem"
+              placeholder={t('tools.commandPlaceholder')}
               className="w-full rounded px-2 py-1.5 font-mono text-xs text-gray-200 outline-none"
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
             <button id="oa-mcp-add-btn" onClick={() => void handleAdd()} disabled={adding || !commandLine.trim()} className={button + ' disabled:cursor-not-allowed disabled:opacity-60'}>
-              {adding ? 'Ajout…' : 'Ajouter'}
+              {adding ? t('tools.adding') : t('tools.add')}
             </button>
-            <span className="mt-1 text-xs text-gray-600">Serveur distant (SSE/HTTP) :</span>
+            <span className="mt-1 text-xs text-gray-600">{t('tools.remoteLabel')}</span>
             <input
               data-testid="oa-mcp-remote-url-input"
               value={remoteUrl}
               onChange={event => setRemoteUrl(event.target.value)}
-              placeholder="URL, ex. https://exemple.com/mcp"
+              placeholder={t('tools.urlPlaceholder')}
               className="w-full rounded px-2 py-1.5 font-mono text-xs text-gray-200 outline-none"
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
@@ -289,12 +276,12 @@ export function ToolsTab({ activeFolder }: { activeFolder: string | null }) {
               data-testid="oa-mcp-remote-auth-input"
               value={remoteAuth}
               onChange={event => setRemoteAuth(event.target.value)}
-              placeholder="En-tête Authorization (optionnel), ex. Bearer ..."
+              placeholder={t('tools.authPlaceholder')}
               className="w-full rounded px-2 py-1.5 font-mono text-xs text-gray-200 outline-none"
               style={{ background: '#1a1a1a', border: '1px solid #2a2a2a' }}
             />
             <button id="oa-mcp-add-remote-btn" onClick={() => void handleAddRemote()} disabled={addingRemote || !remoteUrl.trim()} className={button + ' disabled:cursor-not-allowed disabled:opacity-60'}>
-              {addingRemote ? 'Ajout…' : 'Ajouter le serveur distant'}
+              {addingRemote ? t('tools.adding') : t('tools.addRemote')}
             </button>
           </div>
         </Group>
